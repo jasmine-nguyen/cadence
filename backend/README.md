@@ -552,7 +552,7 @@ and the night still reports the earlier one.
   passes without Mark done, a session after a hold-back skip in the 6 days before, and any run on a day she ran
   outside the plan (she may have run it anyway, without starting the entry: it's never moved to be run twice). It
   prints one line, never the reason or why it was let go:
-  `run_nightly: missed run let go, no planner call`, `run_nightly: missed session moved <from> → <to>, N after it a
+  `run_nightly: missed session let go, no planner call`, `run_nightly: missed session moved <from> → <to>, N after it a
   day later, no planner call`, `run_nightly: missed session can't shift this week, let go, no planner call`
   (a shifted strength day already sent to the GM2 for today adds `; strength: <name> needs removing in the
   Speediance app`) or

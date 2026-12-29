@@ -12,7 +12,7 @@ from datetime import date, timedelta
 from backend.db import Database
 from backend.plan_validation import strength_focus, strength_run_gap_days
 from backend.planned_workouts import (
-    DONE_STATUS, PLANNED_STATUS, SKIPPED_STATUS, can_skip, fail_batch_if_exists, plan_week, reply_status,
+    COPY_COLUMNS, DONE_STATUS, PLANNED_STATUS, SKIPPED_STATUS, can_skip, fail_batch_if_exists, plan_week, reply_status,
 )
 
 # Strength days are `workouts` rows of type 'strength': `session_type` is the focus (legs or upper_core),
@@ -26,8 +26,7 @@ def strength_sql(alias: str = "") -> str:
 STRENGTH_SQL = strength_sql()
 
 _STRENGTH_SQL = (
-    "SELECT id, type, scheduled_date, session_type, title, steps_json, planned_duration_seconds, planned_distance_km,"
-    " why_today, status, skip_reason FROM workouts"
+    f"SELECT id, scheduled_date, status, skip_reason, {', '.join(COPY_COLUMNS)} FROM workouts"
     f" WHERE {STRENGTH_SQL} AND user_id = ? AND plan_id = ? AND scheduled_date BETWEEN ? AND ? AND status IN ({{statuses}})"
     " ORDER BY scheduled_date, created_at, id"
 )
@@ -126,12 +125,11 @@ def strength_clash_guard(user_id: str, plan_id: str, run_days: list[str],
 
 
 def strength_rule_items(database: Database, user_id: str, plan_id: str, start: date, first_day: str,
-                        last_day: str, with_ids: bool = False) -> list[dict]:
+                        last_day: str) -> list[dict]:
     """The plan's planned and done strength days from first_day to last_day as the week rules' items
-    (`{date, week, session_type, title}`): a leg day's title says so (`plan_validation.strength_focus`).
-    `with_ids`: each item carries its workout `id` too, so a rule check can move it (never sent to the coach)."""
+    (`{date, week, session_type, title}`): a leg day's title says so (`plan_validation.strength_focus`)."""
     return [{"date": row["scheduled_date"], "week": plan_week(start, date.fromisoformat(row["scheduled_date"])),
-             "session_type": "strength", "title": row["title"], **({"id": row["id"]} if with_ids else {})}
+             "session_type": "strength", "title": row["title"]}
             for row in read_strength_days(database, user_id, plan_id, first_day, last_day)]
 
 

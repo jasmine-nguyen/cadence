@@ -344,7 +344,7 @@ def sql_values(values: tuple[str, ...]) -> str:
 
 
 # `moved_copy`: the row is the planned copy of a nightly plain-code move ('nightly', no AI, kind 'missed' or 'skip',
-# which leaves the original missed or skipped; the shift's sliding sessions are 'reschedule', so never a moved copy; only a move saves that kind with no AI, as it never shares a night
+# which leaves the original missed or skipped; only a move saves that kind with no AI, as it never shares a night
 # with an ease or a hold), or a nightly no-AI ease or hold's row ('fatigue' or 'period') that replaced one on its day
 # (an ease or hold keeps the day), as long as no row the app or the coach put on that day after the move (saved later,
 # rowid breaking a same-second tie) was replaced there too (it may be the one the ease took over from: her real run,

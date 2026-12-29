@@ -13,6 +13,7 @@ from backend.coros_client import MELBOURNE
 from backend.plan_pause import NIGHTLY_CHECK_HOUR
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from tests.support.core_rows import seed_user_with_plan, strength_workout_row, workout_row
+from tests.support.database import RacingDatabase
 from tests.support.fake_coros_api import EASY_30, EASY_45, INTERVALS_30, timed_run, unplanned_run
 from tests.support.fake_speediance_cli import SPEEDIANCE_CREDS, FakeSpeedianceCli, install_fake_tool
 from tests.support.health_summaries import CALM_RECOVERY, LUTEAL_CYCLE, POOR_RECOVERY
@@ -53,7 +54,7 @@ def _a_run_on_sunday(database, user_id, plan_id):
                                 session_type="easy_run")])
 
 
-LONG_EASY_RUN = dict(EASY_45, session_type="long_easy_run")
+LONG_RUN = dict(EASY_45, session_type="long_easy_run")
 CASES = {
     # (today, today's missed run, extra rows, cycle summary, expected action, the days the night's copies land on)
     "a_strength_day_tomorrow_slides_a_day_with_it": (
@@ -63,7 +64,7 @@ CASES = {
         MONDAY, INTERVALS_30, _strength_day_tuesday("legs", "Legs and glutes"), None, "no_day", []),
     "a_hard_run_never_lands_in_her_cycles_easy_days": (MONDAY, INTERVALS_30, None, LUTEAL_CYCLE, "no_day", []),
     "a_long_easy_run_still_shifts_in_her_cycles_easy_days": (  # her cycle eases hard sessions only
-        MONDAY, LONG_EASY_RUN, None, LUTEAL_CYCLE, "moved", ["2026-11-24"]),
+        MONDAY, LONG_RUN, None, LUTEAL_CYCLE, "moved", ["2026-11-24"]),
     "no_rest_day_left_before_the_weeks_end": (date(2026, 11, 28), INTERVALS_30, _a_run_on_sunday, None, "no_day", []),
     "missed_on_the_plan_weeks_last_day_has_no_day_left": (date(2026, 11, 29), INTERVALS_30, None, None, "no_day", []),
 }
@@ -114,22 +115,22 @@ def test_a_missed_run_on_a_day_she_ran_outside_the_plan_is_let_go_never_moved_to
     assert database.execute("SELECT id FROM adjustments") == []
 
 
-def _her_added_run_on_the_chosen_day(database, user_id, plan_id):
-    database.batch([workout_row(user_id, None, day="2026-11-24", title="Added run", planned_duration_seconds=1200)])
+# The rival writes below, each `(user_id, plan_id) -> (sql, params)`, land just before the save (`RacingDatabase`).
+def _her_added_run_on_the_chosen_day(user_id, plan_id):
+    return workout_row(user_id, None, day="2026-11-24", title="Added run", planned_duration_seconds=1200)
 
 
-def _todays_run_saved_done(database, user_id, plan_id):  # e.g. a second night saving a late upload
-    database.execute("UPDATE workouts SET status = 'completed' WHERE id = 'today'")
+def _todays_run_saved_done(user_id, plan_id):  # e.g. a second night saving a late upload
+    return "UPDATE workouts SET status = 'completed' WHERE id = 'today'", ()
 
 
 def _adjustment_saved(source, created_at, used_ai):
     """A `meanwhile` change: another adjustment from `source` saved at `created_at` (UTC ISO)."""
-    def save(database, user_id, plan_id):
+    def rival(user_id, plan_id):
         from backend.planned_workouts import adjustment_insert
 
-        database.batch([adjustment_insert("other", user_id, plan_id, source, "missed", "Changed.", used_ai,
-                                          created_at)])
-    return save
+        return adjustment_insert("other", user_id, plan_id, source, "missed", "Changed.", used_ai, created_at)
+    return rival
 
 
 @pytest.mark.parametrize("meanwhile", [
@@ -138,29 +139,22 @@ def _adjustment_saved(source, created_at, used_ai):
     _adjustment_saved("nightly", "2026-11-23T11:01:00+00:00", False),  # two nights at once: only one saves
     _adjustment_saved("check_in", "2026-11-23T11:06:00+00:00", True),  # its restart runs may break the move
 ], ids=["her added run", "today's run saved done", "another nightly change", "a check-in"])
-def test_a_change_saved_just_before_the_move_wins_and_nothing_is_saved(backend_db, monkeypatch, meanwhile):
+def test_a_change_saved_just_before_the_move_wins_and_nothing_is_saved(backend_db, meanwhile):
     # The day was free and the night unadjusted when picked; a change lands before the batch: the move rolls back whole.
-    from backend import missed_run_moves
+    from backend.missed_run_moves import handle_missed_run
 
     database, backend_name, _, _ = backend_db
     user_id, plan_id, comparison = _missed_tonight(database, MONDAY)
-    real_save = missed_run_moves.save_app_change
-
-    def change_first(*args, **kwargs):
-        meanwhile(database, user_id, plan_id)
-        return real_save(*args, **kwargs)
-
-    monkeypatch.setattr(missed_run_moves, "save_app_change", change_first)
+    racing = RacingDatabase(database, meanwhile(user_id, plan_id))
     now = datetime(2026, 11, 23, 22, 5, tzinfo=MELBOURNE)
 
-    outcome = missed_run_moves.handle_missed_run(database, user_id, MONDAY, comparison, [], CALM_RECOVERY, None, now)
+    outcome = handle_missed_run(racing, user_id, MONDAY, comparison, [], CALM_RECOVERY, None, now)
 
     assert outcome.action == "changed_meanwhile", backend_name
     assert database.execute("SELECT id FROM adjustments WHERE user_id = ? AND id != 'other'", (user_id,)) == []
     assert _moved_copy_days(database) == []
 
 
-LONG_RUN = dict(EASY_45, session_type="long_easy_run")
 LONG_RUN_THU, LONG_RUN_MON = ("2026-11-26", LONG_RUN), ("2026-11-23", LONG_RUN)  # Monday's for a Thursday night
 HOLD_BACK_CASES = {
     # (today's run, other rows as (day, kwargs), recovery, today, expected action, day it moves to)
@@ -356,9 +350,8 @@ def test_a_missed_or_too_busy_session_shifts_the_sessions_up_to_the_next_rest_da
     skipped_today = status == "skipped"  # today's strength day, skipped as too busy in the app
     database.batch([strength_workout_row(user_id, plan_id, day=strength_day, focus="upper_core",
                                          title="Upper body and core", steps_json=GM2_UPPER,
-                                         status="skipped" if skipped_today else "planned", strength_id="gym")])
-    if skipped_today:
-        database.execute("UPDATE workouts SET skip_reason = 'too-busy' WHERE id = 'gym'")
+                                         status="skipped" if skipped_today else "planned", strength_id="gym",
+                                         skip_reason="too-busy" if skipped_today else None)])
     # The night's comparison and skipped rows list runs only: a strength skip is read by the rule itself.
     outcomes = [] if skipped_today else [WorkoutOutcome("tue", "Run 1", "missed", None, 30, None, None)]
 
@@ -370,7 +363,7 @@ def test_a_missed_or_too_busy_session_shifts_the_sessions_up_to_the_next_rest_da
     outcome = handle_missed_run(database, user_id, tuesday, DayComparison(outcomes, []), [], CALM_RECOVERY, None,
                                 _ten_pm(tuesday))
 
-    assert (outcome.action, outcome.status, outcome.to_date, getattr(outcome, "shifted", None)) == (
+    assert (outcome.action, outcome.status, outcome.to_date, outcome.shifted) == (
         "moved", status, date(2026, 11, 25), shifted), backend_name
     live = database.execute(
         "SELECT scheduled_date, title, status, type, steps_json FROM workouts"
@@ -408,8 +401,8 @@ def test_a_strength_day_skipped_for_another_reason_or_just_passed_shifts_nothing
     tuesday = date(2026, 11, 24)
     user_id, plan_id = seed_user_with_plan(database, dict(EASY_30, day="2026-11-25"), strength_days_per_week=1)
     database.batch([strength_workout_row(user_id, plan_id, day=tuesday.isoformat(), focus="upper_core",
-                                         title="Upper body and core", status=status, strength_id="gym")])
-    database.execute("UPDATE workouts SET skip_reason = ? WHERE id = 'gym'", (reason,))
+                                         title="Upper body and core", status=status, strength_id="gym",
+                                         skip_reason=reason)])
 
     outcome = handle_missed_run(database, user_id, tuesday, DayComparison([], []), [], CALM_RECOVERY, None,
                                 _ten_pm(tuesday))
@@ -454,8 +447,7 @@ def test_a_too_busy_strength_skip_moved_onto_tomorrow_keeps_the_leg_day_rules(ba
     tuesday = date(2026, 11, 24)
     user_id, plan_id = seed_user_with_plan(database, dict(EASY_30, day="2026-11-26"), strength_days_per_week=1)
     database.batch([strength_workout_row(user_id, plan_id, day=tuesday.isoformat(), focus=focus, title=title,
-                                         status="skipped", strength_id="gym"),
-                    ("UPDATE workouts SET skip_reason = 'too-busy' WHERE id = 'gym'", ())])
+                                         status="skipped", strength_id="gym", skip_reason="too-busy")])
 
     outcome = handle_missed_run(database, user_id, tuesday, DayComparison([], []), [], CALM_RECOVERY, None,
                                 _ten_pm(tuesday))
@@ -465,40 +457,32 @@ def test_a_too_busy_strength_skip_moved_onto_tomorrow_keeps_the_leg_day_rules(ba
     assert [row["scheduled_date"] for row in planned] == ([live_strength_day] if live_strength_day else [])
 
 
-def _her_added_walk_on_the_rest_day(database, user_id, plan_id):
-    database.batch([workout_row(user_id, None, day="2026-11-25", title="Added walk", type="walk",
-                                planned_duration_seconds=1800)])
+def _her_added_walk_on_the_rest_day(user_id, plan_id):
+    return workout_row(user_id, None, day="2026-11-25", title="Added walk", type="walk", planned_duration_seconds=1800)
 
 
-def _tomorrows_run_skipped_in_the_app(database, user_id, plan_id):
-    database.execute("UPDATE workouts SET status = 'skipped', skip_reason = 'too-busy' WHERE id = 'tue'")
+def _tomorrows_run_skipped_in_the_app(user_id, plan_id):
+    return "UPDATE workouts SET status = 'skipped', skip_reason = 'too-busy' WHERE id = 'tue'", ()
 
 
 @pytest.mark.parametrize("meanwhile, tuesday_status", [
     (_her_added_walk_on_the_rest_day, "planned"),
     (_tomorrows_run_skipped_in_the_app, "skipped"),
 ], ids=["her added walk on the rest day", "tomorrow's run skipped"])
-def test_her_edit_to_the_shifted_days_just_before_the_save_wins_and_nothing_is_saved(backend_db, monkeypatch,
-                                                                                    meanwhile, tuesday_status):
+def test_her_edit_to_the_shifted_days_just_before_the_save_wins_and_nothing_is_saved(backend_db, meanwhile,
+                                                                                    tuesday_status):
     # [A3] Mon's run is missed; Tue's run would slide onto Wednesday's rest day. Just before the batch she adds a walk
     # on Wednesday, or skips Tuesday's run: the shift rolls back whole and her edit stays.
-    from backend import missed_run_moves
+    from backend.missed_run_moves import handle_missed_run
 
     database, backend_name, _, _ = backend_db
     user_id, plan_id = seed_user_with_plan(
         database, dict(INTERVALS_30, day=MONDAY.isoformat(), workout_id="today", status="missed"),
         dict(EASY_30, day="2026-11-24", workout_id="tue"), dict(EASY_30, day="2026-11-27"))
     comparison = DayComparison([WorkoutOutcome("today", "Intervals", "missed", None, 30, None, None)], [])
-    real_save = missed_run_moves.save_app_change
+    racing = RacingDatabase(database, meanwhile(user_id, plan_id))
 
-    def change_first(*args, **kwargs):
-        meanwhile(database, user_id, plan_id)
-        return real_save(*args, **kwargs)
-
-    monkeypatch.setattr(missed_run_moves, "save_app_change", change_first)
-
-    outcome = missed_run_moves.handle_missed_run(database, user_id, MONDAY, comparison, [], CALM_RECOVERY, None,
-                                                 _ten_pm(MONDAY))
+    outcome = handle_missed_run(racing, user_id, MONDAY, comparison, [], CALM_RECOVERY, None, _ten_pm(MONDAY))
 
     assert outcome.action == "changed_meanwhile", backend_name
     assert database.execute("SELECT id FROM adjustments") == []

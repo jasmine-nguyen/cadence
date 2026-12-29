@@ -14,7 +14,7 @@ from datetime import date, timedelta
 from backend.db import Database
 from backend.plan_validation import RULE_REACH_DAYS, check_reschedule
 from backend.planned_workouts import plan_week, plan_week_start, read_held_workouts
-from backend.strength_days import strength_rule_items
+from backend.strength_days import read_strength_days
 from backend.weekly_split import WeeklySplit, first_week_split
 
 
@@ -23,8 +23,7 @@ class WeekRules:
     """A plan week's rule inputs, read once (`read_week_rules`), so several candidate changes are checked in memory.
 
     `held`: the week's planned and done runs, plus two days either side (three runs in a row and leg days across the
-    edges); `strength`: the plan's strength days over the same days as the week rules' items (what a coach save's
-    `strength_clash_guard` sees); `split`: the plan's weekly split; `week1_split`: week 1's (`first_week_split`: a
+    edges); `strength`: the plan's planned and done strength days over the same days; `split`: the plan's weekly split; `week1_split`: week 1's (`first_week_split`: a
     mid-week start's short week 1 holds its own share)."""
     start: date
     held: list[dict]
@@ -44,14 +43,16 @@ class WeekRules:
                     "session_type": "strength" if strength else row["session_type"], "title": row["title"] or ""}
 
         def items(moved: dict[str, date]) -> list[dict]:
-            return ([item(row, moved.get(row["id"], date.fromisoformat(row["scheduled_date"]))) for row in self.held]
-                    + [dict(strength, date=moved[strength["id"]].isoformat(),
-                            week=plan_week(self.start, moved[strength["id"]]))
-                       if strength.get("id") in moved else strength for strength in self.strength])
+            return [item(row, moved.get(row["id"], date.fromisoformat(row["scheduled_date"])))
+                    for row in self.held + self.strength]
 
         after = items(moves) + [item(row, day) for row, day in added]
         broken = check_reschedule(items({}), after, self.split, self.week1_split)
         return broken[0][0] if broken else None
+
+    def seen_strength(self) -> list[dict]:
+        """The strength days read, as the `{date, title}` items `strength_clash_guard` leaves out."""
+        return [{"date": row["scheduled_date"], "title": row["title"]} for row in self.strength]
 
 
 def read_week_rules(database: Database, user_id: str, plan_id: str, start: date, origin: date,
@@ -64,6 +65,5 @@ def read_week_rules(database: Database, user_id: str, plan_id: str, start: date,
     first = (monday - timedelta(days=RULE_REACH_DAYS)).isoformat()
     last = (monday + timedelta(days=6 + RULE_REACH_DAYS)).isoformat()
     held = [row for row in read_held_workouts(database, user_id, first, last) if row["id"] not in exclude_ids]
-    return WeekRules(start, held, strength_rule_items(database, user_id, plan_id, start, first, last, with_ids=True),
-                     split,
+    return WeekRules(start, held, read_strength_days(database, user_id, plan_id, first, last), split,
                      first_week_split(split, first_day) if split else None)

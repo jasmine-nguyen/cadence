@@ -2299,7 +2299,7 @@ def test_a_night_whose_only_run_she_skipped_lets_it_go_in_plain_code_and_never_l
     assert (result.needs_planner, client.calls) == (False, []), backend_name
     assert result.comparison.outcomes == []
     out = capsys.readouterr().out
-    assert "run_nightly: skipped run let go, no planner call" in out.splitlines()
+    assert "run_nightly: skipped session let go, no planner call" in out.splitlines()
     for logged in ("injury", "too-busy", "not-up-to-it"):
         assert logged not in out, logged
     [row] = database.execute("SELECT status, skip_reason FROM workouts WHERE id = 'skipped'")

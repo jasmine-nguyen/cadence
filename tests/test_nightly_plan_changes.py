@@ -106,8 +106,8 @@ def test_a_too_busy_strength_skip_already_sent_to_the_gm2_shifts_and_names_the_s
     database, backend_name, _, _ = backend_db
     night, now = date(2026, 11, 24), datetime(2026, 11, 24, 22, tzinfo=MELBOURNE)
     user_id, plan_id = seed_user_with_plan(database, dict(INTERVALS_30, day="2026-11-27"), strength_days_per_week=1)
-    database.batch([strength_workout_row(user_id, plan_id, day=night.isoformat(), status="skipped", strength_id="gym"),
-                    ("UPDATE workouts SET skip_reason = 'too-busy' WHERE id = 'gym'", ()),
+    database.batch([strength_workout_row(user_id, plan_id, day=night.isoformat(), status="skipped", strength_id="gym",
+                                         skip_reason="too-busy"),
                     *strength_push_rows(user_id, "gym", night.isoformat())])
 
     outcome = apply_nightly_plan_changes(database, user_id, night, DayComparison([], []), [], None, None, now)
@@ -148,7 +148,7 @@ def test_something_hurts_eases_hard_and_long_runs_and_lets_a_missed_key_run_go(b
     assert outcome.eased_until == (night + timedelta(days=3 - reported_days_ago) if eased else None)
     if eased:
         # Not moved to the free day before the eased runs; nothing saved or printed says why.
-        assert outcome.lines[-1] == "run_nightly: missed run let go, no planner call"
+        assert outcome.lines[-1] == "run_nightly: missed session let go, no planner call"
         assert day(1) not in {row["scheduled_date"] for row in planned}
         texts = [*outcome.lines, *(f"{row['title']} {row['why_today']}" for row in planned),
                  *(row["reason"] for row in database.execute("SELECT reason FROM adjustments"))]

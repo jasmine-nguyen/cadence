@@ -30,6 +30,7 @@ from backend.planned_workouts import (
     read_plan_workouts, read_week_level,
     save_replaced_rows, whole_minutes, with_steps,
 )
+from backend.strength_pushes import removal_line
 from backend.user_time_zone import utc_stamp
 from backend.workout_comparison import DayComparison
 from backend.workout_feedback import read_pain_ease_until
@@ -190,7 +191,7 @@ def _missed_run_line(outcome: MissedRunOutcome, today: date, dry_run: bool) -> s
     real, practice_line = {
         "none": ("everything matches", "everything matches"),
         "already_adjusted": ("already adjusted tonight", "already adjusted tonight"),
-        "let_go": (f"{status} run let go", f"would let the {status} run go"),
+        "let_go": (f"{status} session let go", f"would let the {status} session go"),
         "no_day": (f"{status} session can't shift this week, let go",
                    f"{status} session can't shift this week, would let it go"),
         "moved": (f"{status} session moved {today} → {to_date}, {after}",
@@ -198,5 +199,5 @@ def _missed_run_line(outcome: MissedRunOutcome, today: date, dry_run: bool) -> s
     }[outcome.action]
     line = f"run_nightly: {practice_line if dry_run else real}, no planner call"
     if outcome.sent_strength:
-        line += f"; strength: {outcome.sent_strength} needs removing in the Speediance app"
+        line += f"; {removal_line(outcome.sent_strength)}"
     return line

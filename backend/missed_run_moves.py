@@ -43,9 +43,11 @@ from backend.planned_workouts import (
     read_plan_workouts,
     read_skipped_workouts,
     replace_all_or_fail,
+    rows_by_day,
     save_app_change,
 )
 from backend.strength_days import read_skipped_strength_day, read_strength_days, strength_clash_guard
+from backend.strength_pushes import latest_send
 from backend.user_time_zone import utc_stamp
 from backend.week_rules import read_week_rules
 from backend.weekly_split import check_weekly_split
@@ -65,7 +67,7 @@ class MissedRunOutcome:
     status: str | None = None  # "missed" or "skipped": today's session
     to_date: date | None = None  # "moved" only (with dry_run: where it would move): tomorrow
     shifted: int = 0  # "moved" only: the sessions after it moved a day later
-    sent_strength: str | None = None  # "moved" only: today's skipped strength day's GM2 name, already sent
+    sent_strength: dict | None = None  # "moved" only: today's skipped strength day's GM2 send (`latest_send`)
 
 
 def _skip_is_made_up(reason: str | None) -> bool:
@@ -78,17 +80,13 @@ def _shift_chain(sessions: list[dict], added: list[dict], tomorrow: date,
     """The plan sessions that slide a day later, from `tomorrow` up to the first rest day, and that rest day; None
     when a day on the way holds a done, missed or skipped session or one she added (`added`), or no rest day is left
     by `week_end`. `sessions`: the plan's runs and strength days over those days, any status but replaced."""
-    by_day: dict[str, list[dict]] = {}
-    for row in sessions:
-        by_day.setdefault(row["scheduled_date"], []).append(row)
-    added_days = {row["scheduled_date"] for row in added}
+    by_day, added_days = rows_by_day(sessions), rows_by_day(added)
     chain = []
     day = tomorrow
     while day <= week_end:
-        iso = day.isoformat()
-        if iso in added_days:
+        if day in added_days:
             return None
-        rows = by_day.get(iso, [])
+        rows = by_day[day]
         if not rows:
             return chain, day
         if any(row["status"] != PLANNED_STATUS for row in rows):
@@ -125,7 +123,8 @@ def handle_missed_run(database: Database, user_id: str, today: date, comparison:
     tomorrow = today + timedelta(days=1)
     # A run saved done stays done even when COROS returns nothing on a rerun; a practice night hasn't saved it missed.
     still_missed = ("missed", "planned") if dry_run else ("missed",)
-    today_rows = read_plan_workouts(database, user_id, plan["id"], today.isoformat(), today.isoformat())
+    week_rows = read_plan_workouts(database, user_id, plan["id"], today.isoformat(), week_end.isoformat())
+    today_rows = [row for row in week_rows if row["scheduled_date"] == today.isoformat()]
     missed = [row for row in today_rows if row["id"] in missed_ids and row["status"] in still_missed]
     # A skip undone in the app since the nightly read is no longer skipped: nothing to handle.
     skips = [row for row in today_rows if row["id"] in skip_reasons and row["status"] == SKIPPED_STATUS]
@@ -152,7 +151,7 @@ def handle_missed_run(database: Database, user_id: str, today: date, comparison:
     if today >= week_end:
         return no_day
     first, last = tomorrow.isoformat(), week_end.isoformat()
-    runs = read_plan_workouts(database, user_id, plan["id"], first, last)
+    runs = [run for run in week_rows if run["scheduled_date"] >= first]
     strength = read_strength_days(database, user_id, plan["id"], first, last,
                                   statuses=(PLANNED_STATUS, "completed", SKIPPED_STATUS))
     added_runs, added_walks = read_outside_plan(database, user_id, first, last)  # planned or done: a skip frees it
@@ -177,8 +176,9 @@ def handle_missed_run(database: Database, user_id: str, today: date, comparison:
                             date.fromisoformat(plan["first_day"]), exclude_ids={row["id"]})
     if rules.broken_by_moves(new_days, [(row, tomorrow)]) is not None:
         return no_day
-    sent_strength = _sent_strength_name(database, user_id, today) if row["type"] == "strength" else None
-    moved = MissedRunOutcome("moved", status, tomorrow, len(chain), sent_strength)
+    send = latest_send(database, user_id, today.isoformat()) if row["type"] == "strength" else None
+    moved = MissedRunOutcome("moved", status, tomorrow, len(chain),
+                             send if send and send["status"] == "sent" else None)
     if dry_run:
         return moved
 
@@ -186,7 +186,7 @@ def handle_missed_run(database: Database, user_id: str, today: date, comparison:
     reason = (f"Moved from {today:%a}, when it was missed." if status == "missed"
               else f"Moved from {today:%a}, after you skipped it.")
     shift_reason = f"Moved a day later, after {today:%a}'s session."
-    chain_ids = [item["id"] for item in chain]
+    chain_ids = list(new_days)
     not_chain = f" AND id NOT IN ({', '.join('?' * len(chain_ids))})" if chain_ids else ""
     run_days = sorted({day.isoformat() for item, day in landings if item["type"] != "strength"})
     statements = [
@@ -199,7 +199,7 @@ def handle_missed_run(database: Database, user_id: str, today: date, comparison:
                              (user_id, first, rest_day.isoformat(), plan["id"], *chain_ids)),
         fail_batch_if_exists(user_id, plan["id"], "SELECT 1 FROM workouts WHERE id = ? AND status != ?",
                              (row["id"], status)),  # still missed or skipped
-        strength_clash_guard(user_id, plan["id"], run_days, rules.strength),  # sees the week as it was read
+        strength_clash_guard(user_id, plan["id"], run_days, rules.seen_strength()),  # sees the week as it was read
     ]
     if chain:
         statements += replace_all_or_fail(chain_ids, shift_id, user_id, plan["id"], "reschedule", shift_reason,
@@ -211,17 +211,9 @@ def handle_missed_run(database: Database, user_id: str, today: date, comparison:
                           reason, False, created_at),
         guarded_copy_insert(row, user_id, plan["id"], move_id, tomorrow.isoformat(), reason, created_at),
     ]
-    saved_days = {**{item_id: day.isoformat() for item_id, day in new_days.items()}, row["id"]: tomorrow.isoformat()}
+    saved_days = {item["id"]: day.isoformat() for item, day in landings}
     if not save_app_change(database, [s for s in statements if s is not None], move_id, saved_days,
                            old_statuses=("replaced", "missed", "skipped"),
                            more_adjustment_ids=(shift_id,) if chain else ()):
         return MissedRunOutcome("changed_meanwhile", status)
     return moved
-
-
-def _sent_strength_name(database: Database, user_id: str, today: date) -> str | None:
-    """The GM2 name of today's strength workout when it was sent (its latest send), else None."""
-    rows = database.execute(
-        "SELECT name, status FROM strength_push_history WHERE user_id = ? AND scheduled_date = ?"
-        " ORDER BY version DESC LIMIT 1", (user_id, today.isoformat()))
-    return rows[0]["name"] if rows and rows[0]["status"] == "sent" else None
