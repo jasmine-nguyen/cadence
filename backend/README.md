@@ -533,19 +533,29 @@ and the night still reports the earlier one.
   `run_nightly: an unplanned run took the week over its level, held N run(s) to it`. Today's missed run is then
   let go, as on an eased night.
 - **A moved run counts once:** the missed-run rule's move leaves its original missed or skipped and adds a planned
-  copy under a `nightly` no-AI `missed`/`skip` adjustment (only a move saves that); a week's level
+  copy under a `nightly` no-AI `missed`/`skip` adjustment (only a move saves that); the sessions its shift slides a
+  day later sit under a second `nightly` no-AI `reschedule` adjustment, so they still count; a week's level
   (`planned_workouts.level_rows`: hold weeks, restart weeks, pace changes, the break cap and the off-plan hold)
   leaves that copy out, and any row on its day that replaced it (an ease or hold keeps the day). Known limit: a copy
   later moved to another day (the app or the coach), and the coach's own moves (`used_ai` 1), still count twice.
 - **Planner:** needed on Sundays only (the weekly review), the nightly check's one Claude call.
   A missed plan run, or one she skipped today in the app (the `saved:` line adds `, N skipped`; never the
   reason), never asks it on its own. On a night that doesn't ask, plain code handles it
-  (`missed_run_moves.py`): an easy run is let go, a key run missed or skipped as too busy moves to the first
-  free day later in its plan week that keeps the week's rules (from tomorrow, outside poor recovery's or her cycle's
-  easy days), any other skip is let go, and so is any run on a day she ran outside the plan (she may have run it
-  anyway, without starting the entry: it's never moved to be run twice). It prints one line, never the reason or why it was let go:
-  `run_nightly: missed run let go, no planner call`, `run_nightly: missed key run moved <from> → <to>, no planner
-  call`, `run_nightly: missed key run has no day left this week, let go, no planner call` or
+  (`missed_run_moves.py`): a missed plan run, or a plan run or strength day skipped as too busy, shifts the week
+  back a day: it moves to tomorrow and every plan session (runs and strength days) from tomorrow up to the first rest
+  day of its plan week moves a day later, using that rest day up (tomorrow a rest day: only it moves). Everything
+  after it, next week and the goal date stay. A shifted strength day keeps its GM2 workout, so the nightly push sends
+  it on its new day, once. Nothing shifts and it's let go with no rest day left, a done, missed or skipped session or
+  a run or walk she added on the way, a week rule the shifted week breaks (the app's move rules, strength days
+  included), or a hard session landing in poor recovery's or her cycle's easy days (`plan_easing.ease_rule`: an easy
+  run still shifts into them); there's no other move. Any other skip is let go, and so is a strength day that just
+  passes without Mark done, a session after a hold-back skip in the 6 days before, and any run on a day she ran
+  outside the plan (she may have run it anyway, without starting the entry: it's never moved to be run twice). It
+  prints one line, never the reason or why it was let go:
+  `run_nightly: missed session let go, no planner call`, `run_nightly: missed session moved <from> → <to>, N after it a
+  day later, no planner call`, `run_nightly: missed session can't shift this week, let go, no planner call`
+  (a shifted strength day already sent to the GM2 for today adds `; strength: <name> needs removing in the
+  Speediance app`) or
   `run_nightly: the plan changed meanwhile (another change saved first); nothing saved` (`skipped` for a skip; `would …` in a practice run).
   With nothing to handle it prints `run_nightly: everything matches, no planner call`; a rerun after a move prints
   `run_nightly: already adjusted tonight, no planner call`.

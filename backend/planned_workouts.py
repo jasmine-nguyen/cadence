@@ -317,27 +317,6 @@ def fail_batch_unless_exists(user_id: str, plan_id: str, exists_sql: str, params
     return fail_batch_if_exists(user_id, plan_id, f"SELECT 1 WHERE NOT EXISTS ({exists_sql})", params)
 
 
-# A day that holds one of her planned or done workouts (the plan's or one she added) or a missed or skipped run of her
-# current plan (active or paused; a replaced plan's leftovers hold nothing): no run may be moved there. The
-# one-live-workout-per-day index covers only planned and done plan rows.
-_TAKEN_DAY_WHERE = ("user_id = ? AND scheduled_date BETWEEN ? AND ?"
-                    " AND (status IN ('planned', 'completed') OR (status IN ('missed', 'skipped')"
-                    " AND plan_id IN (SELECT id FROM plans WHERE user_id = ? AND status IN ('active', 'paused'))))")
-
-
-def read_taken_days(database: Database, user_id: str, first_day: str, last_day: str) -> set[str]:
-    """The days (ISO) from first_day to last_day no run may be moved to (`_TAKEN_DAY_WHERE`)."""
-    return {row["scheduled_date"] for row in database.execute(
-        f"SELECT scheduled_date FROM {RUNS_TABLE} WHERE {_TAKEN_DAY_WHERE}", (user_id, first_day, last_day, user_id))}
-
-
-def fail_batch_if_day_taken(user_id: str, plan_id: str, day: str) -> tuple[str, tuple]:
-    """A statement that fails its whole `database.batch` when `day` (ISO) is taken (`_TAKEN_DAY_WHERE`), through
-    `fail_batch_if_exists`."""
-    return fail_batch_if_exists(user_id, plan_id, f"SELECT 1 FROM {RUNS_TABLE} WHERE {_TAKEN_DAY_WHERE}",
-                                (user_id, day, day, user_id))
-
-
 def plan_week_upsert(plan_id: str, week: dict) -> tuple[str, tuple]:
     """Save one of a planner reply's week names (`week`, `title`, `phase`, `deload`, `focus`), replacing the saved one."""
     return ("INSERT INTO plan_weeks (plan_id, week, title, phase, deload, focus) VALUES (?, ?, ?, ?, ?, ?)"
@@ -352,7 +331,9 @@ def plan_week_number(start_date: str, weeks_total: int, day: date) -> int:
 
 
 # The nightly check's plain-code adjustments (source 'nightly', no AI) by kind: a move of today's missed or skipped
-# run, or an ease or hold (which keeps each run's day). Only a move saves a move kind with no AI.
+# session, or an ease or hold (which keeps each run's day). Only a move saves a move kind with no AI. The sessions the
+# same night's shift slides a day later sit under their own nightly no-AI 'reschedule' adjustment: not a moved copy,
+# so they still count in a week's level.
 PLAIN_MOVE_KINDS = ("missed", "skip")
 PLAIN_EASE_KINDS = ("fatigue", "period")
 
@@ -610,19 +591,23 @@ def guarded_copy_insert(row: dict, user_id: str, plan_id: str, adjustment_id: st
 
 
 def save_app_change(database: Database, statements: list[tuple[str, tuple]], adjustment_id: str,
-                    new_days: dict[str, str], old_statuses: tuple[str, ...] = ("replaced",)) -> bool:
+                    new_days: dict[str, str], old_statuses: tuple[str, ...] = ("replaced",),
+                    more_adjustment_ids: tuple[str, ...] = ()) -> bool:
     """Run an app change's `replace_all_or_fail` batch: whether it saved. `new_days` maps each replaced workout id to
-    the day (ISO) its copy under `adjustment_id` lands on; each old row must read back in one of `old_statuses` (a
-    missed or skipped run the nightly check moves keeps its status).
+    the day (ISO) its copy under `adjustment_id` (or one of `more_adjustment_ids`, a batch saving several
+    adjustments) lands on; each old row must read back in one of `old_statuses` (a missed or skipped run the nightly
+    check moves keeps its status).
 
     False when a row changed under it (the batch rolled back) or the rows don't read back as saved. A TursoError with
     no clear answer (e.g. the reply was lost) counts as saved only if the adjustment is there; else it's raised.
     """
     marks = ", ".join("?" * len(new_days))
+    adjustment_ids = (adjustment_id, *more_adjustment_ids)
     # Read back in the same trip: the old rows by id, the copies by their adjustment.
     read_back = (f"SELECT id IN ({marks}) AS is_old, status, scheduled_date FROM workouts"
-                 f" WHERE id IN ({marks}) OR (adjustment_id = ? AND status = 'planned')",
-                 (*new_days, *new_days, adjustment_id))
+                 f" WHERE id IN ({marks}) OR (adjustment_id IN ({', '.join('?' * len(adjustment_ids))})"
+                 " AND status = 'planned')",
+                 (*new_days, *new_days, *adjustment_ids))
     try:
         rows = database.batch([*statements, read_back])
     except (sqlite3.IntegrityError, TursoSqlError):

@@ -77,6 +77,20 @@ def push_name(day: date, focus: str, version: int = 1) -> str:
     return name if version == 1 else f"{name} · v{version}"
 
 
+def latest_send(database: Database, user_id: str, day: str) -> dict | None:
+    """The latest send to the GM2 for `day` (ISO), finished or not: its name, plan_hash, status and version."""
+    rows = database.execute(
+        "SELECT name, plan_hash, status, version FROM strength_push_history WHERE user_id = ? AND scheduled_date = ?"
+        " ORDER BY version DESC LIMIT 1", (user_id, day))
+    return rows[0] if rows else None
+
+
+def removal_line(send: dict) -> str:
+    """The line naming a `latest_send` to remove by hand; a failed or unfinished one may not be on the machine."""
+    need = "needs" if send["status"] == "sent" else "may need"
+    return f"strength: {send['name']} {need} removing in the Speediance app"
+
+
 def push_strength_workouts(database: Database, creds: dict, user_id: str, today: date, dry_run: bool = False,
                            run: Runner = subprocess.run) -> list[str]:
     """Send tomorrow's planned strength workout (active plan) to the GM2 unless already sent; the status lines.
@@ -112,19 +126,13 @@ def push_strength_workouts(database: Database, creds: dict, user_id: str, today:
         raise StrengthPushError(f"strength push failed ({unsendable})", kind)
 
     workout_hash = content_hash(json.loads(row["steps_json"]))
-    earlier = database.execute(
-        "SELECT name, plan_hash, status, version FROM strength_push_history WHERE user_id = ? AND scheduled_date = ?"
-        " ORDER BY version", (user_id, tomorrow.isoformat()))
-    latest = earlier[-1] if earlier else None
+    latest = latest_send(database, user_id, tomorrow.isoformat())
     if latest and latest["plan_hash"] == workout_hash:  # only the latest: A → B → A sends A again
         return [f"strength: already sent {latest['name']}" if latest["status"] == "sent"
                 else f"strength: not sent again: earlier push {latest['status']}"]
     version = latest["version"] + 1 if latest else 1
     name = push_name(tomorrow, row["session_type"], version)
-    lines = []
-    if latest:  # a failed or unfinished send may not be on the machine
-        need = "needs" if latest["status"] == "sent" else "may need"
-        lines = [f"strength: {latest['name']} {need} removing in the Speediance app"]
+    lines = [removal_line(latest)] if latest else []
     workout = {"name": name, "exercises": plan["exercises"]}
 
     if dry_run:

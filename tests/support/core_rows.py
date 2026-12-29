@@ -155,12 +155,13 @@ def watch_walk_row(user_id, day=DAY, **actuals):
 
 
 def strength_workout_row(user_id, plan_id, day=DAY, focus="legs", title="Legs and glutes", steps_json=None,
-                         status="planned", strength_id=None, session_minutes=DEFAULT_STRENGTH_SESSION_MINUTES):
+                         status="planned", strength_id=None, session_minutes=DEFAULT_STRENGTH_SESSION_MINUTES,
+                         **columns):
     """A strength day: a workouts row of type `strength` with `focus` as its session type (`steps_json`: the GM2
-    workout in speediance-cli's plan format, or None, written for `session_minutes`)."""
+    workout in speediance-cli's plan format, or None, written for `session_minutes`). `columns` as `workout_row` (e.g. skip_reason)."""
     return workout_row(user_id, plan_id, day=day, status=status, workout_id=strength_id, title=title,
                        steps_json=steps_json, planned_duration_seconds=session_minutes * 60, type="strength",
-                       session_type=focus, why_today="Keeps her legs strong for running.")
+                       session_type=focus, why_today="Keeps her legs strong for running.", **columns)
 
 
 def paired_sends(database, user_id, columns):

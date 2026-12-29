@@ -2130,8 +2130,8 @@ def test_plan_and_today_show_a_strength_days_title_and_exercises_and_she_can_ski
 
     # Skipping works like a run's skip: saved with its reason, Plan shows it skipped and Today no longer shows it.
     assert _skip(database, "legs-today", {"reason": "too-busy"}, _claims(sub)).status == 200
-    [row] = database.execute("SELECT status FROM workouts WHERE type = 'strength' AND id = 'legs-today'")
-    assert row["status"] == "skipped"
+    [row] = database.execute("SELECT status, skip_reason FROM workouts WHERE type = 'strength' AND id = 'legs-today'")
+    assert (row["status"], row["skip_reason"]) == ("skipped", "too-busy")  # the nightly check reads it
     assert _reply_day(_plan(database, sub), "2026-11-25")["strength"]["status"] == "skipped"
     today = _today(database, sub)
     assert today["strength"] is None

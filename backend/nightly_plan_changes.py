@@ -6,9 +6,10 @@ first week back held to the longest run of the plan week before the break), and 
 that takes the plan week's running over its planned level (`_held_runs`: the rest of the week held back to it) are
 saved as one 'nightly' adjustment with no AI (`used_ai` 0), all or nothing: kind 'period' when her cycle is the only
 reason, else 'fatigue'. Its reason and the changed runs' WHY TODAY are neutral, never the reason. A run done only
-partly changes nothing. Then today's missed or skipped plan run (`handle_missed_run`): let go on a night that eases
-or holds runs or while something hurts, so a move never shares a night with another change (a move's kind, 'missed' or 'skip', is how a
-week's level spots its copy: `level_rows`). On a Sunday, when the coach is asked, it handles today's run instead.
+partly changes nothing. Then today's missed or skipped plan session (`handle_missed_run`): the week shifted back a
+day up to the next rest day, or let go, as it always is on a night that eases or holds runs or while something hurts,
+so a shift never shares a night with another change (the move's kind, 'missed' or 'skip', is how a week's level spots
+its copy: `level_rows`). On a Sunday, when the coach is asked, it handles today's run instead.
 
 The first week back is eased once per resume: marked handled (`mark_break_eased`) once saved, or when nothing in
 it needs changing. A rerun the same night saves nothing again (the guard, and the eased runs are already easy). Lines are print-safe:
@@ -29,6 +30,7 @@ from backend.planned_workouts import (
     read_plan_workouts, read_week_level,
     save_replaced_rows, whole_minutes, with_steps,
 )
+from backend.strength_pushes import removal_line
 from backend.user_time_zone import utc_stamp
 from backend.workout_comparison import DayComparison
 from backend.workout_feedback import read_pain_ease_until
@@ -181,18 +183,21 @@ def _change_lines(eases: list[dict], held: list[dict], eased: str, holds: str) -
 
 
 def _missed_run_line(outcome: MissedRunOutcome, today: date, dry_run: bool) -> str:
-    """Today's missed or skipped run's one line: never the skip reason, recovery or cycle, so a let-go line doesn't
-    say why."""
+    """Today's missed or skipped session's one line: never the skip reason, recovery or cycle, so a let-go line
+    doesn't say why. A shifted strength day already sent to the GM2 for today is named for removal."""
     if outcome.action == "changed_meanwhile":
         return _CHANGED_MEANWHILE_LINE
-    status, to_date = outcome.status, outcome.to_date
+    status, to_date, after = outcome.status, outcome.to_date, f"{outcome.shifted} after it a day later"
     real, practice_line = {
         "none": ("everything matches", "everything matches"),
         "already_adjusted": ("already adjusted tonight", "already adjusted tonight"),
-        "let_go": (f"{status} run let go", f"would let the {status} run go"),
-        "no_day": (f"{status} key run has no day left this week, let go",
-                   f"{status} key run has no day left this week, would let it go"),
-        "moved": (f"{status} key run moved {today} → {to_date}",
-                  f"{status} key run would move {today} → {to_date}"),
+        "let_go": (f"{status} session let go", f"would let the {status} session go"),
+        "no_day": (f"{status} session can't shift this week, let go",
+                   f"{status} session can't shift this week, would let it go"),
+        "moved": (f"{status} session moved {today} → {to_date}, {after}",
+                  f"{status} session would move {today} → {to_date}, {after}"),
     }[outcome.action]
-    return f"run_nightly: {practice_line if dry_run else real}, no planner call"
+    line = f"run_nightly: {practice_line if dry_run else real}, no planner call"
+    if outcome.sent_strength:
+        line += f"; {removal_line(outcome.sent_strength)}"
+    return line

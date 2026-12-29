@@ -1198,10 +1198,11 @@ MISSED_OR_SKIPPED_NIGHTS = {
         dict(INTERVALS_30, status="skipped", skip_reason="too-busy"), {}, None, False, 1, "skip"),
     "injury_skip_of_intervals_is_let_go": (
         dict(INTERVALS_30, status="skipped", skip_reason="injury"), {}, None, False, None, None),
-    "missed_easy_run_tied_for_the_weeks_longest_is_key": (dict(EASY_45, **_MISSED), {}, None, False, 1, "missed"),
-    "days_that_make_three_runs_in_a_row_are_passed_over": (
-        dict(INTERVALS_30, **_MISSED), {2: dict(EASY_30, title="Short run")}, None, False, 5, "missed"),
-    "poor_recovery_keeps_its_easy_days_free": (dict(INTERVALS_30, **_MISSED), {}, None, True, 4, "missed"),
+    "a_missed_easy_run_moves_too": (dict(EASY_30, **_MISSED), {}, None, False, 1, "missed"),
+    "a_shift_that_makes_three_runs_in_a_row_is_let_go": (
+        dict(INTERVALS_30, **_MISSED), {2: dict(EASY_30, title="Short run")}, None, False, None, None),
+    "poor_recovery_lets_a_hard_run_go_rather_than_land_it_in_its_easy_days": (
+        dict(INTERVALS_30, **_MISSED), {}, None, True, None, None),
     "a_key_run_after_a_recent_injury_skip_is_let_go": (
         dict(INTERVALS_30, **_MISSED), {}, "injury", False, None, None),
 }
@@ -1209,13 +1210,13 @@ MISSED_OR_SKIPPED_NIGHTS = {
 
 @pytest.mark.parametrize("today_run, extra_runs, earlier_skip, poor_recovery, moved_to, kind",
                          MISSED_OR_SKIPPED_NIGHTS.values(), ids=MISSED_OR_SKIPPED_NIGHTS)
-def test_a_missed_or_skipped_plan_run_is_handled_in_plain_code_without_the_coach_and_a_key_run_moves_within_its_week(
+def test_a_missed_or_skipped_plan_run_is_handled_in_plain_code_without_the_coach_and_moves_to_tomorrow_when_free(
     backend_db, monkeypatch, capsys, today_run, extra_runs, earlier_skip, poor_recovery, moved_to, kind
 ):
-    # A miss or skip alone never asks the coach. An easy run is let go; a key run (hard, or the week's longest)
-    # missed or skipped as too busy moves to the first later day this plan week that keeps the week's rules and
-    # stays out of poor recovery's easy days, saved (copy, not edit) as a no-AI nightly adjustment before the
-    # watch sync. Other skip reasons let it go. The skip reason is never printed or copied.
+    # A miss or skip alone never asks the coach. A run missed or skipped as too busy moves to tomorrow, a rest day
+    # here (the shift of the week back a day), when the moved week keeps its rules and no hard session lands in poor
+    # recovery's easy days, saved (copy, not edit) as a no-AI nightly adjustment before the watch sync; else it's
+    # let go. Other skip reasons let it go. The skip reason is never printed or copied.
     database, backend_name, _, _ = backend_db
     _without_the_sunday_review(monkeypatch)
     today = melbourne_today()
@@ -2298,7 +2299,7 @@ def test_a_night_whose_only_run_she_skipped_lets_it_go_in_plain_code_and_never_l
     assert (result.needs_planner, client.calls) == (False, []), backend_name
     assert result.comparison.outcomes == []
     out = capsys.readouterr().out
-    assert "run_nightly: skipped run let go, no planner call" in out.splitlines()
+    assert "run_nightly: skipped session let go, no planner call" in out.splitlines()
     for logged in ("injury", "too-busy", "not-up-to-it"):
         assert logged not in out, logged
     [row] = database.execute("SELECT status, skip_reason FROM workouts WHERE id = 'skipped'")
@@ -2557,7 +2558,7 @@ def test_recovery_cycle_and_not_up_to_it_nights_ease_the_next_3_days_in_plain_co
 ):
     # Poor recovery, her cycle's easing window, or today's run skipped as "not up to it" or "injury" turn the next
     # 3 days' hard sessions (on recovery nights, long runs too) into easy runs on the same day, never longer than
-    # planned nor than the week's longest easy run. Today's missed or skipped key run is let go, not moved into
+    # planned nor than the week's longest easy run. Today's missed or skipped run is let go, not shifted into
     # the eased days. It's all one nightly change with no AI, saved before the watch sync, and the coach is never
     # asked. Nothing about her health is printed or written into the eased runs.
     from backend.menstrual_cycle import add_period_start
@@ -2691,7 +2692,7 @@ def test_the_night_after_the_last_run_of_a_plan_past_its_target_marks_it_finishe
 def test_a_rerun_the_same_night_never_lets_the_coach_move_a_missed_run_plain_code_already_moved(
     backend_db, monkeypatch
 ):
-    # [A1] 22:00: today's 45-min easy run (tied for the week's longest, so a key run) was missed on a quiet weeknight,
+    # [A1] 22:00: today's 45-min easy run was missed on a quiet weeknight,
     # so plain code moved it to tomorrow. A manual rerun later that night sees a run she did outside the plan (synced
     # late), so the night is now flagged. The coach must not get to move today's missed run again: it would be made up
     # twice.
