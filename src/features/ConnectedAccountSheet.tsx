@@ -11,10 +11,6 @@ import { alpha, colors } from '@/theme';
 const EMAIL_MAX_CHARS = 254;
 const PASSWORD_MAX_CHARS = 128;
 
-// COROS signs in on any region but then refuses every read on the wrong one, so Save can't tell her yet.
-const COROS_REGION_NOTE =
-  "Choose the region you signed up to COROS with. If your runs don't reach your watch, come back and try another one.";
-
 interface ConnectedAccountSheetProps {
   /** The service whose login she's connecting or replacing; null closes the sheet. */
   service: AccountService | null;
@@ -115,7 +111,7 @@ export function ConnectedAccountSheet({ service, connected, onDismiss, onSaved }
       />
       {shown === 'coros' && (
         <Text variant="meta" color="textSecondary" style={styles.regionNote}>
-          {COROS_REGION_NOTE}
+          Choose the region you signed up to COROS with.
         </Text>
       )}
 

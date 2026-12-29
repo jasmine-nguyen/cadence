@@ -797,7 +797,7 @@ export function fetchAccounts(): Promise<AccountsReply> {
 
 /**
  * Replace her COROS or Speediance login. The server signs in with it first (up to about 15 s) and saves nothing
- * when that fails: a 422 whose code is 'login refused', 'login timed out' or 'service unavailable'.
+ * when that fails: a 422 whose code is 'login refused', 'wrong region' (COROS), 'login timed out' or 'service unavailable'.
  */
 export function saveAccount(service: AccountService, login: AccountLogin): Promise<AccountsReply> {
   return serverFetch<AccountsReply>(`/me/accounts/${service}`, {

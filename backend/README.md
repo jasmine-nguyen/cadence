@@ -691,7 +691,7 @@ the same database, and `app_api.handle_request` runs the route.
   (`{"email", "password", "region"}`: non-empty, ≤254 / ≤128 characters; region `us|eu|asia|cn` for COROS,
   `Global|EU` for Speediance, else 400 `bad login`) signs in with it first, through the checker
   `handler.api_handler` passes (`_check_login`, 12 s; Speediance with an empty token cache). It saves and replies
-  like `GET` only when that works; otherwise 422 `login refused`, `login timed out` or `service unavailable`, and
+  like `GET` only when that works; otherwise 422 `login refused`, `wrong region` (COROS signs in on any region but refuses every read outside the account's own, so the check also makes one read), `login timed out` or `service unavailable`, and
   nothing is saved. An account another person already stored (either service) is 409 `account in use`, nothing
   saved. Logs carry the service and the failure kind only.
 - **Activities** (`activity_history.py`): `GET /activities` returns totals (runs, km,

@@ -13,6 +13,7 @@ export function accountErrorMessage(service: AccountService, error: unknown): st
   const name = SERVICE_NAMES[service];
   if (error instanceof ServerError && error.status === 422) {
     if (error.code === 'login refused') return "That email or password didn't work.";
+    if (error.code === 'wrong region') return 'That login works, but not in this region. Try another one.';
     if (error.code === 'login timed out') return `${name} took too long. Try again.`;
     if (error.code === 'service unavailable') return `${name} seems to be down. Try again later.`;
   }
