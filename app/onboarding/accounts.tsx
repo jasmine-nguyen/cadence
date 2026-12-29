@@ -78,10 +78,7 @@ export default function OnboardingAccounts() {
         service={open}
         connected={open !== null && !!accounts.data?.[open].connected}
         onDismiss={() => setOpen(null)}
-        onSaved={() => {
-          setOpen(null);
-          accounts.reload();
-        }}
+        onSaved={accounts.reload}
       />
     </OnboardingChrome>
   );

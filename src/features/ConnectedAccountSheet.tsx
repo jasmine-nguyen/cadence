@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet } from 'react-native';
 import { BottomSheet, Button, FieldLabel, SegmentedControl, SheetDismiss, SheetHeader, Text, TextField } from '@/components';
-import { Dumbbell, Watch } from '@/components/icons';
+import { CheckDisc, Dumbbell, Watch } from '@/components/icons';
 import { loginRefused, saveAccount, type AccountService } from '@/api/server';
 import { accountErrorMessage, SERVICE_NAMES, SERVICE_REGIONS } from '@/features/connectedAccounts';
 import { useStore } from '@/state/store';
@@ -16,25 +16,30 @@ interface ConnectedAccountSheetProps {
   service: AccountService | null;
   connected: boolean;
   onDismiss: () => void;
-  /** After the server signed in with the login and saved it. */
+  /** After the server signed in with the login and saved it; the sheet stays open to say so. */
   onSaved: () => void;
 }
 
 /**
- * Connect (or replace) her COROS or Speediance login. Save waits while the server tries a real sign-in (up to about
- * 15 s); a failure shows here and the sheet stays open. The login is never shown again once saved.
+ * Connect (or replace) her COROS or Speediance login. Check and save waits while the server tries a real sign-in (up to
+ * about 15 s), then says "Connection verified", or what went wrong. The login is never shown again once saved.
  */
 export function ConnectedAccountSheet({ service, connected, onDismiss, onSaved }: ConnectedAccountSheetProps) {
   const { signOut } = useStore();
-  const shown = service ?? 'coros'; // keeps the sheet's content while it slides away
+  const lastService = useRef<AccountService>('coros');
+  if (service) lastService.current = service;
+  const shown = lastService.current; // keeps the sheet's content while it slides away
   const name = SERVICE_NAMES[shown];
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [region, setRegion] = useState(SERVICE_REGIONS[shown][0]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [verified, setVerified] = useState(false);
   // State updates land a render later: a second tap in the same frame would start a second save.
   const saving = useRef(false);
+  // Counts openings: a check that answers after she closed the sheet never shows its result on the next one.
+  const opening = useRef(0);
 
   // A fresh form each time it opens: nothing typed is kept.
   useEffect(() => {
@@ -42,6 +47,8 @@ export function ConnectedAccountSheet({ service, connected, onDismiss, onSaved }
     setPassword('');
     setRegion(SERVICE_REGIONS[shown][0]);
     setError(null);
+    opening.current += 1;
+    if (service) setVerified(false); // a closing sheet keeps its message until it's gone
   }, [service, shown]);
 
   const canSave = email.trim() !== '' && password !== '' && !busy;
@@ -49,22 +56,41 @@ export function ConnectedAccountSheet({ service, connected, onDismiss, onSaved }
   const save = async () => {
     if (saving.current) return;
     saving.current = true;
+    const startedIn = opening.current;
     setBusy(true);
     setError(null);
     try {
       await saveAccount(shown, { email: email.trim(), password, region });
       onSaved();
+      if (opening.current === startedIn) {
+        setPassword('');
+        setVerified(true);
+      }
     } catch (e) {
       if (loginRefused(e)) {
         await signOut();
         return;
       }
-      setError(accountErrorMessage(shown, e));
+      if (opening.current === startedIn) setError(accountErrorMessage(shown, e));
     } finally {
       saving.current = false;
       setBusy(false);
     }
   };
+
+  if (verified) {
+    return (
+      <BottomSheet visible={service !== null} onDismiss={onDismiss}>
+        <SheetHeader
+          icon={<CheckDisc size={28} />}
+          tileColor={alpha.greenFill}
+          title="Connection verified"
+          copy={`Cadence signed in to ${name} and saved your login.`}
+        />
+        <Button label="Done" onPress={onDismiss} style={styles.cta} />
+      </BottomSheet>
+    );
+  }
 
   return (
     <BottomSheet visible={service !== null} onDismiss={onDismiss}>
@@ -121,7 +147,7 @@ export function ConnectedAccountSheet({ service, connected, onDismiss, onSaved }
         </Text>
       )}
 
-      <Button label="Save" onPress={() => void save()} loading={busy} disabled={!canSave} style={styles.cta} />
+      <Button label="Check and save" onPress={() => void save()} loading={busy} disabled={!canSave} style={styles.cta} />
       <SheetDismiss onPress={onDismiss} />
     </BottomSheet>
   );

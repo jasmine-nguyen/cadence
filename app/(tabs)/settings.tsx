@@ -346,10 +346,7 @@ export default function SettingsScreen() {
         service={accountOpen}
         connected={accountOpen !== null && !!accounts.data?.[accountOpen].connected}
         onDismiss={() => setAccountOpen(null)}
-        onSaved={() => {
-          setAccountOpen(null);
-          accounts.reload();
-        }}
+        onSaved={accounts.reload}
       />
       <ReminderTimeSheet
         visible={timeOpen}
