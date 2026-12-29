@@ -3774,6 +3774,7 @@ def test_a_refused_timed_out_or_down_sign_in_or_a_bad_login_saves_nothing_and_ne
         # (case, service, body, checker, expected status, expected body)
         ("wrong password", "coros", STORED_COROS, failing("refused"), 422, {"error": "login refused"}),
         ("sign-in timed out", "speediance", STORED_SPEEDIANCE, failing("timeout"), 422, {"error": "login timed out"}),
+        ("wrong region", "coros", STORED_COROS, failing("wrong region"), 422, {"error": "wrong region"}),
         ("service down", "coros", STORED_COROS, failing("unavailable"), 422, {"error": "service unavailable"}),
         ("region not the service's", "coros", {**STORED_COROS, "region": "EU"}, _no_check_expected, 400,
          {"error": "bad login"}),

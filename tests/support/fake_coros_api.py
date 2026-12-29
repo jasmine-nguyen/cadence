@@ -202,6 +202,7 @@ class FakeCorosCalendar:
         self.entries = []  # dicts: happenDay(int), idInPlan(str), name, duration
         self.next_id = 100
         self.login_calls = []
+        self.token_checks = 0
         self.schedule_calls = []
         self.raw_calls = []
         self.add_calls = []
@@ -294,6 +295,9 @@ class FakeCorosCalendar:
                 ],
             }
 
+        async def verify_web_token(auth):
+            fake.token_checks += 1
+
         async def fetch_schedule(auth, start_day, end_day):
             fake.schedule_calls.append((start_day, end_day))
             return _raw(start_day, end_day)
@@ -368,6 +372,7 @@ class FakeCorosCalendar:
         pkg.__path__ = []
         api = types.ModuleType("coros_mcp.coros_api")
         api.login = login
+        api.verify_web_token = verify_web_token
         api.fetch_schedule = fetch_schedule
         api.fetch_schedule_raw = fetch_schedule_raw
         api.schedule_workout = schedule_workout

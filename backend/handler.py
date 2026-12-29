@@ -203,8 +203,8 @@ def _check_login(service: str, login: dict) -> None:
     """Sign in to COROS or Speediance once with a login she's saving (Settings or onboarding's Connect your accounts).
 
     The clients are imported here, so other requests' cold start skips coros-mcp. A failure raises an error with a
-    `kind` (refused, timeout or unavailable): `coros_client.CorosLoginError` for COROS, `_LoginCheckError` for
-    Speediance. Nothing is kept (Speediance gets an empty token cache)."""
+    `kind` (refused, timeout or unavailable; COROS also wrong region): `coros_client.CorosLoginError` for COROS,
+    `_LoginCheckError` for Speediance. Nothing is kept (Speediance gets an empty token cache)."""
     if service == "coros":
         from backend import coros_client
 

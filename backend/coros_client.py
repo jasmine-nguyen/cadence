@@ -231,10 +231,13 @@ def _linked(schedule, day: str) -> dict[str, str]:
 # COROS's result codes for a login it refused. 1030 came back for an unknown account (tried 2026-12-05, us and eu);
 # a wrong password on a real account is assumed to answer the same until checked. Any other code is `unavailable`.
 _WRONG_LOGIN_CODES = frozenset({"1030"})
+# COROS signs an account in on any region, but refuses the token ("access token invalid") on every read outside its own.
+_INVALID_TOKEN_CODE = "1019"
 
 
 class CorosLoginError(Exception):
-    """A live COROS sign-in check failed. `kind` is `refused`, `timeout` or `unavailable`; the text is fixed."""
+    """A live COROS sign-in check failed. `kind` is `refused`, `wrong region`, `timeout` or `unavailable`; the
+    text is fixed."""
 
     def __init__(self, kind: str):
         super().__init__(f"COROS login {kind}")
@@ -242,17 +245,24 @@ class CorosLoginError(Exception):
 
 
 def check_login(email: str, password: str, region: str, timeout_s: float = 12) -> None:
-    """Sign in to COROS once (web login) to test a login before it's saved. Raises CorosLoginError, never COROS text."""
+    """Sign in to COROS once (web login) and make one small read, to test a login and its region before it's saved.
+    Raises CorosLoginError, never COROS text."""
     import httpx  # coros-mcp's HTTP client
 
     coros_api = _import_coros_api()
     creds = {"COROS_EMAIL": email, "COROS_PASSWORD": password, "COROS_REGION": region}
+
+    async def sign_in_and_read():
+        await coros_api.verify_web_token(await _web_login(coros_api, creds))
+
     try:
-        asyncio.run(asyncio.wait_for(_web_login(coros_api, creds), timeout_s))
+        asyncio.run(asyncio.wait_for(sign_in_and_read(), timeout_s))
     except (asyncio.TimeoutError, httpx.TimeoutException):
         raise CorosLoginError("timeout") from None
     except coros_api.CorosAPIError as error:
-        kind = "refused" if str(getattr(error, "code", "")) in _WRONG_LOGIN_CODES else "unavailable"
+        code = str(getattr(error, "code", ""))
+        kind = ("refused" if code in _WRONG_LOGIN_CODES
+                else "wrong region" if code == _INVALID_TOKEN_CODE else "unavailable")
         raise CorosLoginError(kind) from None
     except Exception:  # network errors, a 5xx, an odd reply: the text may quote the request
         raise CorosLoginError("unavailable") from None

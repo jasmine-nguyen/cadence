@@ -43,7 +43,7 @@ def test_on_lambda_coros_mcp_keeps_its_tokens_in_the_writable_folder(monkeypatch
     assert coros.env_at_login["HOME"] == "/tmp"
 
 
-def test_a_login_check_signs_in_once_on_the_web_and_maps_each_failure_to_a_fixed_kind(monkeypatch):
+def test_a_login_check_signs_in_and_reads_once_and_maps_each_failure_to_a_fixed_kind(monkeypatch):
     import asyncio
 
     import httpx
@@ -55,25 +55,32 @@ def test_a_login_check_signs_in_once_on_the_web_and_maps_each_failure_to_a_fixed
     coros.install(monkeypatch)
     check_login(CREDS["COROS_EMAIL"], CREDS["COROS_PASSWORD"], "eu")  # a good login returns quietly
     assert coros.login_calls == [{"email": CREDS["COROS_EMAIL"], "region": "eu", "skip_mobile": True}]
+    assert coros.token_checks == 1
 
     async def hangs(*args, **kwargs):
         await asyncio.sleep(5)
 
     leak = f"{CREDS['COROS_EMAIL']} {CREDS['COROS_PASSWORD']}"
-    for login_error, kind in [
-        (FakeCorosAPIError("1030", f"Coros login error: no such account {leak}"), "refused"),
-        (FakeCorosAPIError("5001", f"Coros login error: something new {leak}"), "unavailable"),  # unknown code
-        (httpx.ConnectTimeout(leak), "timeout"),
-        (hangs, "timeout"),
-        (httpx.ConnectError(leak), "unavailable"),
-        (RuntimeError(leak), "unavailable"),
+    for step, step_error, kind in [
+        ("login", FakeCorosAPIError("1030", f"Coros login error: no such account {leak}"), "refused"),
+        ("login", FakeCorosAPIError("5001", f"Coros login error: something new {leak}"), "unavailable"),  # unknown code
+        ("login", httpx.ConnectTimeout(leak), "timeout"),
+        ("login", hangs, "timeout"),
+        ("login", httpx.ConnectError(leak), "unavailable"),
+        ("login", RuntimeError(leak), "unavailable"),
+        # The wrong region signs in fine, then refuses its own token on every read.
+        ("verify_web_token", FakeCorosAPIError("1019", f"Access token is invalid {leak}"), "wrong region"),
+        ("verify_web_token", FakeCorosAPIError("5001", leak), "unavailable"),
+        ("verify_web_token", hangs, "timeout"),
     ]:
-        async def failing_login(*args, error=login_error, **kwargs):
+        coros.install(monkeypatch)
+
+        async def failing_step(*args, error=step_error, **kwargs):
             if callable(error) and not isinstance(error, BaseException):
                 return await error()
             raise error
 
-        monkeypatch.setattr(sys.modules["coros_mcp.coros_api"], "login", failing_login)
+        monkeypatch.setattr(sys.modules["coros_mcp.coros_api"], step, failing_step)
         with pytest.raises(CorosLoginError) as raised:
             check_login(CREDS["COROS_EMAIL"], CREDS["COROS_PASSWORD"], "us", timeout_s=0.05)
         assert raised.value.kind == kind

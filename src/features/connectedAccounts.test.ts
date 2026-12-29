@@ -5,6 +5,7 @@ import { CONNECTED as on, NOT_CONNECTED as off } from '@/test-support/server';
 // A failed login save (PUT /me/accounts/{service}) shows a message in the sheet, named for the service.
 test.each([
   ['coros', 'login refused', "That email or password didn't work."],
+  ['coros', 'wrong region', "That login works, but not in this region. Try another one."],
   ['coros', 'login timed out', 'COROS took too long. Try again.'],
   ['coros', 'service unavailable', 'COROS seems to be down. Try again later.'],
   ['speediance', 'login refused', "That email or password didn't work."],

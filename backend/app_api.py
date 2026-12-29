@@ -812,7 +812,7 @@ def post_shoe(database: Database, request: Request) -> Response:
 
 
 _BAD_LOGIN = Response(400, {"error": "bad login"})  # fixed text: never echo a login
-_LOGIN_FAILURES = {"refused": "login refused", "timeout": "login timed out", "unavailable": "service unavailable"}
+_LOGIN_FAILURES = {"refused": "login refused", "wrong region": "wrong region", "timeout": "login timed out", "unavailable": "service unavailable"}
 
 
 def _accounts_reply(database: Database, user_id: str) -> Response:
