@@ -9,6 +9,7 @@ import pytest
 from backend import coach_calls
 from backend.coach_calls import CoachPlanner
 from backend.workout_planner import NEW_PLAN_JSON_SCHEMA
+from tests.support.coach_tasks import PACE_CHANGE
 from tests.support.fake_claude_client import FakeClient, tagged_block
 from tests.support.fake_coach_provider import FAKE_KEY_NAME, FakeProvider, register_fake_provider
 from tests.support.plan_goals import sample_goal
@@ -184,8 +185,6 @@ def test_new_plan_request_allows_a_benchmark_session_and_carries_the_benchmark_r
 
 CHECK_IN = dict(NIGHT, check_in={"reason": "busy", "missed_in_a_row": 2, "missed_runs": [],
                                  "allowed_goal_shift_days": [0]})
-PACE_CHANGE = {"replan_from": "2026-11-30", "first_week": 3, "progression": {"name": "habit", "max_run_min": 40},
-               "this_week": {"week_total_run_min": 120}, "allowed_goal_shift_days": [0, 7, 14]}
 
 
 def _every_coach_system_prompt():
@@ -278,6 +277,11 @@ def _clock(monkeypatch, *seconds):
     monkeypatch.setattr(coach_calls.time, "monotonic", lambda: next(readings, seconds[-1]))
 
 
+def _fake_planner(monkeypatch, provider):
+    register_fake_provider(monkeypatch, provider)
+    return CoachPlanner({FAKE_KEY_NAME: "fake-key"}, choice=("fake", "fake-model"))
+
+
 def _bad_replies():
     return FakeProvider(replies=[(None, "not json")])
 
@@ -286,7 +290,7 @@ def test_coach_retry_is_skipped_when_it_would_not_fit_the_nights_budget(monkeypa
     _clock(monkeypatch, 0, coach_calls.COACH_CALLS_BUDGET_S - coach_calls.MIN_RETRY_S + 1)
     provider = _bad_replies()
 
-    result = CoachPlanner({}, provider=provider).adjust_plan(NIGHT)
+    result = _fake_planner(monkeypatch, provider).adjust_plan(NIGHT)
 
     assert result["status"] == "malformed"
     assert len(provider.requests) == 1
@@ -296,7 +300,7 @@ def test_coach_retry_waits_only_for_what_is_left_of_the_budget(monkeypatch):
     _clock(monkeypatch, 0, 150)
     provider = _bad_replies()
 
-    CoachPlanner({}, provider=provider).check_in(CHECK_IN)
+    _fake_planner(monkeypatch, provider).check_in(CHECK_IN)
 
     assert [request.get("timeout") for request in provider.requests] == [240, coach_calls.COACH_CALLS_BUDGET_S - 150]
 
@@ -306,8 +310,9 @@ def test_plan_retry_shares_the_client_timeout_so_the_build_fits_its_lambda(monke
     _clock(monkeypatch, 0, 400, 500, 0, coach_calls.CLIENT_TIMEOUT_S - coach_calls.MIN_RETRY_S + 1)
     provider = _bad_replies()
 
-    CoachPlanner({}, provider=provider).generate_plan(PLAN_GOAL)  # the first call took 400 s: the retry gets 140 s
-    CoachPlanner({}, provider=provider).generate_plan(PLAN_GOAL)  # too little left: no retry
+    planner = _fake_planner(monkeypatch, provider)
+    planner.generate_plan(PLAN_GOAL)  # the first call took 400 s: the retry gets 140 s
+    planner.generate_plan(PLAN_GOAL)  # too little left: no retry
 
     assert [request.get("timeout") for request in provider.requests] == [None, coach_calls.CLIENT_TIMEOUT_S - 400,
                                                                          None]
@@ -319,8 +324,8 @@ def test_plan_retry_shares_the_client_timeout_so_the_build_fits_its_lambda(monke
     (FakeProvider(replies=[(None, BROKEN_RULE), (None, GOOD)]), ["invalid", "ok"], [["weeks_total"], []]),
     (FakeProvider(error=RuntimeError("down")), ["api_error"], [[]]),
 ], ids=["invalid_then_ok", "api_error"])
-def test_plan_call_records_each_tries_seconds_outcome_and_broken_rule_labels(provider, outcomes, rules):
-    result = CoachPlanner({}, provider=provider).generate_plan(sample_goal())
+def test_plan_call_records_each_tries_seconds_outcome_and_broken_rule_labels(monkeypatch, provider, outcomes, rules):
+    result = _fake_planner(monkeypatch, provider).generate_plan(sample_goal())
 
     assert [attempt["outcome"] for attempt in result["attempts"]] == outcomes
     assert all(isinstance(attempt["seconds"], int) for attempt in result["attempts"])

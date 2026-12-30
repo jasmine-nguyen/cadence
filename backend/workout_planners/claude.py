@@ -8,6 +8,7 @@ the request shape and reply handling can be tested without it.
 from backend.coach_calls import CLIENT_TIMEOUT_S
 
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
+EFFORT = "medium"
 
 
 def make_client(api_key: str):
@@ -23,10 +24,9 @@ def make_client(api_key: str):
 
 
 class ClaudeProvider:
-    def __init__(self, client, model: str, effort: str = "medium"):
+    def __init__(self, client, model: str):
         self.client = client
         self.model = model
-        self.effort = effort
 
     def claude_request(self, request: dict) -> dict:
         """The Messages API arguments for a neutral request; `timeout` only when it has one (else the client's)."""
@@ -37,7 +37,7 @@ class ClaudeProvider:
             "messages": request["messages"],
             "thinking": {"type": "adaptive"},
             "output_config": {
-                "effort": self.effort,
+                "effort": EFFORT,
                 "format": {"type": "json_schema", "schema": request["schema"]},
             },
             "betas": [FALLBACK_BETA],
@@ -48,12 +48,9 @@ class ClaudeProvider:
         return sent
 
     def send(self, request: dict):
-        """Send the request. Returns (status, text, usage, error_type); status is None when text is ready."""
-        try:
-            response = self.client.beta.messages.create(**self.claude_request(request))
-        except Exception as error:
-            return "api_error", None, {}, type(error).__name__
-
+        """Send the request. Returns (status, text, usage, error_type); status is None when text is ready.
+        An SDK error is raised: `coach_calls` makes it an api_error."""
+        response = self.client.beta.messages.create(**self.claude_request(request))
         usage = _usage(response)
         stop_reason = getattr(response, "stop_reason", None)
         if stop_reason in ("refusal", "max_tokens"):

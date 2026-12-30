@@ -17,12 +17,13 @@ from backend import calendar_sync, coach_calls, db, plan_generation, workout_pla
 from backend.exercise_catalog import refresh_exercise_catalog
 from backend.planned_workouts import parse_steps
 from backend.workout_planner import NEW_PLAN_JSON_SCHEMA
-from backend.workout_planners import claude
 from tests.support.account_logins import KEY_SECRETS, STORED_COROS, store_login
 from tests.support.commands import command_exit_code
 from tests.support.core_rows import JAS_HEART_RATE, new_id, plan_row, set_heart_rate, strength_workout_row, user_row
 from tests.support.core_rows import strength_push_rows, watch_walk_row, workout_row
-from tests.support.fake_claude_client import FakeClient, RunsDuringCall, sent_strength_request
+from tests.support.fake_claude_client import (
+    FakeClient, RunsDuringCall, sent_strength_request, use_claude_client,
+)
 from tests.support.fake_coach_provider import FAKE_KEY_NAME, FakeProvider, register_fake_provider
 from tests.support.fake_coros_api import unreadable_secret
 from tests.support.frozen_clock import frozen_datetime
@@ -372,7 +373,7 @@ def test_main_dry_run_uses_the_given_coach_for_that_run_only(tmp_path, monkeypat
     fake = register_fake_provider(monkeypatch, FakeProvider(replies=[(None, json.dumps(sample_plan()))]))
     monkeypatch.setenv(FAKE_KEY_NAME, "fake-key")
     claude_client = FakeClient(text=json.dumps(sample_plan()))
-    monkeypatch.setattr(claude, "make_client", lambda api_key: claude_client)
+    use_claude_client(monkeypatch, claude_client)
     monkeypatch.setattr(plan_generation, "get_secrets", lambda: {"CLAUDE_API_KEY": "sk-claude"})
     table = dict(workout_planners.COACH_TASKS)
 
@@ -1582,7 +1583,7 @@ def test_main_strength_only_fills_only_the_strength_days_still_without_exercises
     database.execute("UPDATE workouts SET steps_json = ? WHERE type = 'strength' AND session_type = 'upper_core'", (kept,))
     monkeypatch.setattr(plan_generation, "connect", lambda secrets: database)
     client = FakeClient(texts=[json.dumps(sample_strength_reply())])
-    monkeypatch.setattr(claude, "make_client", lambda api_key: client)
+    use_claude_client(monkeypatch, client)
 
     assert plan_generation.main(["--strength-only"]) == 0, backend_name
     assert plan_generation.main(["--strength-only"]) == 0
@@ -1610,7 +1611,7 @@ def test_main_strength_only_rewrites_upcoming_days_written_for_another_length(
     ])
     monkeypatch.setattr(plan_generation, "connect", lambda secrets: database)
     client = FakeClient(texts=[json.dumps(sample_strength_reply(sets_per_exercise=2))])
-    monkeypatch.setattr(claude, "make_client", lambda api_key: client)
+    use_claude_client(monkeypatch, client)
 
     assert plan_generation.main(["--strength-only"]) == 0, backend_name
 

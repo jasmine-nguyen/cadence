@@ -1371,8 +1371,9 @@ key fails only the tasks on that provider, as `api_error` naming the key (`missi
 
 1. One file, `workout_planners/<name>.py`, with `make_provider(model, api_key, client=None)` returning an object
    whose `send(request)` sends a neutral request (`system`, `messages`, `schema`, `max_tokens`, `timeout` when
-   set) and returns `(status, text, usage, error_type)`: status `None` with the text, else `refusal`, `max_tokens`
-   or `api_error`; usage `{input_tokens, output_tokens}`. Import its SDK inside the function (the app server's
+   set) and returns `(status, text, usage, error_type)`: status `None` with the text, else `refusal` or
+   `max_tokens`; usage `{input_tokens, output_tokens}`. Let an SDK error raise: the shared code reports it as an
+   `api_error`. Import its SDK inside the function (the app server's
    start stays quick), turn SDK retries off, and keep its own settings there. It may adapt the format it sends
    (a provider may refuse a large schema); our checks still judge the reply against the full one.
 2. One `PROVIDERS` line in `workout_planners/__init__.py`: name → (module, key name).

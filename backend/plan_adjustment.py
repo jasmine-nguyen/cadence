@@ -17,11 +17,11 @@ import sqlite3
 import sys
 import uuid
 from dataclasses import dataclass, field
-from functools import partial
 from datetime import date, datetime, timedelta, timezone
+from functools import partial
 
 from backend import coach_limits, workout_planners
-from backend.coach_calls import ask_coach, describe_call
+from backend.coach_calls import ask_coach, call_line, describe_call
 from backend.coros_client import MELBOURNE
 from backend.db import Database, TursoSqlError
 from backend.menstrual_cycle import read_period_starts, summarise_cycle
@@ -547,10 +547,7 @@ class AdjustmentOutcome:
     changes: list[dict] = field(default_factory=list)  # {action, kind, from_date, date}: no reasons
     skipped_reason: str | None = None
     error_type: str | None = None  # the failed step's error type name only
-    coach_call: dict | None = None  # once the coach was asked: COACH_CALL_FIELDS of its result, never its reply
-
-
-COACH_CALL_FIELDS = ("provider", "model", "usage", "duration_ms", "missing_key")
+    coach_call: str | None = None  # once the coach was asked: its log line (`call_line`), never its reply
 
 
 def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, comparison: DayComparison,
@@ -583,8 +580,7 @@ def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, c
     if not limits_exempt and not coach_limits.take_sunday_review(database, user_id, today, now):
         return AdjustmentOutcome(True, "skipped", skipped_reason=MONTHLY_LIMIT_REASON)
     result = adjust_plan(creds, situation, client)
-    # Who answered and its tokens, for the night's log line: fixed fields only.
-    outcome = partial(AdjustmentOutcome, coach_call={key: result.get(key) for key in COACH_CALL_FIELDS})
+    outcome = partial(AdjustmentOutcome, coach_call=call_line(result))
     if not result["ok"]:
         return outcome(False, result["status"], error_type=result.get("error_type"))
     # A check-in or pace change can save while the coach answers (minutes): the first one saved wins. `now` was taken

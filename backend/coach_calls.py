@@ -137,7 +137,10 @@ def _ask_json(provider, request: dict, key: str, check, budget_s: float) -> dict
     def attempt(sent: dict, started: float):
         """One try from `started`, recorded in `attempts`: (status, text, usage, error_type, reply, problems,
         when it ended)."""
-        status, text, usage, error_type = provider.send(sent)
+        try:
+            status, text, usage, error_type = provider.send(sent)
+        except Exception as error:
+            status, text, usage, error_type = "api_error", None, {}, type(error).__name__
         reply, problems, rules = None, [], []
         if not status:
             reply, status, problems, rules = _check_reply(request, text, check)
@@ -163,19 +166,24 @@ def _ask_json(provider, request: dict, key: str, check, budget_s: float) -> dict
 
 class CoachPlanner:
     """The coach's tasks. Each asks its task's provider and model (`workout_planners.COACH_TASKS`, or `choice`, a
-    (provider, model) for every task); `provider` (tests) answers every task instead, and `client` stands in for the
-    provider's SDK client. Each result also names its `provider` and `model`."""
+    (provider, model) for every task); `client` (tests) stands in for the provider's SDK client. Each result, failed
+    ones too, also names its `provider` and `model`."""
 
-    def __init__(self, creds: dict, client=None, provider=None, choice: tuple[str, str] | None = None):
+    def __init__(self, creds: dict, client=None, choice: tuple[str, str] | None = None):
         self.creds = creds
         self.client = client
-        self.provider = provider
         self.choice = choice
 
     def _ask(self, task: str, request: dict, key: str, check, budget_s: float) -> dict:
         name, model = self.choice or workout_planners.COACH_TASKS[task]
-        provider = self.provider or workout_planners.load_provider(name, model, self.creds, self.client)
-        return {**_ask_json(provider, request, key, check, budget_s), "provider": name, "model": model}
+        try:
+            provider = workout_planners.load_provider(name, model, self.creds, self.client)
+            result = _ask_json(provider, request, key, check, budget_s)
+        except workout_planners.MissingProviderKey as error:
+            result = {**_failure("missing_key"), "missing_key": str(error)}
+        except Exception as error:  # e.g. an unlisted provider or a missing SDK
+            result = _failure(type(error).__name__)
+        return {**result, "provider": name, "model": model}
 
     def generate_plan(self, goal: dict) -> dict:
         """Ask for a new plan. Returns {ok, status, plan?, error_type?, problems?, usage, attempts}.
@@ -217,8 +225,7 @@ _BAD_REPLY = ("malformed", "invalid")  # the statuses a retry can fix
 
 
 def _retry_request(request: dict, bad_text: str, problems: list[str]) -> dict:
-    """The request again, plus the bad reply and what was wrong with it. Earlier thinking blocks can be
-    left out: this isn't a tool turn."""
+    """The request again, plus the bad reply's text and what was wrong with it."""
     feedback = "Your reply failed these checks:\n" + "\n".join(f"- {problem}" for problem in problems)
     return dict(request, messages=request["messages"] + [
         {"role": "assistant", "content": bad_text if bad_text and bad_text.strip() else "(empty reply)"},
@@ -232,18 +239,19 @@ def _add_usage(first: dict, second: dict) -> dict:
             else (first.get(key) or 0) + (second.get(key) or 0) for key in {**first, **second}}
 
 
-def ask_coach(creds: dict, ask, client=None, provider=None, choice: tuple[str, str] | None = None) -> dict:
+def _failure(error_type: str) -> dict:
+    return {"ok": False, "status": "api_error", "error_type": error_type, "usage": {}}
+
+
+def ask_coach(creds: dict, ask, client=None, choice: tuple[str, str] | None = None) -> dict:
     """Build a CoachPlanner and return `ask(planner)` plus duration_ms. Never raises for a failed call:
     a missing key is an api_error naming the key (`missing_key`), and any other exception (e.g. a missing SDK) an
     api_error with its type."""
     started = time.monotonic()
     try:
-        result = ask(CoachPlanner(creds, client, provider, choice))
-    except workout_planners.MissingProviderKey as error:
-        result = {"ok": False, "status": "api_error", "error_type": "missing_key", "missing_key": error.key,
-                  "usage": {}}
-    except Exception as error:
-        result = {"ok": False, "status": "api_error", "error_type": type(error).__name__, "usage": {}}
+        result = ask(CoachPlanner(creds, client, choice))
+    except Exception as error:  # building the request failed
+        result = _failure(type(error).__name__)
     result["duration_ms"] = int((time.monotonic() - started) * 1000)
     return result
 
@@ -256,3 +264,8 @@ def describe_call(result: dict) -> str:
     usage = result.get("usage") or {}
     return (f"{result.get('provider')} {result.get('model')}, "
             f"tokens in/out {usage.get('input_tokens')}/{usage.get('output_tokens')}")
+
+
+def call_line(result: dict, step: str = "coach call") -> str:
+    """An `ask_coach` result as one log line's text, `<step> <whole seconds> s (<describe_call>)`: fixed fields only."""
+    return f"{step} {round(result.get('duration_ms', 0) / 1000)} s ({describe_call(result)})"

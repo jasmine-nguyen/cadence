@@ -231,7 +231,7 @@ def run_coach_job(database: Database, secrets: dict, table: str, job_id: str, co
         PAUSED_MEANWHILE_REASON, SAVE_CONFLICT_REASON, adjusted_tonight, not_adjusted_tonight_guard,
     )
     from backend.planned_workouts import read_active_plan
-    from backend.coach_calls import ask_coach, describe_call
+    from backend.coach_calls import ask_coach, call_line
 
     def now() -> datetime:
         return datetime.now(timezone.utc)
@@ -253,7 +253,7 @@ def run_coach_job(database: Database, secrets: dict, table: str, job_id: str, co
         secrets = user_credentials(database, secrets, user_id)  # her stored logins, never the secret's
         situation, coros = steps.prepare(row, plan, secrets)
         result = ask_coach(secrets, lambda planner: steps.ask(planner, situation), client)
-        print(f"{label}: coach call {round(result['duration_ms'] / 1000)} s ({describe_call(result)})")
+        print(f"{label}: {call_line(result)}")
         if not result["ok"]:
             return fail(f"failed (planner {result['status']}); nothing was saved")
         reply = result[steps.reply_key]

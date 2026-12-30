@@ -15,19 +15,18 @@ FAKE_USAGE = {"input_tokens": 120, "output_tokens": 45}
 
 class FakeProvider:
     """Answers each call with the next of `replies` (`(status, text)`, the last one repeats; status None means the
-    text is ready), or fails every call with `error` as an api_error. `requests` holds every request sent."""
+    text is ready), or raises `error` on every call. `requests` holds every request sent."""
 
     def __init__(self, replies=((None, "{}"),), error=None, model="fake-model"):
         self.replies = list(replies)
         self.error = error
         self.model = model
-        self.api_key = None
         self.requests = []
 
     def send(self, request: dict):
         self.requests.append(request)
         if self.error is not None:
-            return "api_error", None, {}, type(self.error).__name__
+            raise self.error
         status, text = self.replies[min(len(self.requests), len(self.replies)) - 1]
         return status, text, dict(FAKE_USAGE), status
 
@@ -36,9 +35,8 @@ _registered = None
 
 
 def make_provider(model, api_key, client=None):
-    """`load_provider`'s hook: the registered FakeProvider, told its model and key."""
+    """`load_provider`'s hook: the registered FakeProvider, told its model."""
     _registered.model = model
-    _registered.api_key = api_key
     return _registered
 
 

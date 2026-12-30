@@ -47,7 +47,7 @@ from backend import plan_generation_runs, workout_planners
 from backend.account_logins import user_credentials
 from backend.calendar_sync import sync_calendar
 from backend.cli_errors import cli_failures, resolve_user_id
-from backend.coach_calls import CLIENT_TIMEOUT_S, MIN_RETRY_S, ask_coach, describe_call
+from backend.coach_calls import CLIENT_TIMEOUT_S, MIN_RETRY_S, ask_coach, call_line, describe_call
 from backend.coros_client import MELBOURNE, CorosSession
 from backend.db import Database, TursoSqlError, backend_name, connect
 from backend.plan_cleanup import retire_or_remove_statements
@@ -382,16 +382,15 @@ def save_plan(database: Database, user_id: str, goal: dict, plan: dict, now: dat
     return plan_id, len(runs), len(strength)
 
 
-def _print_step(label: str, step: str, seconds: float, detail: str = "") -> None:
-    """One step's timing line, `<label>: <step> <whole seconds> s<detail>`: fixed text, never her data."""
-    print(f"{label}: {step} {round(seconds)} s{detail}")
+def _print_step(label: str, step: str, seconds: float) -> None:
+    """One step's timing line, `<label>: <step> <whole seconds> s`: fixed text, never her data."""
+    print(f"{label}: {step} {round(seconds)} s")
 
 
 def _print_call(label: str, step: str, result: dict) -> None:
     """A coach call's timing line: its own time (`ask_coach`'s `duration_ms`), who answered with its tokens, and its
     tries."""
-    _print_step(label, step, result.get("duration_ms", 0) / 1000,
-                f" ({describe_call(result)}){_describe_attempts(result)}")
+    print(f"{label}: {call_line(result, step)}{_describe_attempts(result)}")
 
 
 @contextmanager
@@ -405,7 +404,7 @@ def _timed(label: str, step: str):
 
 
 def _describe_attempts(result: dict) -> str:
-    """A Claude call's tries for its timing line, e.g. ` (tries: 120 s invalid: run_cap; 95 s ok)`, or "" for one
+    """A coach call's tries for its timing line, e.g. ` (tries: 120 s invalid: run_cap; 95 s ok)`, or "" for one
     try that passed. Only outcomes and rule labels, never a problem's text (it quotes her plan)."""
     attempts = result.get("attempts") or []
     if [attempt["outcome"] for attempt in attempts] in ([], ["ok"]):

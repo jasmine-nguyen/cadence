@@ -1,8 +1,9 @@
 """The coach's AI providers (one module per provider) and which one answers each task.
 
 A provider's module has `make_provider(model, api_key, client=None)`, whose result's `send(request)` sends one neutral
-request (`backend/coach_calls.py`) and returns `(status, text, usage, error_type)`. Modules load only when a task uses
-them, so their SDKs never slow a start that asks no coach. Stdlib only here.
+request (`backend/coach_calls.py`) and returns `(status, text, usage, error_type)`, or raises: the shared code makes any
+exception an `api_error`. Modules load only when a task uses them, so their SDKs never slow a start that asks no coach.
+Stdlib only here.
 """
 
 import importlib
@@ -23,11 +24,7 @@ COACH_TASKS = {
 
 
 class MissingProviderKey(Exception):
-    """A task's provider has no API key. Carries the key's name only."""
-
-    def __init__(self, key: str):
-        super().__init__(key)
-        self.key = key
+    """A task's provider has no API key. Its message is the key's name only."""
 
 
 def provider_key(name: str) -> str:

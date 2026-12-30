@@ -8,7 +8,7 @@ import pytest
 from backend import coach_calls, workout_planners
 from backend.workout_planners import claude
 from tests.support.coach_tasks import TASK_ASKS
-from tests.support.fake_claude_client import FakeClient
+from tests.support.fake_claude_client import FakeClient, use_claude_client
 from tests.support.fake_coach_provider import FAKE_KEY_NAME, FakeProvider, register_fake_provider
 from tests.support.plan_goals import sample_goal
 from tests.support.plan_replies import sample_adjustment, sample_plan, sample_situation
@@ -22,7 +22,7 @@ def test_changing_one_task_line_moves_only_that_task_and_its_missing_key_fails_o
 
     fake = register_fake_provider(monkeypatch, FakeProvider(replies=[(None, json.dumps(sample_plan()))]))
     claude_client = FakeClient(text=json.dumps(sample_adjustment(no_change=True)))
-    monkeypatch.setattr(claude, "make_client", lambda api_key: claude_client)
+    use_claude_client(monkeypatch, claude_client)
     monkeypatch.setitem(workout_planners.COACH_TASKS, "new_plan", ("fake", "fake-model-2"))  # the one line
 
     def ask_both(creds):
@@ -50,7 +50,7 @@ def test_changing_one_task_line_moves_only_that_task_and_its_missing_key_fails_o
 def test_moving_any_one_task_line_sends_only_that_task_to_the_other_provider(monkeypatch, moved):
     fake = register_fake_provider(monkeypatch, FakeProvider())
     claude_client = FakeClient(text="{}")
-    monkeypatch.setattr(claude, "make_client", lambda api_key: claude_client)
+    use_claude_client(monkeypatch, claude_client)
     monkeypatch.setitem(workout_planners.COACH_TASKS, moved, ("fake", "fake-model-2"))
     creds = {"CLAUDE_API_KEY": "sk-claude", FAKE_KEY_NAME: "fake-key"}
 
@@ -76,4 +76,5 @@ def test_a_task_with_an_empty_key_or_an_unlisted_provider_is_an_api_error_and_se
     result = coach_calls.ask_coach(creds, TASK_ASKS["new_plan"])
 
     assert (result["ok"], result["status"], result["error_type"]) == (False, "api_error", error_type)
+    assert (result["provider"], result["model"]) == line  # a failure still names who would have answered
     assert made == []
