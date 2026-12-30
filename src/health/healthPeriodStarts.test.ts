@@ -52,6 +52,19 @@ test.each<[string, MenstrualFlowSample[], string[]]>([
     [flow('2025-12-31'), flow('2026-01-01'), flow('2026-01-02')],
     [],
   ],
+  // [A4] the 7-day rule's edge: 8 days apart are two periods, marked or not
+  [
+    'two marked starts 8 days apart are two periods',
+    [flow('2026-07-01', true), flow('2026-07-09', true)],
+    ['2026-07-09', '2026-07-01'],
+  ],
+  [
+    'unmarked flow days 8 days apart are two periods',
+    [flow('2026-10-01'), flow('2026-10-09')],
+    ['2026-10-09', '2026-10-01'],
+  ],
+  // [A5] a start on the window's first day is inside the year the server takes
+  ["a start on the window's first day is sent", [flow(EARLIEST, true)], [EARLIEST]],
   ['no flow entries: no starts', [], []],
 ])('%s', (_case, samples, starts) => {
   expect(healthPeriodStarts(samples, EARLIEST)).toEqual(starts);
