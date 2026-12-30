@@ -61,6 +61,10 @@ function completedReply(done: number, total: number): Extract<TodayReply, { stat
   };
 }
 
+const trees: TestRenderer.ReactTestRenderer[] = [];
+// Unmounted after each test, so a screen still waiting on a watch sync stops polling and Jest can exit.
+afterEach(() => act(() => trees.splice(0).forEach((tree) => tree.unmount())));
+
 function renderTodayScreen(reply: TodayReply, store: Record<string, unknown> = {}) {
   mockStore = {
     todayState: reply.state,
@@ -78,6 +82,7 @@ function renderTodayScreen(reply: TodayReply, store: Record<string, unknown> = {
   act(() => {
     tree = TestRenderer.create(<Today />);
   });
+  trees.push(tree);
   return tree;
 }
 
