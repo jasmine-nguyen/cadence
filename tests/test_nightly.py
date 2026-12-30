@@ -17,6 +17,7 @@ from backend.secrets import SecretsError
 from tests.support.core_rows import new_id, pause_state, plan_row, planned_dates, save_adjustment, seed_user_with_plan
 from tests.support.core_rows import freeze_plan_read, new_user, paired_sends, user_row, watch_walk_row, workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, tagged_block
+from tests.support.fake_parameter_store import PARAMETER_ENV
 from tests.support.plan_replies import change, sample_adjustment
 from tests.support.fake_coros_api import (
     BENCHMARK_EFFORT_CM,
@@ -2232,7 +2233,7 @@ def test_cli_database_failure_exits_1_with_a_fixed_message(backend_db, monkeypat
 @pytest.mark.parametrize(
     ("error", "message"),
     [
-        # Every SecretsError reads the same, whatever its own text says.
+        # Every other SecretsError reads the same, whatever its own text says.
         (SecretsError("secret is not valid JSON"), "error: run_nightly: could not read secret"),
         # Anything else is masked like any other unexpected error: type only, no text.
         (RuntimeError(f"token {CREDS['COROS_PASSWORD']} rejected"), "error: run_nightly: database failed (RuntimeError)"),
@@ -2260,7 +2261,7 @@ def test_cli_unreadable_secret_exits_1_with_a_fixed_message(backend_db, monkeypa
 
 def test_cli_with_no_env_or_secret_exits_1_with_a_fixed_message_and_no_traceback(tmp_path):
     # A real `python -m backend.nightly` run with no .env and no AWS secret: fixed message, no traceback.
-    env = {k: v for k, v in os.environ.items() if k != "CADENCE_AWS_SECRET_ID"}
+    env = {k: v for k, v in os.environ.items() if k not in PARAMETER_ENV}
     env["PYTHONPATH"] = str(REPO_ROOT)
     result = subprocess.run(
         [sys.executable, "-m", "backend.nightly"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30
