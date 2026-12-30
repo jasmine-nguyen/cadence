@@ -23,7 +23,7 @@
         "@kingstinct/react-native-healthkit",
         {
           "NSHealthShareUsageDescription": "Cadence reads your period start dates to ease hard runs around your period.",
-          "NSHealthUpdateUsageDescription": false,
+          "NSHealthUpdateUsageDescription": "Cadence only reads your period start dates. It never adds or changes anything in Apple Health.",
           "background": false
         }
       ]
