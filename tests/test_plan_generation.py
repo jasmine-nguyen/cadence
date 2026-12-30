@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend import calendar_sync, db, plan_generation
+from backend import calendar_sync, coach_calls, db, plan_generation, workout_planners
 from backend.exercise_catalog import refresh_exercise_catalog
 from backend.planned_workouts import parse_steps
 from backend.workout_planner import NEW_PLAN_JSON_SCHEMA
@@ -23,6 +23,7 @@ from tests.support.commands import command_exit_code
 from tests.support.core_rows import JAS_HEART_RATE, new_id, plan_row, set_heart_rate, strength_workout_row, user_row
 from tests.support.core_rows import strength_push_rows, watch_walk_row, workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, sent_strength_request
+from tests.support.fake_coach_provider import FAKE_KEY_NAME, FakeProvider, register_fake_provider
 from tests.support.fake_coros_api import unreadable_secret
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.plan_goals import onboarding_body, sample_goal
@@ -131,7 +132,7 @@ def test_weeks_between_counts_both_ends_and_rounds_a_part_week_up(start, target,
 def test_generate_plan_without_a_claude_key_is_an_api_error_not_a_crash():
     result = plan_generation.generate_plan({}, GOAL)
 
-    assert (result["ok"], result["status"], result["error_type"]) == (False, "api_error", "KeyError")
+    assert (result["ok"], result["status"], result["error_type"]) == (False, "api_error", "missing_key")
     assert isinstance(result["duration_ms"], int)
 
 
@@ -343,11 +344,13 @@ def test_main_dry_run_asks_with_the_settings_goal_and_writes_nothing(env_claude_
                          (db, "connect"), (calendar_sync, "sync_calendar")):
         monkeypatch.setattr(module, name, _must_not_run, raising=False)
     seen = []
-    monkeypatch.setattr(plan_generation, "generate_plan", lambda creds, goal: seen.append((creds, goal)) or result)
+    monkeypatch.setattr(plan_generation, "generate_plan",
+                        lambda creds, goal, choice=None: seen.append((creds, goal, choice)) or result)
 
     assert plan_generation.main(["--dry-run", "--config", str(config)]) == code
 
-    (creds, goal), = seen
+    (creds, goal, choice), = seen
+    assert choice is None  # the task table's coach
     assert creds["CLAUDE_API_KEY"] == "sk-from-env"
     assert goal == sample_goal(start_date="2026-11-30", target_date="2027-02-07", age=47, health_conditions=["asthma"])
     out = capsys.readouterr().out
@@ -356,6 +359,44 @@ def test_main_dry_run_asks_with_the_settings_goal_and_writes_nothing(env_claude_
     assert ("Week 1" in out) is (code == 0)
     if code == 0:
         assert "Dry run: nothing was saved." in out
+
+
+# A dry run can try another coach for that run only: the new plan goes to it, it's named, and the task table stays.
+@pytest.mark.parametrize("flags, expected", [
+    (["--provider", "fake", "--model", "fake-model-3"], ("fake", "fake-model-3")),
+    (["--model", "claude-test-model"], ("claude", "claude-test-model")),  # the table's provider
+], ids=["provider_and_model", "model_only"])
+def test_main_dry_run_uses_the_given_coach_for_that_run_only(tmp_path, monkeypatch, capsys, flags, expected):
+    config = tmp_path / "config.yaml"
+    config.write_text(SETTINGS_YAML)
+    fake = register_fake_provider(monkeypatch, FakeProvider(replies=[(None, json.dumps(sample_plan()))]))
+    monkeypatch.setenv(FAKE_KEY_NAME, "fake-key")
+    claude_client = FakeClient(text=json.dumps(sample_plan()))
+    monkeypatch.setattr(claude, "make_client", lambda api_key: claude_client)
+    monkeypatch.setattr(plan_generation, "get_secrets", lambda: {"CLAUDE_API_KEY": "sk-claude"})
+    table = dict(workout_planners.COACH_TASKS)
+
+    plan_generation.main(["--dry-run", "--config", str(config), *flags])
+
+    sent = fake.requests if expected[0] == "fake" else claude_client.calls
+    assert len(sent) >= 1 and (fake.model if expected[0] == "fake" else sent[0]["model"]) == expected[1]
+    out = capsys.readouterr().out
+    assert f"Coach: {expected[0]} {expected[1]} (this run only)" in out
+    assert workout_planners.COACH_TASKS == table
+
+
+@pytest.mark.parametrize("flags", [
+    ["--provider", "claude", "--model", "claude-opus-5-5"],  # not a dry run
+    ["--dry-run", "--provider", "claude"],  # a provider needs its model
+    ["--dry-run", "--provider", "nope", "--model", "m"],  # not a listed provider
+], ids=["not_dry_run", "provider_without_model", "unknown_provider"])
+def test_main_refuses_coach_flags_outside_a_dry_run_or_without_a_model(monkeypatch, flags):
+    monkeypatch.setattr(plan_generation, "generate_plan", _must_not_run)
+
+    with pytest.raises(SystemExit) as exited:
+        plan_generation.main(flags)
+
+    assert exited.value.code == 2
 
 
 # A missing or broken settings file is a fixed error before any paid call; it never quotes the file.
@@ -429,7 +470,7 @@ def _wire_main(database, tmp_path, monkeypatch, result, sync_error=None):
                         frozen_datetime(datetime(2026, 11, 17, 14, 30, tzinfo=timezone.utc)))
     monkeypatch.setattr(plan_generation, "connect", lambda secrets: database)
     asked, synced = [], []
-    monkeypatch.setattr(plan_generation, "generate_plan", lambda creds, goal: asked.append(goal) or result)
+    monkeypatch.setattr(plan_generation, "generate_plan", lambda creds, goal, choice=None: asked.append(goal) or result)
 
     def fake_sync(database, creds, user_id, today, *args, **kwargs):
         synced.append((user_id, today, len(_saved_workouts(database, user_id))))
@@ -1158,8 +1199,8 @@ class _FocusClient(FakeClient):
 # The strength coach is asked for every focus at the same time, not one after the other, and each focus's workout
 # still lands only on its own days. Under MIN_RETRY_S of the shared budget nothing is asked.
 @pytest.mark.parametrize("budget_s, written", [
-    (claude.CLIENT_TIMEOUT_S, True),
-    (claude.MIN_RETRY_S - 1, False),
+    (coach_calls.CLIENT_TIMEOUT_S, True),
+    (coach_calls.MIN_RETRY_S - 1, False),
 ], ids=["both_asked_at_once", "too_little_left"])
 def test_write_strength_workouts_asks_for_each_focus_at_the_same_time(backend_db, budget_s, written):
     database, backend_name, _, _ = backend_db
@@ -1476,8 +1517,8 @@ def test_run_generation_writes_both_foci_workouts_after_the_sync_and_done(backen
 # The app build's strength calls share what's left of the plan call's 540 s: each waits at most what's left, and none
 # starts with under 90 s left, so the build (plus its COROS sync) can't run past its 900 s Lambda.
 @pytest.mark.parametrize("plan_call_s, strength_timeouts", [
-    (100, [claude.CLIENT_TIMEOUT_S - 100] * 2),
-    (claude.CLIENT_TIMEOUT_S - claude.MIN_RETRY_S + 1, []),
+    (100, [coach_calls.CLIENT_TIMEOUT_S - 100] * 2),
+    (coach_calls.CLIENT_TIMEOUT_S - coach_calls.MIN_RETRY_S + 1, []),
 ], ids=["time_left", "too_little_left"])
 def test_run_generation_gives_the_strength_calls_only_what_is_left_of_the_plan_calls_budget(
         backend_db, monkeypatch, capsys, plan_call_s, strength_timeouts):

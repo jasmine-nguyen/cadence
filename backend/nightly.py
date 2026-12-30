@@ -41,6 +41,7 @@ from backend import coach_limits
 from backend.benchmark_results import save_benchmark_results
 from backend.calendar_sync import sync_calendar
 from backend.cli_errors import CliStage, cli_failures, resolve_user_id, stored_coros_credentials
+from backend.coach_calls import describe_call
 from backend.coros_client import MELBOURNE, CorosSession, CorosWriteError
 from backend.db import Database, TursoError, backend_name, connect
 from backend.menstrual_cycle import read_period_starts, summarise_cycle
@@ -266,6 +267,9 @@ def _adjust_tonight(database: Database, creds: dict, user_id: str, today: date, 
     cycle reaches the logs). Returns the failure status, or None."""
     outcome = adjust_tonight(database, creds, user_id, today, comparison, client, eased_until=eased_until,
                              limits_exempt=limits_exempt)
+    if outcome.coach_call is not None:  # who answered and its tokens only, never the night's data
+        seconds = round((outcome.coach_call.get("duration_ms") or 0) / 1000)
+        print(f"run_nightly: coach call {seconds} s ({describe_call(outcome.coach_call)})")
     if not outcome.ok:  # printed now: a sync or push failure raised later would hide it
         print(f"run_nightly: planner failed (status={outcome.status})")
         return outcome.status

@@ -116,6 +116,7 @@ def test_build_zips_backend_source_and_linux_arm64_deps_reproducibly_without_loc
         "backend/db.py",
         "backend/nightly.py",
         "backend/workout_planners/claude.py",
+        "backend/coach_calls.py",
         "backend/prompts/coaching_rules.md",
         "backend/migrations/0001_create_core_tables.sql",
         "backend/config.example.yaml",
