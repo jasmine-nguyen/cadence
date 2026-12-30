@@ -819,8 +819,6 @@ export interface FeedbackNextUp {
 /** `POST /workouts/{id}/feedback`: what was saved, plus her next run (null when there's none). */
 export interface FeedbackReply {
   effortRating: EffortRating;
-  /** The nearest old rating, sent for older apps; this app reads `effortRating`. */
-  felt?: 'easy' | 'just_right' | 'hard';
   note: string | null;
   nextUp: FeedbackNextUp | null;
 }

@@ -17,7 +17,7 @@ from backend.db import Database
 from backend.distance_units import in_units
 from backend.planned_workouts import RUNS_AND_WALKS_SQL
 from backend.run_splits import KM_PER_MILE, cut_into_splits
-from backend.workout_feedback import NEAREST_FELT
+from backend.workout_feedback import rating_reply
 
 MISSING = "–"
 
@@ -100,10 +100,7 @@ def _activity(row, units: str, with_splits: bool = False) -> dict:
         "avgHr": str(hr) if hr is not None else MISSING,
         "splits": _splits(row["actual_splits_json"], units) if with_splits else [],
     }
-    if row["effort_rating"]:  # older apps read the nearest old rating
-        activity["effortRating"] = row["effort_rating"]
-        activity["felt"] = NEAREST_FELT[row["effort_rating"]]
-    return activity
+    return {**activity, **rating_reply(row["effort_rating"])}
 
 
 def list_activities(database: Database, user_id: str, units: str) -> dict:

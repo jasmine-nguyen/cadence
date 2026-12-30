@@ -20,7 +20,7 @@ import { useServerData } from '@/api/useServerData';
 import { reloadFailed, serverLoadState } from '@/api/serverLoadState';
 import { effortLabel, isHardEffort } from '@/features/feedback/feedbackView';
 import { Split } from '@/state/types';
-import { centredColumn, colors, contentWidth, radius as radii, screenPadding } from '@/theme';
+import { alpha, centredColumn, colors, contentWidth, radius as radii, screenPadding } from '@/theme';
 
 const GRADIENT_HEIGHT = 230;
 
@@ -71,7 +71,7 @@ export default function ActivityDetail() {
               {activity.title}
             </Text>
             {rating ? (
-              <View style={[styles.feltTag, { backgroundColor: feltIsHard ? 'rgba(224,175,104,0.15)' : 'rgba(158,206,106,0.15)' }]}>
+              <View style={[styles.feltTag, { backgroundColor: feltIsHard ? alpha.goldTile : alpha.greenFill }]}>
                 <Check size={14} color={feltColor} strokeWidth={2} />
                 <Text variant="meta" weight="600" style={{ color: feltColor }}>
                   Felt {effortLabel(rating).toLowerCase()}

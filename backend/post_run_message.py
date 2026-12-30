@@ -21,6 +21,7 @@ _EFFORT_LEAD_INS = {
     "max_effort": "That was a max effort, so rest up well: ",
 }
 
+
 def _how_it_went(run: dict, units: str) -> str:
     seconds, km = run["actual_duration_seconds"], run["actual_distance_km"]
     if not seconds:  # nothing to compare with the plan
@@ -56,7 +57,8 @@ def _whats_next(next_run: dict | None, today: date) -> str:
 
 def post_run_message(run: dict, effort_rating: str | None, next_run: dict | None, units: str, today: date) -> str:
     """The line for today's done `run` (a `read_plan_workouts` row), with her five-step rating
-    (`workout_feedback.EFFORT_RATINGS` or None), the next planned session ({date, title, minutes} or None) and her units ('km' or 'mi')."""
+    (`workout_feedback.EFFORT_RATINGS` or None), the next planned session ({date, title, minutes} or None) and her
+    units ('km' or 'mi')."""
     lead_in = _EFFORT_LEAD_INS.get(effort_rating, "")
     next_part = _whats_next(next_run, today)
     if not lead_in:

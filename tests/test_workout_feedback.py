@@ -28,13 +28,13 @@ def test_a_blank_note_is_stored_as_null_and_a_resave_keeps_the_first_saved_time(
 
     # A done one-off (no plan) still takes feedback; a walk from the watch or a done strength day reads as no such
     # workout.
-    assert save_feedback(database, user_id, "walk", "light", None, FIRST_SAVE) == "not_found"
-    assert save_feedback(database, user_id, "gym", "light", None, FIRST_SAVE) == "not_found"
-    assert save_feedback(database, user_id, "one-off", "light", "   \n ", FIRST_SAVE) == "saved"
+    assert save_feedback(database, user_id, "walk", "light", None, FIRST_SAVE) == ("not_found", None)
+    assert save_feedback(database, user_id, "gym", "light", None, FIRST_SAVE) == ("not_found", None)
+    assert save_feedback(database, user_id, "one-off", "light", "   \n ", FIRST_SAVE) == ("saved", "light")
     assert _feedback(database) == [{"workout_id": "one-off", "effort_rating": "light", "felt": "easy", "note": None,
                                     "created_at": FIRST_SAVE.isoformat()}]
 
-    assert save_feedback(database, user_id, "one-off", "max_effort", "  calves tight  ", LATER_SAVE) == "saved"
+    assert save_feedback(database, user_id, "one-off", "max_effort", "  calves tight  ", LATER_SAVE) == ("saved", "max_effort")
     assert _feedback(database) == [{"workout_id": "one-off", "effort_rating": "max_effort", "felt": "hard",
                                     "note": "calves tight", "created_at": FIRST_SAVE.isoformat()}]
 
@@ -98,5 +98,5 @@ def test_something_hurts_eases_3_days_from_the_report_not_the_run_until_she_clea
         (at_ten, None, date(2026, 11, 29)),  # a save that doesn't mention it keeps it
         (at_ten, False, None),
     ):
-        assert save_feedback(database, user_id, "hers", "light", None, now, hurts) == "saved"
+        assert save_feedback(database, user_id, "hers", "light", None, now, hurts) == ("saved", "light")
         assert read_pain_ease_until(database, user_id) == until, (now, hurts)

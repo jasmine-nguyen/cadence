@@ -116,7 +116,7 @@ def test_max_effort_counts_as_hard_and_a_dismissal_saved_before_the_five_step_ra
 
     def rate_max_effort(day):
         saved_at = datetime(2026, 12, 7, 9, 0, tzinfo=timezone.utc)
-        assert save_feedback(database, user_id, rated[day], "max_effort", None, saved_at) == "saved"
+        assert save_feedback(database, user_id, rated[day], "max_effort", None, saved_at) == ("saved", "max_effort")
 
     assert due() is False
     rate_max_effort("2026-12-06")

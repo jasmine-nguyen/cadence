@@ -23,7 +23,6 @@ beforeEach(() => {
   mockParams = { workoutId: 'w1' };
   jest.mocked(postFeedback).mockReset().mockResolvedValue({
     effortRating: 'light',
-    felt: 'easy',
     note: null,
     nextUp: { date: '2026-11-27', title: 'Intervals', minutes: 30 },
   });

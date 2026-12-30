@@ -23,48 +23,55 @@ NEAREST_FELT = {"very_light": "easy", "light": "easy", "moderate": "just_right",
 EFFORT_FROM_FELT = {"easy": "light", "just_right": "moderate", "hard": "hard"}
 NOTE_MAX_CHARS = 500
 
-# The nearest old rating of the saved one, in SQL (for a re-save from an older app).
-_NEAREST_FELT_SQL = "CASE effort_rating " + " ".join("WHEN ? THEN ?" for _ in NEAREST_FELT) + " END"
-_NEAREST_FELT_PARAMS = tuple(value for pair in NEAREST_FELT.items() for value in pair)
+
+def rating_from_request(body: dict) -> tuple[str, bool] | None:
+    """The five-step rating a save's `body` carries, and whether an older app sent it (as `felt`, one of the old
+    three, with no `effortRating`); None when it's missing or not a known rating."""
+    effort_rating, felt = body.get("effortRating"), body.get("felt")
+    from_old_app = effort_rating is None
+    if (from_old_app or felt is not None) and felt not in FELT_VALUES:
+        return None
+    if from_old_app:
+        return EFFORT_FROM_FELT[felt], True
+    return (effort_rating, False) if effort_rating in EFFORT_RATINGS else None
+
+
+def rating_reply(effort_rating: str | None) -> dict:
+    """Her rating as replies carry it, with its nearest old one (`felt`) for older apps; empty when not rated."""
+    return {"effortRating": effort_rating, "felt": NEAREST_FELT[effort_rating]} if effort_rating else {}
 
 
 def save_feedback(database: Database, user_id: str, workout_id: str, effort_rating: str, note: str | None,
-                  now: datetime, hurts: bool | None = None, *, from_old_app: bool = False) -> str:
+                  now: datetime, hurts: bool | None = None, *,
+                  from_old_app: bool = False) -> tuple[str, str | None]:
     """Save (or overwrite) the feedback for one of her done workouts: `effort_rating` on the workout, its nearest old
     rating, the note and "Something hurts" in `feedback`, in one batch.
 
-    Returns "saved", "not_found" (no such workout for this user, or a walk from the watch) or "not_done". A blank note is
-    stored as NULL; overwriting keeps the first save's `created_at`. `hurts`: True saves `now` as when she
-    said something hurts (again: the later time), False clears it, None leaves it as it was. `from_old_app`: the rating
-    came as an old three-step one, so a saved rating with the same nearest old one (Max Effort for "hard") is kept.
+    Returns ("saved", the rating now saved), or "not_found" (no such workout for this user, or a walk from the watch)
+    or "not_done" with None. A blank note is stored as NULL; overwriting keeps the first save's `created_at`.
+    `hurts`: True saves `now` as when she said something hurts (again: the later time), False clears it, None leaves
+    it as it was. `from_old_app`: the rating came as an old three-step one, so a saved rating with the same nearest
+    old one (Max Effort for "hard") is kept.
     """
-    rows = database.execute(f"SELECT status FROM {RUNS_TABLE} WHERE id = ? AND user_id = ?", (workout_id, user_id))
+    rows = database.execute(
+        f"SELECT status, effort_rating FROM {RUNS_TABLE} WHERE id = ? AND user_id = ?", (workout_id, user_id))
     if not rows:
-        return "not_found"
+        return "not_found", None
     if rows[0]["status"] != DONE_STATUS:
-        return "not_done"
-    felt = NEAREST_FELT[effort_rating]
-    if from_old_app:
-        rating_sql = f"CASE WHEN {_NEAREST_FELT_SQL} = ? THEN effort_rating ELSE ? END"
-        rating_params = (*_NEAREST_FELT_PARAMS, felt, effort_rating)
-    else:
-        rating_sql, rating_params = "?", (effort_rating,)
+        return "not_done", None
+    felt, before = NEAREST_FELT[effort_rating], rows[0]["effort_rating"]
+    if from_old_app and NEAREST_FELT.get(before) == felt:
+        effort_rating = before
     database.batch([
+        # First, so migration 0039's trigger on `feedback` finds the rating already there and leaves it alone.
+        ("UPDATE workouts SET effort_rating = ? WHERE id = ? AND user_id = ?", (effort_rating, workout_id, user_id)),
         ("INSERT INTO feedback (id, user_id, workout_id, felt, note, created_at, hurts_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
          " ON CONFLICT(workout_id) DO UPDATE SET felt = excluded.felt, note = excluded.note"
          + ("" if hurts is None else ", hurts_at = excluded.hurts_at"),
          (str(uuid.uuid4()), user_id, workout_id, felt, (note or "").strip() or None, now.isoformat(),
           utc_stamp(now) if hurts else None)),
-        (f"UPDATE workouts SET effort_rating = {rating_sql} WHERE id = ? AND user_id = ?",
-         (*rating_params, workout_id, user_id)),
     ])
-    return "saved"
-
-
-def read_effort_rating(database: Database, user_id: str, workout_id: str) -> str | None:
-    """Her five-step rating of one workout, or None when not rated."""
-    rows = database.execute("SELECT effort_rating FROM workouts WHERE id = ? AND user_id = ?", (workout_id, user_id))
-    return rows[0]["effort_rating"] if rows else None
+    return "saved", effort_rating
 
 
 def next_planned_workout(database: Database, user_id: str, today: date) -> dict | None:

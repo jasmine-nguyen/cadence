@@ -6,6 +6,7 @@ database is a real boundary here (`backend_db`: local SQLite and fake Turso).
 
 import http.client
 import json
+import logging
 import sqlite3
 import subprocess
 import sys
@@ -1848,6 +1849,7 @@ def test_saving_how_her_done_run_felt_stores_it_once_shows_her_next_run_and_tags
 def test_she_rates_a_done_run_on_the_five_step_effort_scale_and_older_apps_sending_three_ratings_keep_working(
     backend_db, monkeypatch, capsys, caplog
 ):
+    caplog.set_level(logging.DEBUG)  # so the check at the end sees every log line, not only warnings
     # Wed 25 Nov in Melbourne: today's run is done, with nothing planned after it.
     database = backend_db[0]
     sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
@@ -1881,11 +1883,13 @@ def test_she_rates_a_done_run_on_the_five_step_effort_scale_and_older_apps_sendi
                                                 "nextUp": None})
     assert stored() == ("max_effort", "hard")
 
-    # An older app re-saving the same run (it only knows "hard") to add a note keeps Max Effort.
-    resaved = post({"felt": "hard", "note": "windy"})
-    assert (resaved.status, resaved.body) == (200, {"effortRating": "max_effort", "felt": "hard", "note": "windy",
-                                                    "nextUp": None})
-    assert stored() == ("max_effort", "hard")
+    # An older app re-saving the same run (it only knows "hard") to add a note keeps Max Effort; an empty new rating
+    # counts as none sent.
+    for body in ({"felt": "hard", "note": "windy"}, {"effortRating": None, "felt": "hard", "note": "windy"}):
+        resaved = post(body)
+        assert (resaved.status, resaved.body) == (200, {"effortRating": "max_effort", "felt": "hard", "note": "windy",
+                                                        "nextUp": None}), body
+        assert stored() == ("max_effort", "hard"), body
 
     # A different old rating from an older app maps onto the scale: easy is Light, just right is Moderate.
     for felt, effort_rating in (("easy", "light"), ("just_right", "moderate")):
