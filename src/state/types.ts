@@ -193,7 +193,8 @@ export interface Activity {
   movingTime: string;
   avgPace: string;
   avgHr: string;
-  felt?: 'easy' | 'just_right' | 'hard';
+  /** Her rating on the watch's five steps; missing until she gives one. */
+  effortRating?: EffortRating;
   splits: Split[];
 }
 
@@ -230,6 +231,7 @@ export interface SettingsState {
   watchSyncPending: boolean;
 }
 
-export type FeltRating = 'easy' | 'just_right' | 'hard';
+/** The COROS watch's five-step effort scale, lightest to hardest. */
+export type EffortRating = 'very_light' | 'light' | 'moderate' | 'hard' | 'max_effort';
 export type CheckinReason = 'busy' | 'low-energy' | 'injury';
 export type PauseDuration = '1week' | '2weeks' | 'until-resume';

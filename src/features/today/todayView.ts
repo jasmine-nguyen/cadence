@@ -139,7 +139,8 @@ export function todayViewFromReply(reply: Exclude<TodayReply, { state: 'empty' }
     strength: reply.strength ? strengthFromReply(reply.strength) : null,
     result: reply.state === 'completed' ? resultFromReply(reply.result, units) : null,
     briefing: (reply.state === 'completed' && reply.result.coachMessage) || DONE_BRIEFING,
-    rated: reply.state === 'completed' && !!reply.result.felt,
+    // A server mid-release may still send only the old `felt`.
+    rated: reply.state === 'completed' && !!(reply.result.effortRating || reply.result.felt),
     paused: reply.state === 'paused' ? pausedFromReply(reply.paused) : null,
     checkInDue: reply.state !== 'paused' && !!reply.checkIn?.due,
     easeOffer: reply.state !== 'paused' && reply.easeOffer,

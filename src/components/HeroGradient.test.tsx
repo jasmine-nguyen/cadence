@@ -30,7 +30,7 @@ const mockActivity: ActivityReply = {
   movingTime: '30:00',
   avgPace: '9:40 /km',
   avgHr: '130',
-  felt: 'easy',
+  effortRating: 'light',
   splits: [],
   units: 'km',
 };

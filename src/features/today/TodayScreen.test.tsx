@@ -118,7 +118,7 @@ describe("Today screen's Nice work card on a finished day", () => {
     expect(buttonsLabelled(tree, 'How did it feel?')).toHaveLength(1);
 
     const reply = completedReply(4, 4);
-    mockStore = { ...mockStore, today: { ...reply, result: { ...reply.result, felt: 'just_right' } } };
+    mockStore = { ...mockStore, today: { ...reply, result: { ...reply.result, effortRating: 'max_effort' } } };
     act(() => tree.update(<Today />));
     expect(buttonsLabelled(tree, 'How did it feel?')).toHaveLength(0);
     expect(buttonsLabelled(tree, 'Summary')).toHaveLength(1);
