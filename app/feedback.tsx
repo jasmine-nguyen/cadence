@@ -2,24 +2,13 @@ import React, { useState } from 'react';
 import { View, Pressable, StyleSheet } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Text, Button, TextField, Screen, ScreenScroll, BottomSheet, Toggle } from '@/components';
-import { Smile, Meh, Frown, Check, Clock } from '@/components/icons';
+import { Check, Clock } from '@/components/icons';
 import { FeedbackNextUp, loginRefused, postFeedback } from '@/api/server';
 import { errorMessage } from '@/auth/cognito';
-import { FELT_LABEL, hurtsCopy, nextUpLabel, savedCopy } from '@/features/feedback/feedbackView';
+import { EFFORT_OPTIONS, effortLabel, hurtsCopy, nextUpLabel, savedCopy } from '@/features/feedback/feedbackView';
 import { useStore } from '@/state/store';
-import { FeltRating } from '@/state/types';
+import { EffortRating } from '@/state/types';
 import { colors, radius as radii } from '@/theme';
-
-const OPTIONS: {
-  value: FeltRating;
-  label: string;
-  color: string;
-  Icon: (p: { size: number; color: string; strokeWidth: number }) => React.ReactElement;
-}[] = [
-  { value: 'easy', label: 'Easy', color: colors.accentGreen, Icon: (p) => <Smile {...p} /> },
-  { value: 'just_right', label: 'Just right', color: colors.accentCyan, Icon: (p) => <Meh {...p} /> },
-  { value: 'hard', label: 'Hard', color: colors.gold, Icon: (p) => <Frown {...p} /> },
-];
 
 const NOTE_MAX_CHARS = 500; // the server's limit
 /** The dev preview's next run (no workout id, so nothing is saved): a Friday, like the design. */
@@ -27,14 +16,14 @@ const PREVIEW_NEXT_UP: FeedbackNextUp = { date: '2026-11-27', title: 'Walk-Run',
 
 /**
  * Post-Workout Feedback — prompt (bottom sheet) → saved confirmation. Skip saves nothing. A run's page passes what she
- * saved before (`felt`, `note`, `hurts` = '1'), as a save overwrites it.
+ * saved before (`effortRating`, `note`, `hurts` = '1'), as a save overwrites it.
  */
 export default function Feedback() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ workoutId?: string; felt?: FeltRating; note?: string; hurts?: string }>();
+  const params = useLocalSearchParams<{ workoutId?: string; effortRating?: EffortRating; note?: string; hurts?: string }>();
   const { workoutId } = params;
   const { signOut } = useStore();
-  const [felt, setFelt] = useState<FeltRating>(params.felt ?? 'just_right');
+  const [rating, setRating] = useState<EffortRating>(params.effortRating ?? 'moderate');
   const [note, setNote] = useState(params.note ?? '');
   const [hurts, setHurts] = useState(params.hurts === '1');
   // Off and never touched: she may have said it hurts before (Today doesn't pass it), so nothing is sent about it.
@@ -54,7 +43,7 @@ export default function Feedback() {
     setSaving(true);
     setError(null);
     try {
-      const reply = await postFeedback(workoutId, felt, note.trim() || null, hurts || hurtsTouched ? hurts : undefined);
+      const reply = await postFeedback(workoutId, rating, note.trim() || null, hurts || hurtsTouched ? hurts : undefined);
       setSaved({ nextUp: reply.nextUp });
     } catch (e) {
       // The root layout sends a signed-out route back to Login.
@@ -84,9 +73,9 @@ export default function Feedback() {
           <Text variant="body" color="textSecondary" center style={styles.savedCopy}>
             You marked this one{' '}
             <Text variant="body" weight="600" color="accentCyan">
-              {FELT_LABEL[felt]}
+              {effortLabel(rating).toLowerCase()}
             </Text>
-            . {hurts ? hurtsCopy(saved.nextUp) : savedCopy(felt, saved.nextUp)}
+            . {hurts ? hurtsCopy(saved.nextUp) : savedCopy(rating, saved.nextUp)}
           </Text>
 
           {next ? (
@@ -121,23 +110,27 @@ export default function Feedback() {
         One tap helps your coach set the right effort next time.
       </Text>
 
+      {/* The watch's five steps as plain emoji; only the picked one's label shows, as on the watch. */}
       <View style={styles.options}>
-        {OPTIONS.map((o) => {
-          const selected = felt === o.value;
+        {EFFORT_OPTIONS.map((o) => {
+          const selected = rating === o.value;
           return (
             <Pressable
               key={o.value}
-              onPress={() => setFelt(o.value)}
-              style={[styles.option, selected ? styles.optionSelected : styles.optionIdle]}
+              onPress={() => setRating(o.value)}
+              accessibilityRole="button"
+              accessibilityLabel={o.label}
+              accessibilityState={{ selected }}
+              style={styles.option}
             >
-              <o.Icon size={34} color={o.color} strokeWidth={1.7} />
-              <Text variant="bodySmall" weight={selected ? '700' : '600'} style={styles.optionLabel}>
-                {o.label}
-              </Text>
+              <Text style={[styles.emoji, !selected && styles.emojiIdle]}>{o.emoji}</Text>
             </Pressable>
           );
         })}
       </View>
+      <Text variant="body" weight="600" color="accentCyan" center style={styles.pickedLabel}>
+        {effortLabel(rating)}
+      </Text>
 
       <View style={styles.hurtsRow}>
         <View style={styles.hurtsText}>
@@ -186,11 +179,12 @@ export default function Feedback() {
 const styles = StyleSheet.create({
   title: { fontSize: 23, marginBottom: 6 },
   copy: { marginBottom: 20 },
-  options: { flexDirection: 'row', gap: 10, marginBottom: 20 },
-  option: { flex: 1, borderRadius: radii.card, paddingVertical: 18, alignItems: 'center', gap: 8 },
-  optionIdle: { borderWidth: 1, borderColor: colors.stroke },
-  optionSelected: { borderWidth: 1.5, borderColor: colors.accentCyan, backgroundColor: 'rgba(42,195,222,0.1)' },
-  optionLabel: { fontSize: 14 },
+  options: { flexDirection: 'row', marginBottom: 6 },
+  // At least 44 pt to tap, with no box around it.
+  option: { flex: 1, minHeight: 56, alignItems: 'center', justifyContent: 'center' },
+  emoji: { fontSize: 38, lineHeight: 46 },
+  emojiIdle: { opacity: 0.35, transform: [{ scale: 0.85 }] },
+  pickedLabel: { marginBottom: 20 },
   hurtsRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 20 },
   hurtsText: { flex: 1, gap: 2 },
   noteField: { marginBottom: 18 },

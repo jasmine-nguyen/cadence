@@ -30,7 +30,7 @@ def test_heart_rate_bands_hard_top_stays_above_its_low_at_the_allowed_range_edge
 
 
 def test_every_band_has_low_under_high_and_under_max_hr_for_every_pair_migration_0023_allows():
-    # 0023's CHECKs: LTHR 100–220, max HR 120–230 and above LTHR.
+    # The database's CHECKs: LTHR 100–220, max HR 120–230 and above LTHR.
     for lthr in range(100, 221):
         for max_hr in range(max(120, lthr + 1), 231):
             for low, high in heart_rate_bands({"lthr_bpm": lthr, "max_hr_bpm": max_hr}).values():

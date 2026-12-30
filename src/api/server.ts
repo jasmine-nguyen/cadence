@@ -12,7 +12,7 @@ import type {
   ActivityHistory,
   CheckinReason,
   DotFor,
-  FeltRating,
+  EffortRating,
   GoalType,
   Injury,
   PauseDuration,
@@ -290,8 +290,10 @@ export interface TodayResult {
   durationS: number | null;
   /** Missing without a distance (e.g. an indoor run). */
   avgPaceSPerKm?: number;
-  /** Her rating; missing until she gives one, and on older servers. */
-  felt?: FeltRating;
+  /** Her five-step rating; missing until she gives one, and on older servers. */
+  effortRating?: EffortRating;
+  /** The nearest of the old three ratings: what an older server sends alone. */
+  felt?: 'easy' | 'just_right' | 'hard';
   /** The coach's line after this run, in her units. Missing on older servers. */
   coachMessage?: string;
 }
@@ -833,7 +835,7 @@ export interface FeedbackNextUp {
 
 /** `POST /workouts/{id}/feedback`: what was saved, plus her next run (null when there's none). */
 export interface FeedbackReply {
-  felt: FeltRating;
+  effortRating: EffortRating;
   note: string | null;
   nextUp: FeedbackNextUp | null;
 }
@@ -841,7 +843,7 @@ export interface FeedbackReply {
 /** Save how her done run felt. Saving again overwrites it. `hurts` left out: what she said before stays. */
 export function postFeedback(
   workoutId: string,
-  felt: FeltRating,
+  effortRating: EffortRating,
   note: string | null,
   hurts?: boolean,
 ): Promise<FeedbackReply> {
@@ -849,7 +851,7 @@ export function postFeedback(
     `/workouts/${encodeURIComponent(workoutId)}/feedback`,
     {
       method: "POST",
-      body: JSON.stringify({ felt, note, hurts }),
+      body: JSON.stringify({ effortRating, note, hurts }),
     },
   );
 }

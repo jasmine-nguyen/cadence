@@ -2,7 +2,7 @@ import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { ScrollView, StyleSheet } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import type { ActivityDetail as ActivityReply } from '@/state/types';
+import { activityReply } from '@/test-support/activityReply';
 import { alpha, colors } from '@/theme';
 import { HeroGradient } from './HeroGradient';
 // The two screens with the hero shading (Expo Router owns app/, so their checks live here).
@@ -21,19 +21,7 @@ jest.mock('@/api/useServerData', () => ({
   useServerData: () => ({ data: mockActivity, error: null, reload: jest.fn() }),
 }));
 
-const mockActivity: ActivityReply = {
-  id: 'run-42',
-  title: 'Easy run',
-  type: 'run',
-  dateLabel: 'Tue 8 Dec',
-  distance: '3.10 km',
-  movingTime: '30:00',
-  avgPace: '9:40 /km',
-  avgHr: '130',
-  felt: 'easy',
-  splits: [],
-  units: 'km',
-};
+const mockActivity = activityReply('light');
 
 function render(element: React.ReactElement) {
   let tree!: TestRenderer.ReactTestRenderer;

@@ -6,6 +6,7 @@ database is a real boundary here (`backend_db`: local SQLite and fake Turso).
 
 import http.client
 import json
+import logging
 import sqlite3
 import subprocess
 import sys
@@ -188,12 +189,14 @@ def test_the_activities_list_and_a_runs_page_show_the_users_saved_done_runs_by_m
     ])
     aug_easy = {
         "id": "aug-easy", "title": "Easy run", "type": "run", "dateLabel": "Mon 3 Aug · 6:05am",
-        "distance": "3.00 km", "movingTime": "32:30", "avgPace": "10:50", "avgHr": "141", "felt": "easy",
+        "distance": "3.00 km", "movingTime": "32:30", "avgPace": "10:50", "avgHr": "141", "effortRating": "light",
+        "felt": "easy",
         "splits": [],
     }
     jul_long = {
         "id": "jul-long", "title": "Long run", "type": "run", "dateLabel": "Wed 15 Jul · 6:12pm",
-        "distance": "6.50 km", "movingTime": "1:05:00", "avgPace": "10:00", "avgHr": "150", "felt": "hard",
+        "distance": "6.50 km", "movingTime": "1:05:00", "avgPace": "10:00", "avgHr": "150", "effortRating": "hard",
+        "felt": "hard",
         "splits": [],
     }
 
@@ -667,7 +670,7 @@ def test_today_completed_carries_the_coachs_line_in_her_units_with_her_rating_an
     message = _today(database, sub)["result"]["coachMessage"]
 
     # 2.55 km is 1.58 mi; 1530 s over it is 16:06 per mile.
-    for fragment in ("1.58 mi", "25:30", "16:06 /mi", "It felt easy", "rest tomorrow, then Long run on Friday"):
+    for fragment in ("1.58 mi", "25:30", "16:06 /mi", "It felt light", "rest tomorrow, then Long run on Friday"):
         assert fragment in message, (fragment, message)
     assert "km" not in message and "knee" not in message
     # Built on each load from saved data: the same reply again, and nothing written.
@@ -1327,7 +1330,7 @@ def test_patch_me_accepts_the_edges_of_each_setting_and_refuses_values_just_past
 
 def test_she_can_save_and_clear_her_heart_rate_through_patch_me_and_a_bad_pair_is_refused_without_echoing_it(
         backend_db):
-    # Threshold and max heart rate are saved as a pair (whole bpm, threshold below max, migration 0023's ranges) and
+    # Threshold and max heart rate are saved as a pair (whole bpm, threshold below max, the database's ranges) and
     # turn on the watch's heart-rate targets; both null clears them back to effort targets.
     database = backend_db[0]
     db.apply_migrations(database)
@@ -1821,12 +1824,14 @@ def test_saving_how_her_done_run_felt_stores_it_once_shows_her_next_run_and_tags
 
     next_up = {"date": "2026-11-27", "title": "Tempo run", "minutes": 25}
     first = post("done-today", {"felt": "just_right"})
-    assert (first.status, first.body) == (200, {"felt": "just_right", "note": None, "nextUp": next_up})
+    assert (first.status, first.body) == (200, {"effortRating": "moderate", "felt": "just_right", "note": None,
+                                                "nextUp": next_up})
 
     # Saving again overwrites: still one row, now with her note (500 characters is the most allowed).
     note = "Legs heavy on the hill. " + "x" * 476
     second = post("done-today", {"felt": "hard", "note": note})
-    assert (second.status, second.body) == (200, {"felt": "hard", "note": note, "nextUp": next_up})
+    assert (second.status, second.body) == (200, {"effortRating": "hard", "felt": "hard", "note": note,
+                                                  "nextUp": next_up})
     assert _feedback_rows(database) == [{"workout_id": "done-today", "felt": "hard", "note": note}]
 
     detail = handle_request(database, "GET", "/activities/done-today", _claims(sub), None, INVITED)
@@ -1839,6 +1844,72 @@ def test_saving_how_her_done_run_felt_stores_it_once_shows_her_next_run_and_tags
         assert post("done-today", body).status == 200
         page = handle_request(database, "GET", "/activities/done-today", _claims(sub), None, INVITED).body
         assert (page["note"], page["hurts"]) == (body.get("note"), hurts), body
+
+
+def test_she_rates_a_done_run_on_the_five_step_effort_scale_and_older_apps_sending_three_ratings_keep_working(
+    backend_db, monkeypatch, capsys, caplog
+):
+    caplog.set_level(logging.DEBUG)  # so the check at the end sees every log line, not only warnings
+    # Wed 25 Nov in Melbourne: today's run is done, with nothing planned after it.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([
+        plan_row(plan_id, sub),
+        workout_row(sub, plan_id, day="2026-11-25", status="completed", workout_id="done-today",
+                    coros_activity_id="act-1", planned_duration_seconds=1800, actual_duration_seconds=1800,
+                    actual_distance_km=3.0),
+    ])
+
+    def post(body):
+        path = "/".join(["", "workouts", "done-today", "feedback"])
+        return handle_request(database, "POST", path, _claims(sub), body, INVITED)
+
+    def stored():
+        [workout] = database.execute("SELECT effort_rating FROM workouts WHERE id = 'done-today'")
+        [feedback] = database.execute("SELECT felt FROM feedback WHERE workout_id = 'done-today'")
+        return workout["effort_rating"], feedback["felt"]
+
+    # A rating outside the five steps, an old rating sent as the new one, or a bad old one beside a good new one.
+    for body in ({"effortRating": "great"}, {"effortRating": "easy"}, {"effortRating": "hard", "felt": "great"},
+                 {"effortRating": "great", "felt": "hard"}):
+        response = post(body)
+        assert (response.status, response.body) == (400, {"error": "bad request body"}), body
+    assert database.execute("SELECT id FROM feedback") == []
+
+    # The new app sends the five-step rating; the reply and `feedback.felt` carry its nearest old rating too.
+    saved = post({"effortRating": "max_effort"})
+    assert (saved.status, saved.body) == (200, {"effortRating": "max_effort", "felt": "hard", "note": None,
+                                                "nextUp": None})
+    assert stored() == ("max_effort", "hard")
+
+    # An older app re-saving the same run (it only knows "hard") to add a note keeps Max Effort; an empty new rating
+    # counts as none sent.
+    for body in ({"felt": "hard", "note": "windy"}, {"effortRating": None, "felt": "hard", "note": "windy"}):
+        resaved = post(body)
+        assert (resaved.status, resaved.body) == (200, {"effortRating": "max_effort", "felt": "hard", "note": "windy",
+                                                        "nextUp": None}), body
+        assert stored() == ("max_effort", "hard"), body
+
+    # A different old rating from an older app maps onto the scale: easy is Light, just right is Moderate.
+    for felt, effort_rating in (("easy", "light"), ("just_right", "moderate")):
+        reply = post({"felt": felt})
+        assert (reply.status, reply.body["effortRating"], reply.body["felt"]) == (200, effort_rating, felt), felt
+        assert stored() == (effort_rating, felt)
+
+    # Very Light's nearest old rating is easy. Today and her run's page show both, so older apps still read it.
+    assert post({"effortRating": "very_light"}).body["felt"] == "easy"
+    assert stored() == ("very_light", "easy")
+    result = _today(database, sub)["result"]
+    assert (result["effortRating"], result["felt"]) == ("very_light", "easy")
+    page = handle_request(database, "GET", "/activities/done-today", _claims(sub), None, INVITED).body
+    assert (page["effortRating"], page["felt"]) == ("very_light", "easy")
+
+    # Ratings are health data: saving and reading them prints and logs none.
+    printed = capsys.readouterr()
+    logged = printed.out + printed.err + caplog.text
+    for rating in ("very_light", "max_effort", "just_right", "moderate"):
+        assert rating not in logged, rating
 
 
 def _reschedule(database, sub, workout_id, body):

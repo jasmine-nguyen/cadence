@@ -22,7 +22,7 @@ beforeEach(() => {
   mockBack.mockClear();
   mockParams = { workoutId: 'w1' };
   jest.mocked(postFeedback).mockReset().mockResolvedValue({
-    felt: 'easy',
+    effortRating: 'light',
     note: null,
     nextUp: { date: '2026-11-27', title: 'Intervals', minutes: 30 },
   });
@@ -66,13 +66,13 @@ test.each([
 
 // "Something hurts" is sent when it's on, or when she turned it off; else it's left out, so an earlier report stays.
 test.each([
-  ['never touched', {}, 0, ['w1', 'just_right', null, undefined], 'Logged — nice work'],
-  ['turned on', {}, 1, ['w1', 'just_right', null, true], 'Logged — take it easy'],
+  ['never touched', {}, 0, ['w1', 'moderate', null, undefined], 'Logged — nice work'],
+  ['turned on', {}, 1, ['w1', 'moderate', null, true], 'Logged — take it easy'],
   [
     'opened from a run she said hurt, then turned off',
-    { felt: 'hard', note: 'knee sore', hurts: '1' },
+    { effortRating: 'max_effort', note: 'knee sore', hurts: '1' },
     1,
-    ['w1', 'hard', 'knee sore', false],
+    ['w1', 'max_effort', 'knee sore', false],
     'Logged — nice work',
   ],
 ])('Something hurts, %s', async (_how, saved, taps, sent, heading) => {
@@ -84,4 +84,49 @@ test.each([
 
   expect(postFeedback).toHaveBeenCalledWith(...sent);
   expect(textIn(tree.root)).toContain(heading);
+});
+
+// The watch's five steps, as one row of emoji: each named for screen readers, only the picked one's label on screen.
+const WATCH_SCALE = ['Very Light', 'Light', 'Moderate', 'Hard', 'Max Effort'];
+
+function ratingLabelsInOrder(root: TestRenderer.ReactTestInstance) {
+  const labels = root
+    .findAll((n) => WATCH_SCALE.includes(n.props.accessibilityLabel) && typeof n.props.onPress === 'function')
+    .map((n) => n.props.accessibilityLabel as string);
+  return labels.filter((label, i) => labels.indexOf(label) === i);
+}
+
+function shownRatingLabels(root: TestRenderer.ReactTestInstance) {
+  const shown = root.findAll((n) => typeof n.props.children === 'string').map((n) => n.props.children as string);
+  return WATCH_SCALE.filter((label) => shown.includes(label));
+}
+
+test('she rates a run on the watch five-step scale by tapping an emoji, and the save sends that rating', async () => {
+  const tree = renderOpenFeedback();
+
+  expect(ratingLabelsInOrder(tree.root)).toEqual(WATCH_SCALE);
+  expect(shownRatingLabels(tree.root)).toEqual(['Moderate']);
+
+  act(() => pressableLabelled(tree.root, 'Max Effort').props.onPress());
+  expect(shownRatingLabels(tree.root)).toEqual(['Max Effort']);
+  expect(pressableLabelled(tree.root, 'Max Effort').props.accessibilityState).toMatchObject({ selected: true });
+
+  await act(async () => buttonsLabelled(tree, 'Save feedback')[0].props.onPress());
+
+  expect(postFeedback).toHaveBeenCalledWith('w1', 'max_effort', null, undefined);
+});
+
+// [A4] Opened from a run she rated before, the sheet starts on that rating; the saved screen names it in the watch's words.
+test('opened on a saved Very Light, the sheet picks it, and saving says she marked it very light', async () => {
+  mockParams = { workoutId: 'w1', effortRating: 'very_light' };
+  const tree = renderOpenFeedback();
+
+  expect(shownRatingLabels(tree.root)).toEqual(['Very Light']);
+  expect(pressableLabelled(tree.root, 'Very Light').props.accessibilityState).toMatchObject({ selected: true });
+  expect(pressableLabelled(tree.root, 'Moderate').props.accessibilityState).toMatchObject({ selected: false });
+
+  await act(async () => buttonsLabelled(tree, 'Save feedback')[0].props.onPress());
+
+  expect(postFeedback).toHaveBeenCalledWith('w1', 'very_light', null, undefined);
+  expect(textIn(tree.root)).toContain('very light');
 });

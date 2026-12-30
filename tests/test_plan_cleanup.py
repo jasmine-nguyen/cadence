@@ -85,7 +85,7 @@ def test_retire_or_remove_keeps_a_plan_only_for_a_done_run_or_done_strength_day(
         assert rows_of_plan(database, plan_id) == {}
 
 
-# The safety copy of the old session tables (migration 0038) still points at plans and adjustments: removing a plan
+# The safety copy of the old session tables still points at plans and adjustments: removing a plan
 # clears its rows there too, so the copy never blocks the removal and keeps none of a removed plan's data. A row
 # outside the plan that carries one of its adjustments only loses the link.
 def test_removing_a_plan_clears_its_rows_from_the_safety_copy_of_the_old_session_tables(backend_db):

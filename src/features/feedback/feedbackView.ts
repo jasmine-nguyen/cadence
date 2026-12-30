@@ -1,9 +1,25 @@
 import type { FeedbackNextUp } from '@/api/server';
 import { calendarDay, WEEKDAY_NAMES } from '@/state/dates';
-import type { FeltRating } from '@/state/types';
+import type { EffortRating } from '@/state/types';
 
-/** The saved screen's words for each rating ("You marked this one just right"). */
-export const FELT_LABEL: Record<FeltRating, string> = { easy: 'easy', just_right: 'just right', hard: 'hard' };
+/** The COROS watch's five effort steps, in its order and wording, each with the emoji the sheet shows. */
+export const EFFORT_OPTIONS: { value: EffortRating; emoji: string; label: string }[] = [
+  { value: 'very_light', emoji: '😌', label: 'Very Light' },
+  { value: 'light', emoji: '🙂', label: 'Light' },
+  { value: 'moderate', emoji: '😐', label: 'Moderate' },
+  { value: 'hard', emoji: '😣', label: 'Hard' },
+  { value: 'max_effort', emoji: '🥵', label: 'Max Effort' },
+];
+
+/** The watch's label for a rating ("Max Effort"). */
+export function effortLabel(rating: EffortRating): string {
+  return EFFORT_OPTIONS.find((o) => o.value === rating)!.label;
+}
+
+/** Hard and Max Effort: the ratings the coach eases for. */
+export function isHardEffort(rating: EffortRating): boolean {
+  return rating === 'hard' || rating === 'max_effort';
+}
 
 function weekday(iso: string): string {
   return WEEKDAY_NAMES[calendarDay(iso).getDay()];
@@ -17,10 +33,10 @@ export function hurtsCopy(nextUp: FeedbackNextUp | null): string {
   return `${easing} If it doesn't settle, see a doctor or physio.`;
 }
 
-/** The coach line after a save. Only "just right" names a day; the others wait for the plan check. */
-export function savedCopy(felt: FeltRating, nextUp: FeedbackNextUp | null): string {
-  if (felt === 'hard') return 'Your coach will take that into account at the next plan check.';
-  if (felt === 'easy') return 'Your coach will see this at the next plan check.';
+/** The coach line after a save. Only Moderate names a day; the others wait for the plan check. */
+export function savedCopy(rating: EffortRating, nextUp: FeedbackNextUp | null): string {
+  if (isHardEffort(rating)) return 'Your coach will take that into account at the next plan check.';
+  if (rating !== 'moderate') return 'Your coach will see this at the next plan check.';
   return nextUp
     ? `Your coach will keep ${weekday(nextUp.date)} at a similar effort.`
     : 'Your coach will keep a similar effort at the next plan check.';
