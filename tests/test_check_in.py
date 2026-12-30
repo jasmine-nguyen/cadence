@@ -6,6 +6,7 @@ faked: the Claude client, coros-mcp and Turso. The addresses the app calls are c
 """
 
 import json
+import re
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
@@ -50,7 +51,7 @@ def _seeded(backend_db, **plan):
 
 
 def test_a_check_in_asks_the_coach_with_her_reason_saves_its_change_as_a_check_in_and_updates_the_watch(
-        backend_db, monkeypatch):
+        backend_db, monkeypatch, capsys):
     # She says it's a niggle; the coach drops Thursday's run for a lighter restart.
     database, user_id, plan_id, ids = _seeded(backend_db)
     coros_fake = FakeCorosCalendar()
@@ -91,6 +92,12 @@ def test_a_check_in_asks_the_coach_with_her_reason_saves_its_change_as_a_check_i
     assert row["status"] == "done"
     summary = json.loads(row["summary_json"])
     assert (summary["before"], summary["after"]) == ({"runs": 2, "easyRuns": 2}, {"runs": 1, "easyRuns": 1})
+
+    # The log names who answered and its tokens in one fixed-field line, never her reason or the reply.
+    out = capsys.readouterr()
+    [call_line] = [line for line in out.out.splitlines() if ": coach call " in line]
+    assert re.fullmatch(r".+: coach call \d+ s \(claude claude-opus-5-5, tokens in/out 4200/1900\)", call_line)
+    assert "injury" not in out.out + out.err and "lighter restart" not in out.out + out.err
 
 
 @pytest.mark.parametrize("days, plan_status, expected", [
