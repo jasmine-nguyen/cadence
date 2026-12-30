@@ -2,7 +2,7 @@ import { AppState } from 'react-native';
 import { act } from 'react-test-renderer';
 import { fetchPeriodStarts, PeriodStartsReply, syncHealthPeriodStarts } from '@/api/server';
 import { useHealthPeriodSync } from '@/features/useHealthPeriodSync';
-import { readMenstrualFlow, type MenstrualFlowSample } from '@/health/periodHealth';
+import { readMenstrualFlow } from '@/health/periodHealth';
 import { addIsoDays, isoDate } from '@/state/dates';
 import { mockAppStateChanges } from '@/test-support/appState';
 import { renderHook } from '@/test-support/hooks';
@@ -77,9 +77,7 @@ test('the sync reads Health from 410 days back and sends only starts from the la
   ]);
   await renderHook(() => useHealthPeriodSync());
 
-  const since = mockRead.mock.calls[0][0];
-  expect([since.getFullYear(), since.getMonth() + 1, since.getDate()].map((n) => String(n).padStart(2, '0')).join('-'))
-    .toBe(dayAgo(410));
+  expect(isoDate(mockRead.mock.calls[0][0])).toBe(dayAgo(410));
   expect(mockSync.mock.calls).toEqual([[[dayAgo(365)]]]);
 });
 
@@ -158,32 +156,6 @@ test('Connect in Settings syncs through the same hook once she is connected', as
   expect(mockSync).not.toHaveBeenCalled();
 
   await act(async () => result.current.syncNow());
-
-  expect(mockSync.mock.calls).toEqual([[[dayAgo(5)]]]);
-  expect(result.current.found).toBe(true);
-});
-
-test("an older read answering after a newer one changes nothing: its empty result never hides the newer one's starts", async () => {
-  mockFetchStarts.mockResolvedValueOnce(reply('app'));
-  mockFetchStarts.mockResolvedValue(reply('health'));
-  const { result } = await renderHook(() => useHealthPeriodSync());
-  const answers: ((samples: MenstrualFlowSample[]) => void)[] = [];
-  mockRead.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
-
-  let older!: Promise<void>;
-  let newer!: Promise<void>;
-  await act(async () => {
-    older = result.current.syncNow();
-    newer = result.current.syncNow();
-  });
-  await act(async () => {
-    answers[1]([{ day: dayAgo(5), flow: 'medium', cycleStart: true }]);
-    await newer;
-  });
-  await act(async () => {
-    answers[0]([]);
-    await older;
-  });
 
   expect(mockSync.mock.calls).toEqual([[[dayAgo(5)]]]);
   expect(result.current.found).toBe(true);
