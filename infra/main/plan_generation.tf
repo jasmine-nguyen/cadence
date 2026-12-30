@@ -10,7 +10,7 @@ resource "aws_cloudwatch_log_group" "plan_generation" {
   retention_in_days = 30
 }
 
-# --- Role: its own logs, read the one parameter (Turso, COROS and Claude are reached over HTTPS) ---
+# --- Role: its own logs, read its own parameters (Turso, COROS and Claude are reached over HTTPS) ---
 
 resource "aws_iam_role" "plan_generation" {
   name               = local.plan_generation_name
@@ -24,8 +24,8 @@ data "aws_iam_policy_document" "plan_generation" {
   }
 
   statement {
-    actions   = ["ssm:GetParameter"]
-    resources = [local.secret_parameter_arn]
+    actions   = ["ssm:GetParameters"]
+    resources = local.parameter_arns.plan_generation
   }
 }
 
@@ -50,8 +50,9 @@ resource "aws_lambda_function" "plan_generation" {
 
   environment {
     variables = {
-      CADENCE_AWS_SECRET_ID  = local.secret_parameter_name
-      PYTHON_KEYRING_BACKEND = "keyring.backends.null.Keyring"
+      CADENCE_AWS_PARAMETER_PREFIX = local.parameter_prefix
+      CADENCE_AWS_PARAMETER_KEYS   = join(",", local.parameter_keys.plan_generation)
+      PYTHON_KEYRING_BACKEND       = "keyring.backends.null.Keyring"
     }
   }
 

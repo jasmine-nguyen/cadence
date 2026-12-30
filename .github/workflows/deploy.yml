@@ -178,12 +178,18 @@ jobs:
         run: terraform -chdir=infra/main init -input=false -lockfile=readonly -no-color
       - name: Apply database migrations
         # Before the new code goes live: a failure here stops the release and the old code keeps running.
-        # CADENCE_AWS_SECRET_ID stays unset, so backend.db needs only the standard library (no pip install).
+        # The parameter key list stays unset, so backend.db needs only the standard library (no pip install).
         run: |
           set -euo pipefail
-          secret=$(aws ssm get-parameter --name /cadence/prod --with-decryption --query Parameter.Value --output text)
-          url=$(jq -r '.TURSO_DATABASE_URL // empty' <<<"$secret")
-          token=$(jq -r '.TURSO_AUTH_TOKEN // empty' <<<"$secret")
+          reply=$(aws ssm get-parameters --names /cadence/prod/TURSO_DATABASE_URL /cadence/prod/TURSO_AUTH_TOKEN --with-decryption --output json)
+          missing=$(jq -r '.InvalidParameters | join(", ")' <<<"$reply")
+          if [ -n "$missing" ]; then
+            echo "missing from Parameter Store: $missing" >&2
+            exit 1
+          fi
+          values=$(jq '.Parameters | map({(.Name): .Value}) | add' <<<"$reply")
+          url=$(jq -r '."/cadence/prod/TURSO_DATABASE_URL"' <<<"$values")
+          token=$(jq -r '."/cadence/prod/TURSO_AUTH_TOKEN"' <<<"$values")
           if [ -n "$url" ]; then echo "::add-mask::$url"; fi
           if [ -n "$token" ]; then echo "::add-mask::$token"; fi
           TURSO_DATABASE_URL="$url" TURSO_AUTH_TOKEN="$token" python3 -m backend.db --require-turso
