@@ -3,36 +3,39 @@
 Loaded as a pytest plugin (tests/conftest.py): every test starts in local mode with an empty
 secrets cache, so a secret read in one test never shows up in another."""
 
-import json
 import sys
 
 import pytest
 
 from backend import secrets
 
-NAME = "/cadence/prod"
+PREFIX = "/cadence/prod/"
+PARAMETER_ENV = (secrets.PARAMETER_PREFIX_ENV, secrets.PARAMETER_KEYS_ENV)
+# The pair every Lambda lists.
+TURSO_PARAMETERS = {"TURSO_DATABASE_URL": "libsql://cadence-test.turso.io", "TURSO_AUTH_TOKEN": "turso-test-token"}
 
 
-def reply(value):
-    """A `get_parameter` reply holding `value`: a dict is sent as JSON, a str as it is."""
-    return {"Parameter": {"Value": json.dumps(value) if isinstance(value, dict) else value}}
+def install_parameters(monkeypatch, values=None, error=None, keys=None):
+    """One Parameter Store SecureString per key, `/cadence/prod/<KEY>`, read with `get_parameters`.
 
-
-def install(monkeypatch, response=None, error=None, name=NAME):
-    """`response` is a reply dict, or a list of them returned one per call.
-
-    Returns the `(Name, WithDecryption)` pairs read, one per call."""
+    `values` maps bare key names to values (or is a list of such dicts, one per call). `keys` is the
+    Lambda's key list (default: the keys of `values`, or the Turso keys when there are none); a listed
+    name with no value comes back in `InvalidParameters`, as AWS does. Parameters come back in reverse order: AWS promises none.
+    Returns the `(tuple(Names), WithDecryption)` pairs read, one per call."""
     calls = []
-    responses = response if isinstance(response, list) else None
+    per_call = values if isinstance(values, list) else [values or {}]
+    keys = keys or list(per_call[0] or TURSO_PARAMETERS)
 
     class FakeClient:
-        def get_parameter(self, Name, WithDecryption=False):
-            calls.append((Name, WithDecryption))
+        def get_parameters(self, Names, WithDecryption=False):
+            calls.append((tuple(Names), WithDecryption))
             if error is not None:
                 raise error
-            if responses is not None:
-                return responses[min(len(calls), len(responses)) - 1]
-            return response
+            stored = {PREFIX + key: value for key, value in per_call[min(len(calls), len(per_call)) - 1].items()}
+            return {
+                "Parameters": [{"Name": name, "Value": stored[name]} for name in reversed(Names) if name in stored],
+                "InvalidParameters": [name for name in Names if name not in stored],
+            }
 
     def client(service, *args, **kwargs):
         assert service == "ssm"
@@ -41,13 +44,15 @@ def install(monkeypatch, response=None, error=None, name=NAME):
     fake_boto3 = type(sys)("boto3")
     fake_boto3.client = client
     monkeypatch.setitem(sys.modules, "boto3", fake_boto3)
-    monkeypatch.setenv("CADENCE_AWS_SECRET_ID", name)
+    monkeypatch.setenv(secrets.PARAMETER_PREFIX_ENV, PREFIX)
+    monkeypatch.setenv(secrets.PARAMETER_KEYS_ENV, ",".join(keys))
     return calls
 
 
 @pytest.fixture(autouse=True)
 def fresh_secrets_cache(monkeypatch):
-    monkeypatch.delenv("CADENCE_AWS_SECRET_ID", raising=False)
+    for name in PARAMETER_ENV:
+        monkeypatch.delenv(name, raising=False)
     secrets.clear_cache()
     yield
     secrets.clear_cache()

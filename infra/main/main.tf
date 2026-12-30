@@ -8,12 +8,26 @@ locals {
 
 data "aws_caller_identity" "current" {}
 
-# Every Lambda reads its keys from one SSM SecureString parameter (standard tier, default
-# aws/ssm key). Jas creates it by hand; it is never a Terraform resource or data source, so
-# its value stays out of state and plans work with the preview role's ssm:GetParameter* deny.
+# Each key is its own SSM SecureString, /cadence/prod/<KEY> (standard tier, default aws/ssm key).
+# Jas creates them by hand via CLI; they are never Terraform resources or data sources, so
+# their values stay out of state and plans work with the preview role's ssm:GetParameter* deny.
+# Each Lambda may read only the keys listed for it here, in one GetParameters call
+# (backend/secrets.py reads CADENCE_AWS_PARAMETER_PREFIX + each of CADENCE_AWS_PARAMETER_KEYS).
+# At most 10 keys a Lambda: the most one call takes.
 locals {
-  secret_parameter_name = "/cadence/prod"
-  secret_parameter_arn  = "arn:aws:ssm:ap-southeast-2:${data.aws_caller_identity.current.account_id}:parameter/cadence/prod"
+  parameter_prefix = "/cadence/prod/"
+  parameter_keys = {
+    nightly         = ["TURSO_DATABASE_URL", "TURSO_AUTH_TOKEN", "CLAUDE_API_KEY", "CADENCE_CREDS_KEY", "CADENCE_INVITED_EMAILS"]
+    nightly_starter = ["TURSO_DATABASE_URL", "TURSO_AUTH_TOKEN"]
+    plan_generation = ["TURSO_DATABASE_URL", "TURSO_AUTH_TOKEN", "CLAUDE_API_KEY", "CADENCE_CREDS_KEY"]
+    api             = ["TURSO_DATABASE_URL", "TURSO_AUTH_TOKEN", "CADENCE_CREDS_KEY", "CADENCE_INVITED_EMAILS"]
+    reminder        = ["TURSO_DATABASE_URL", "TURSO_AUTH_TOKEN", "EXPO_ACCESS_TOKEN"]
+  }
+  parameter_arns = {
+    for fn, keys in local.parameter_keys : fn => [
+      for k in keys : "arn:aws:ssm:ap-southeast-2:${data.aws_caller_identity.current.account_id}:parameter${local.parameter_prefix}${k}"
+    ]
+  }
 }
 
 resource "aws_cloudwatch_log_group" "nightly" {
@@ -21,7 +35,7 @@ resource "aws_cloudwatch_log_group" "nightly" {
   retention_in_days = 30
 }
 
-# --- Lambda execution role: write its own logs, read the one parameter ---
+# --- Lambda execution role: write its own logs, read its own parameters ---
 
 data "aws_iam_policy_document" "lambda_assume" {
   statement {
@@ -45,8 +59,8 @@ data "aws_iam_policy_document" "nightly" {
   }
 
   statement {
-    actions   = ["ssm:GetParameter"]
-    resources = [local.secret_parameter_arn]
+    actions   = ["ssm:GetParameters"]
+    resources = local.parameter_arns.nightly
   }
 
   # A failed night emails why (backend/nightly_failure_reasons.py) through the alarm's topic.
@@ -78,9 +92,10 @@ resource "aws_lambda_function" "nightly" {
 
   environment {
     variables = {
-      CADENCE_AWS_SECRET_ID       = local.secret_parameter_name
-      CADENCE_SNS_ALERT_TOPIC_ARN = aws_sns_topic.nightly_alerts.arn
-      PYTHON_KEYRING_BACKEND      = "keyring.backends.null.Keyring"
+      CADENCE_AWS_PARAMETER_PREFIX = local.parameter_prefix
+      CADENCE_AWS_PARAMETER_KEYS   = join(",", local.parameter_keys.nightly)
+      CADENCE_SNS_ALERT_TOPIC_ARN  = aws_sns_topic.nightly_alerts.arn
+      PYTHON_KEYRING_BACKEND       = "keyring.backends.null.Keyring"
       # Only /tmp is writable: without this, speediance-cli falls back to the read-only
       # package folder. Expect a fresh Speediance login after cold starts.
       SPEEDIANCE_TOKEN_CACHE = "/tmp/speediance/token.json"
