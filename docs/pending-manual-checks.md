@@ -537,6 +537,22 @@ On Jas's phone and watch. COROS keeping the link after a type change is unconfir
 3. [ ] **Started from its entry.** Start the walk from its calendar entry without changing its type. That night's log has `1 added walk(s)` and `0 unplanned run(s)`, and Activities lists it as a walk outside the totals.
 4. [ ] **Type changed to Walk.** Another day: start it from its entry, then change the recording's type to Walk in the COROS app before 22:00. It's saved done as a walk. If it's saved missed with a separate walk instead, COROS dropped the link: note it on the card.
 
+## Period starts from Apple Health
+
+On Jas's iPhone with her real Health data, in a new development build (the Simulator has no real Health data). Settings → Cycle.
+
+1. [ ] **Before the build.** The HealthKit capability is on for bundle id `jasmine.cadence.app` in the Apple Developer account (EAS syncs capabilities on `eas build`; else turn it on by hand under Identifiers).
+2. [ ] **Connect.** Not connected, Cycle shows Period started today, Last period start and Connect Apple Health. iOS asks for nothing until the tap; then it asks to read Menstrual Flow only, and nothing to write.
+3. [ ] **Past starts.** Once allowed, Last period start shows her latest Health start with "From Apple Health" under it, as plain text with no tap, and the line about the Health app. Both ways to log by hand are gone.
+4. [ ] **Start detection.** The starts saved match the first day of each period in Health over the last year (spotting before a period not counted as its own start). If not, note which on the card.
+5. [ ] **Move and delete in Health.** Move the latest start a day in Health, reopen Cadence: the new day shows. Delete it in Health, reopen: the one before shows.
+6. [ ] **No duplicates.** Close and reopen Cadence a few times: still one start per period.
+7. [ ] **Same period.** A hand-logged start 7 days or less from a Health one is replaced by it; one 8 days apart stays.
+8. [ ] **Permission off.** In Health, turn off Cadence's Menstrual Flow access and reopen: "No period dates found in Apple Health" with what to check, and no saved date is deleted. Log here instead brings hand logging back, with the dates still there.
+9. [ ] **Refused.** Disconnect, Connect again and refuse in the iOS sheet (or with access already off): the nothing-found state shows, and Log here instead works.
+10. [ ] **Disconnect.** Disconnect Apple Health keeps the dates and brings hand logging back, on her other phone too.
+11. [ ] **No dates in logs.** CloudWatch logs for `cadence-api` around these checks hold no dates.
+
 ## One parameter per key (CAD-167)
 
 From the Mac, with AWS credentials. Never print a value.

@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Pressable, Alert, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text, ScreenScroll, Toggle, Slider, GradientTile, ErrorBanner, SERVER_ERROR } from '@/components';
@@ -15,6 +15,7 @@ import {
   Watch,
   Dumbbell,
   Activity,
+  Heart,
 } from '@/components/icons';
 import {
   addPeriodStart,
@@ -24,7 +25,11 @@ import {
   type AccountService,
   fetchPeriodStarts,
   replaceShoe,
+  type ServerError,
+  setPeriodSource,
 } from '@/api/server';
+import { requestPeriodAccess } from '@/health/periodHealth';
+import { useHealthPeriodState } from '@/features/useHealthPeriodSync';
 import { useServerData } from '@/api/useServerData';
 import { anyFirstLoadFailed } from '@/api/serverLoadState';
 import { TabHeader } from '@/features/TabHeader';
@@ -32,7 +37,7 @@ import { ConnectedAccountSheet } from '@/features/ConnectedAccountSheet';
 import { connectionLabel } from '@/features/connectedAccounts';
 import { PausePlanSheet } from '@/features/PausePlanSheet';
 import { PeriodStartsSheet } from '@/features/PeriodStartsSheet';
-import { lastStartLabel, loggedToday, savePeriodPick, startToMove } from '@/features/periodStarts';
+import { cycleRows, lastStartLabel, loggedToday, savePeriodPick, startToMove } from '@/features/periodStarts';
 import { ReminderTimeSheet } from '@/features/ReminderTimeSheet';
 import { HeartRateSheet } from '@/features/HeartRateSheet';
 import { ShoeSheet } from '@/features/ShoeSheet';
@@ -84,11 +89,41 @@ export default function SettingsScreen() {
     setPeriodOpen(false);
     void changeStarts(
       call,
-      "You've already logged that day.",
+      // Another phone connected Apple Health meanwhile: the reload shows its rows.
+      (e: ServerError) =>
+        e.code === 'health connected' ? 'Your period dates come from Apple Health now.' : "You've already logged that day.",
       "Couldn't save your period start. Try again.",
     );
   };
   const canLogToday = starts !== null && !loggedToday(starts, today) && !savingStart;
+  // One way to log at a time, for all her phones; by hand until loaded (inert till then).
+  const health = useHealthPeriodState();
+  const cycle = periodStarts.data ? cycleRows(periodStarts.data.source, health.found) : 'byHand';
+  // The app-wide Health sync saved new dates: show them.
+  const seenSync = useRef(health.synced);
+  const reloadStarts = periodStarts.reload;
+  useEffect(() => {
+    if (health.synced === seenSync.current) return;
+    seenSync.current = health.synced;
+    reloadStarts();
+  }, [health.synced, reloadStarts]);
+  const connectHealth = () =>
+    void changeStarts(
+      async () => {
+        await requestPeriodAccess(); // iOS asks only now, and only for menstrual flow
+        await setPeriodSource('health');
+        await health.syncNow();
+      },
+      "Couldn't connect Apple Health. Try again.",
+      "Couldn't connect Apple Health. Try again.",
+    );
+  // Saved dates stay; hand logging comes back.
+  const disconnectHealth = () =>
+    void changeStarts(
+      () => setPeriodSource('app'),
+      "Couldn't disconnect Apple Health. Try again.",
+      "Couldn't disconnect Apple Health. Try again.",
+    );
   // Her current pair; the Shoes row stays inert until it's loaded.
   const currentShoe = useServerData(fetchCurrentShoe);
   const [shoeOpen, setShoeOpen] = useState(false);
@@ -242,24 +277,85 @@ export default function SettingsScreen() {
 
         {/* Cycle: only the days her period started are saved. */}
         <Group label="Cycle">
-          <Row
-            icon={<CalendarPlus size={20} color={colors.textSecondary} strokeWidth={1.8} />}
-            label="Period started today"
-            onPress={canLogToday ? () => saveStart(() => addPeriodStart()) : undefined}
-            dimmed={!canLogToday}
-            divider
-          >
-            {starts && loggedToday(starts, today) && <Text variant="body" weight="500" color="textSecondary">Logged</Text>}
-          </Row>
-          <Row
-            icon={<CalendarRange size={20} color={colors.textSecondary} strokeWidth={1.8} />}
-            label="Last period start"
-            onPress={starts ? () => setPeriodOpen(true) : undefined}
-          >
-            <Text variant="body" weight="500" color="textSecondary">
-              {starts ? (lastStartLabel(starts, today) ?? 'Not logged') : ''}
-            </Text>
-          </Row>
+          {cycle === 'byHand' && (
+            <>
+              <Row
+                icon={<CalendarPlus size={20} color={colors.textSecondary} strokeWidth={1.8} />}
+                label="Period started today"
+                onPress={canLogToday ? () => saveStart(() => addPeriodStart()) : undefined}
+                dimmed={!canLogToday}
+                divider
+              >
+                {starts && loggedToday(starts, today) && <Text variant="body" weight="500" color="textSecondary">Logged</Text>}
+              </Row>
+              <Row
+                icon={<CalendarRange size={20} color={colors.textSecondary} strokeWidth={1.8} />}
+                label="Last period start"
+                onPress={starts ? () => setPeriodOpen(true) : undefined}
+                divider
+              >
+                <Text variant="body" weight="500" color="textSecondary">
+                  {starts ? (lastStartLabel(starts, today) ?? 'Not logged') : ''}
+                </Text>
+              </Row>
+              <Row
+                icon={<Heart size={20} color={colors.textSecondary} strokeWidth={1.8} />}
+                label="Connect Apple Health"
+                onPress={starts && !savingStart ? connectHealth : undefined}
+                dimmed={savingStart}
+              >
+                <ChevronRight size={18} color={colors.textMuted} strokeWidth={2.2} />
+              </Row>
+            </>
+          )}
+          {cycle === 'health' && (
+            <>
+              {/* Plain text: the date is changed in the Health app. */}
+              <Row
+                icon={<CalendarRange size={20} color={colors.textSecondary} strokeWidth={1.8} />}
+                label="Last period start"
+                detail="From Apple Health"
+                divider
+              >
+                <Text variant="body" weight="500" color="textSecondary">
+                  {starts ? (lastStartLabel(starts, today) ?? 'Not logged') : ''}
+                </Text>
+              </Row>
+              <View style={[styles.row, styles.divider]}>
+                <Text variant="bodySmall" color="textSecondary">
+                  Log or change your period in the Health app. Cadence updates when you open it.
+                </Text>
+              </View>
+              <Row
+                icon={<Heart size={20} color={colors.textSecondary} strokeWidth={1.8} />}
+                label="Disconnect Apple Health"
+                onPress={savingStart ? undefined : disconnectHealth}
+                dimmed={savingStart}
+              />
+            </>
+          )}
+          {cycle === 'healthEmpty' && (
+            <>
+              <View style={[styles.row, styles.divider, styles.note]}>
+                <Text variant="body" weight="500">
+                  No period dates found in Apple Health
+                </Text>
+                <Text variant="bodySmall" color="textSecondary">
+                  Check that your period is logged in the Health app and that Cadence can read it: in Health, tap your
+                  picture, then Apps, then Cadence, and turn on Menstrual Flow.
+                </Text>
+              </View>
+              <Pressable
+                style={[styles.row, savingStart && styles.dimmed]}
+                onPress={savingStart ? undefined : disconnectHealth}
+                accessibilityRole="button"
+              >
+                <Text variant="body" weight="600" color="accentCyan">
+                  Log here instead
+                </Text>
+              </Pressable>
+            </>
+          )}
         </Group>
 
         {/* Plan */}
@@ -379,9 +475,12 @@ function Row({
   onPress,
   divider,
   dimmed,
+  detail,
 }: {
   icon: React.ReactNode;
   label: string;
+  /** A small line under the label, e.g. where the value comes from. */
+  detail?: string;
   children?: React.ReactNode;
   onPress?: () => void;
   divider?: boolean;
@@ -395,9 +494,16 @@ function Row({
     >
       <View style={styles.rowLeft}>
         {icon}
-        <Text variant="body" weight="500">
-          {label}
-        </Text>
+        <View>
+          <Text variant="body" weight="500">
+            {label}
+          </Text>
+          {detail && (
+            <Text variant="bodySmall" color="textMuted">
+              {detail}
+            </Text>
+          )}
+        </View>
       </View>
       {children}
     </Container>
@@ -424,6 +530,7 @@ const styles = StyleSheet.create({
   rowLeft: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   divider: { borderBottomWidth: 1, borderBottomColor: colors.stroke },
   dimmed: { opacity: 0.45 },
+  note: { gap: 6 },
   sliderHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
   statusDot: { width: 9, height: 9, borderRadius: 5, backgroundColor: colors.accentGreen },
   statusDotWarning: { backgroundColor: colors.gold },

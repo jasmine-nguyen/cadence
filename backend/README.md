@@ -433,7 +433,8 @@ both back ends.
   planner's kind of run, finer than `type`), `plans.rationale`. Written by
   `plan_generation.py`; a resume copies them to the moved runs.
 - `period_starts` (`0015_create_period_starts.sql`): the days her period started, logged in
-  the app; one row per user per day, nothing else about the cycle. Health data: never logged.
+  the app or synced from Apple Health (`source`, migration 0039); one row per user per day,
+  nothing else about the cycle. Health data: never logged.
 - `exercise_catalog` (`0017_create_exercise_catalog.sql`): her GM2 exercise shortlist, one
   row per user per Speediance `exercise_id`. See "Exercise catalogue".
 - `strength_pushes` (`0020_create_strength_pushes.sql`): every strength workout sent to the GM2,
@@ -711,6 +712,16 @@ the same database, and `app_api.handle_request` runs the route.
   (`{"date"}`) fixes a date and keeps the id; `DELETE` removes one. All three reply 204. Dates must be from a year
   back to her today (else 400); a day already logged is 409; another user's or an unknown id
   is 404. Errors are fixed text and never echo a date. Health data: never log it.
+  Each start has a `source` (`app`: by hand, `health`: from Apple Health) and `users.period_source`
+  (migration 0039) says whether Health is connected, for all her phones; `GET` adds `source`.
+  `PUT /period-starts/source` (`{"source": "app"|"health"}`) connects or disconnects, keeping every
+  saved start. While connected, hand `POST`, `PUT` and `DELETE` are 409 `health connected`.
+  `PUT /period-starts/health` (`{"dates": [...]}`, at most 60, each in the same year-back range, else
+  400 with nothing saved; 409 `health not connected` when not connected) is the app's sync, one
+  batch that saves nothing if Health was disconnected meanwhile: a hand start within 7 days of a
+  Health date is replaced by it (8 or more apart, both stay); a Health start from a year back on that
+  isn't in the list is deleted (changed or deleted in Health); each date is saved once, so a resend
+  adds nothing. An empty list changes nothing: it may only mean permission was turned off.
 - **Shoes** (`running_shoes.py`, table `shoes`: one current pair per user, retired pairs kept):
   `GET /shoes/current` returns `{"shoe": {id, name, startingKm, startDate, km} | null}`; `POST /shoes`
   (`{"name", "startingKm"?}`: name trimmed, 1–40 printable characters; km 0–2000, default 0) retires the

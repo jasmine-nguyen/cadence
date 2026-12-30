@@ -44,6 +44,7 @@ export {
   Clock,
   Watch,
   Activity,
+  Heart,
   Moon,
   Flame,
   Trophy,

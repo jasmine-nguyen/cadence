@@ -64,6 +64,50 @@ def delete_period_start(database: Database, user_id: str, start_id: str) -> str:
     return "ok" if deleted else "not_found"
 
 
+SAME_PERIOD_DAYS = 7  # a Health start and a hand-logged one this many days apart or less are the same period
+HEALTH_SYNC_MAX_STARTS = 60  # a year holds at most 46 starts 8 days apart: a real sync never reaches this
+_HEALTH_CONNECTED = "EXISTS (SELECT 1 FROM users WHERE id = ? AND period_source = 'health')"
+
+
+def read_period_source(database: Database, user_id: str) -> str:
+    """Where her starts come from now: "health" (Apple Health) or "app" (logged by hand)."""
+    rows = database.execute("SELECT period_source FROM users WHERE id = ?", (user_id,))
+    return rows[0]["period_source"] if rows else "app"
+
+
+def set_period_source(database: Database, user_id: str, source: str) -> None:
+    """Connect ("health") or disconnect ("app") Apple Health. Every saved start stays."""
+    database.execute("UPDATE users SET period_source = ? WHERE id = ?", (source, user_id))
+
+
+def sync_health_starts(database: Database, user_id: str, days: list[date], window_start: date,
+                       now: datetime) -> None:
+    """Make her starts from `window_start` on follow Apple Health's `days`, in one batch: a hand-logged start within
+    `SAME_PERIOD_DAYS` of a Health day is replaced by it, a Health start no longer in `days` is deleted, and each
+    day is saved once as a Health start. An empty list writes nothing (it may only mean permission was turned
+    off). Saves nothing unless Health is still connected when the batch runs, so a sync racing a disconnect
+    can't re-import."""
+    unique = sorted({day.isoformat() for day in days})
+    if not unique:
+        return
+    health_days = "WITH health(day) AS (VALUES " + ", ".join("(?)" for _ in unique) + ") "
+    statements = [
+        (health_days + "DELETE FROM period_starts WHERE user_id = ? AND source = 'app' AND EXISTS (SELECT 1 FROM"
+         " health WHERE abs(julianday(health.day) - julianday(period_starts.start_date)) <= ?) AND "
+         + _HEALTH_CONNECTED, (*unique, user_id, SAME_PERIOD_DAYS, user_id)),
+        (health_days + "DELETE FROM period_starts WHERE user_id = ? AND source = 'health' AND start_date >= ?"
+         " AND start_date NOT IN (SELECT day FROM health) AND " + _HEALTH_CONNECTED,
+         (*unique, user_id, window_start.isoformat(), user_id)),
+    ]
+    statements += [
+        ("INSERT INTO period_starts (id, user_id, start_date, created_at, source) SELECT ?, ?, ?, ?, 'health'"
+         " WHERE " + _HEALTH_CONNECTED + " ON CONFLICT(user_id, start_date) DO UPDATE SET source = 'health'",
+         (str(uuid.uuid4()), user_id, day, now.isoformat(), user_id))
+        for day in unique
+    ]
+    database.batch(statements)
+
+
 def summarise_cycle(starts: list[dict], today: date) -> dict | None:
     """What the coach sees of her cycle: {phase, period_expected_in_days, easy_days?}, or None with no start up to
     today or a period more than `OVERDUE_DAYS` late. `starts` as `read_period_starts` returns them."""
