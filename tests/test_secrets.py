@@ -123,6 +123,24 @@ def test_more_than_ten_keys_stops_before_reading(monkeypatch):
     assert calls == []
 
 
+# [A1] Exactly 10 keys (the most one GetParameters call takes) still reads, in that one call.
+def test_ten_keys_are_read_in_one_call(monkeypatch):
+    values = {f"KEY_{n}": f"value-{n}" for n in range(10)}
+    calls = fake_parameter_store.install_parameters(monkeypatch, values)
+    assert secrets.get_secrets() == values
+    assert len(calls) == 1 and len(calls[0][0]) == 10
+
+
+# [A2] A hand-edited list with spaces and a trailing comma reads the same names, and every missing key is named.
+def test_key_list_is_trimmed_and_every_missing_key_is_named(monkeypatch):
+    fake_parameter_store.install_parameters(monkeypatch, {"TURSO_AUTH_TOKEN": "turso-token-xyz"})
+    monkeypatch.setenv("CADENCE_AWS_PARAMETER_KEYS", " TURSO_DATABASE_URL , TURSO_AUTH_TOKEN, CLAUDE_API_KEY ,")
+    with pytest.raises(secrets.SecretsError) as err:
+        secrets.get_secrets()
+    assert str(err.value) == "secret key missing: TURSO_DATABASE_URL, CLAUDE_API_KEY"
+    assert "turso-token-xyz" not in _formatted(err.value)
+
+
 # The client error is chained (keeps the AWS error code for debugging), and its text never shows.
 def test_client_error_keeps_cause(monkeypatch):
     boom = RuntimeError("ResourceNotFoundException")

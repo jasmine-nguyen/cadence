@@ -23,6 +23,10 @@ class SecretsError(Exception):
     """The secret couldn't be read, or a listed key is missing. Messages are fixed and never contain values."""
 
 
+class MissingSecretKeyError(SecretsError):
+    """A listed key isn't in Parameter Store. Its message names the keys only, so logs may show it."""
+
+
 def load_local_env(path: Path = Path(".env")) -> dict[str, str]:
     """Read `KEY=value` lines from `path`. A missing file gives `{}`.
 
@@ -62,7 +66,7 @@ def _load_from_aws(prefix: str, keys: list[str]) -> dict[str, str]:
         raise SecretsError("could not read secret") from error
     missing = [key for key in keys if key not in values]  # AWS lists them in InvalidParameters
     if missing:
-        raise SecretsError(f"secret key missing: {', '.join(missing)}")  # key names only, never values
+        raise MissingSecretKeyError(f"secret key missing: {', '.join(missing)}")  # key names only, never values
     return {key: values[key] for key in keys}
 
 

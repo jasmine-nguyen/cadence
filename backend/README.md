@@ -321,7 +321,8 @@ unset old value
 The old `/cadence/prod` parameter stays until the new layout has run a full night; a later change deletes it.
 
 Never log or print the dict. Errors (`SecretsError`) carry no values. Command-line tools read the
-secret inside `with cli_failures(...)`, which turns any `SecretsError` into `error: could not read secret`.
+secret inside `with cli_failures(...)`, which shows a missing key as `error: secret key missing: <KEY>` and any
+other `SecretsError` as `error: could not read secret`. The Lambdas' logs name a missing key the same way.
 
 ### Stored COROS and Speediance logins
 

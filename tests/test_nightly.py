@@ -2232,7 +2232,7 @@ def test_cli_database_failure_exits_1_with_a_fixed_message(backend_db, monkeypat
 @pytest.mark.parametrize(
     ("error", "message"),
     [
-        # Every SecretsError reads the same, whatever its own text says.
+        # Every other SecretsError reads the same, whatever its own text says.
         (SecretsError("secret is not valid JSON"), "error: run_nightly: could not read secret"),
         # Anything else is masked like any other unexpected error: type only, no text.
         (RuntimeError(f"token {CREDS['COROS_PASSWORD']} rejected"), "error: run_nightly: database failed (RuntimeError)"),

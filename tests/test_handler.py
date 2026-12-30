@@ -91,7 +91,8 @@ def test_each_invocation_re_reads_the_secret_and_a_failed_run_emails_why(
 
     out, err = capsys.readouterr()
     assert len(calls) == 3
-    assert err.strip().splitlines() == ["error: run_nightly: could not read secret", "nightly run: failed"]
+    assert err.strip().splitlines() == [
+        "error: run_nightly: secret key missing: COROS_PASSWORD, COROS_REGION, CADENCE_CREDS_KEY", "nightly run: failed"]
     [publish] = publishes
     assert publish["Message"].startswith("Cadence nightly check failed for the only user: could not read secret")
     shown = out + err + publish["Subject"] + publish["Message"]
@@ -1141,3 +1142,33 @@ def test_api_handler_lifts_the_limits_only_for_the_secrets_exempt_list_in_any_ca
     for email, exempt in [(API_EMAIL, True), ("stranger@example.test", False)]:
         assert api_handler(_api_event(login_claims(new_id(), email)), None)["statusCode"] == 200
         assert coach_limits.is_exempt(email, seen[-1]) is exempt, email
+
+
+@pytest.mark.parametrize("lambda_name", ["nightly", "nightly_starter", "api", "reminder"])
+def test_a_lambda_whose_listed_parameter_is_missing_logs_the_missing_keys_name_and_no_value(
+    lambda_name, monkeypatch, capsys
+):
+    # [A4] Sign-off Q2: a missing key stops the job "with a message naming the missing key", so a typo or a
+    # forgotten parameter shows in the Lambda's own log. Only the key's name: no stored value ever shows.
+    from backend import handler
+
+    present = {"TURSO_DATABASE_URL": "libsql://cadence-test.turso.io", "TURSO_AUTH_TOKEN": "turso-test-token"}
+    fake_parameter_store.install_parameters(monkeypatch, present, keys=[*present, "CADENCE_CREDS_KEY"])
+    monkeypatch.setenv("CADENCE_SNS_ALERT_TOPIC_ARN", ALERT_TOPIC)
+    publishes = _install_fake_sns(monkeypatch)
+    monkeypatch.setenv("CADENCE_NIGHTLY_FUNCTION", "cadence-nightly")
+
+    if lambda_name == "nightly":
+        assert handler.handler({"source": "schedule", "user_id": new_id()}, None) == {"status": "failed"}
+    elif lambda_name == "api":
+        assert handler.api_handler(_api_event(_allowed_claims()), None)["statusCode"] == 503
+    else:
+        run = handler.nightly_starter_handler if lambda_name == "nightly_starter" else handler.reminder_handler
+        with pytest.raises(RuntimeError):
+            run({"source": "schedule"}, None)
+
+    out, err = capsys.readouterr()
+    assert "CADENCE_CREDS_KEY" in err
+    shown = out + err + "".join(p["Subject"] + p["Message"] for p in publishes)
+    for value in present.values():
+        assert value not in shown
