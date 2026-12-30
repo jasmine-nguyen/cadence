@@ -13,7 +13,7 @@ from datetime import datetime, time, timedelta
 import pytest
 
 from backend.nightly_failure_reasons import FailureReport, Reason
-from backend.secrets import SecretsError
+from backend.secrets import PARAMETER_KEYS_ENV, PARAMETER_PREFIX_ENV, SecretsError
 from tests.support.core_rows import new_id, pause_state, plan_row, planned_dates, save_adjustment, seed_user_with_plan
 from tests.support.core_rows import freeze_plan_read, new_user, paired_sends, user_row, watch_walk_row, workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, tagged_block
@@ -2260,7 +2260,7 @@ def test_cli_unreadable_secret_exits_1_with_a_fixed_message(backend_db, monkeypa
 
 def test_cli_with_no_env_or_secret_exits_1_with_a_fixed_message_and_no_traceback(tmp_path):
     # A real `python -m backend.nightly` run with no .env and no AWS secret: fixed message, no traceback.
-    env = {k: v for k, v in os.environ.items() if k != "CADENCE_AWS_SECRET_ID"}
+    env = {k: v for k, v in os.environ.items() if k not in (PARAMETER_PREFIX_ENV, PARAMETER_KEYS_ENV)}
     env["PYTHONPATH"] = str(REPO_ROOT)
     result = subprocess.run(
         [sys.executable, "-m", "backend.nightly"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30

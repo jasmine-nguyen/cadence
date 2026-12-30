@@ -149,8 +149,14 @@ locals {
   cadence_topic_arn     = "arn:aws:sns:${local.region}:${local.account_id}:cadence-*" # topic and its subscriptions
   cadence_alarm_arn     = "arn:aws:cloudwatch:${local.region}:${local.account_id}:alarm:cadence-*"
   cadence_budget_arn    = "arn:aws:budgets::${local.account_id}:budget/cadence-*"
-  # Every key in Parameter Store (created by hand, never by Terraform), which the Lambdas and the release read.
+  # The old all-in-one parameter (created by hand, never by Terraform): kept readable until a later
+  # change deletes it, so a reverted release can still run its migrations.
   cadence_prod_parameter_arn = "arn:aws:ssm:${local.region}:${local.account_id}:parameter/cadence/prod"
+  # The two per-key parameters the release's migration step reads (/cadence/prod/<KEY>, made by hand).
+  cadence_turso_parameter_arns = [
+    for key in ["TURSO_DATABASE_URL", "TURSO_AUTH_TOKEN"] :
+    "arn:aws:ssm:${local.region}:${local.account_id}:parameter/cadence/prod/${key}"
+  ]
 }
 
 # Who may assume each role: GitHub's login token for this repo, with the subject
@@ -380,9 +386,10 @@ resource "aws_iam_role" "github_apply" {
 # jobs of a main-branch run holds it. Chosen for zero upkeep (decision B); the build
 # job has no login for this reason.
 #
-# It reads the keys (Turso's among them) from the SSM parameter /cadence/prod only, its
-# only SSM access, so each release can apply database migrations before the new code
-# goes live. It may read no Secrets Manager value: Abundo shares the account.
+# Its only SSM access is reading the two Turso parameters (/cadence/prod/TURSO_DATABASE_URL and
+# /cadence/prod/TURSO_AUTH_TOKEN), so each release can apply database migrations before the new
+# code goes live, plus the old /cadence/prod parameter until a later change deletes it.
+# It may read no Secrets Manager value: Abundo shares the account.
 resource "aws_iam_role_policy" "github_apply" {
   name = "cadence-github-apply"
   role = aws_iam_role.github_apply.id
@@ -409,6 +416,13 @@ resource "aws_iam_role_policy" "github_apply" {
       },
       {
         # The release's migration step reads the Turso keys from here.
+        Sid      = "ReadTursoParameters"
+        Effect   = "Allow"
+        Action   = "ssm:GetParameters"
+        Resource = local.cadence_turso_parameter_arns
+      },
+      {
+        # The old all-in-one parameter: only a reverted release reads it. Removed with the parameter.
         Sid      = "ReadCadenceParameter"
         Effect   = "Allow"
         Action   = "ssm:GetParameter"

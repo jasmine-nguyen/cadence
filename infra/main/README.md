@@ -13,10 +13,11 @@ The main Terraform stack:
   the secret and invokes `cadence-nightly` only; retries are off (a retried
   starter would run nights twice) and it has its own alarm.
 - IAM for the Lambda.
-- The IAM read of the one SSM SecureString parameter `/cadence/prod` that holds every key. Jas
-  creates and fills it by hand; Terraform only builds its ARN from the name (never a
-  resource or data source), so values stay out of code and state, and plans work with the
-  preview role's `ssm:GetParameter*` deny.
+- Each Lambda's IAM read of only its own keys: one SSM SecureString per key, `/cadence/prod/<KEY>`,
+  read in one `GetParameters` call (`parameter_keys` in `main.tf` sets each function's key list
+  and its IAM). Jas creates and fills them by hand; Terraform only builds their ARNs from the
+  names (never a resource or data source), so values stay out of code and state, and plans
+  work with the preview role's `ssm:GetParameter*` deny.
 - CloudWatch logs.
 - The app's server (`api.tf`): a Cognito user pool (email + password, self
   sign-up open to any email; emailed code for sign-up and password reset; deletion-protected) and its app client (no secret), an HTTP API whose
@@ -95,12 +96,12 @@ read its logs: it ends `nightly practice run [ab12cd34]: ok · …`. Never a rea
 the day it saves today's run as missed if it isn't done yet, and can make a paid coach call that stops the 22:00 night
 asking the coach.
 
-Migrations: every release applies them to Turso with the keys in `/cadence/prod`
-(step 2 above); the Lambdas themselves never migrate. First time only, on a new
-stack: create the `/cadence/prod` parameter by hand
+Migrations: every release applies them to Turso with the keys in `/cadence/prod/TURSO_DATABASE_URL`
+and `/cadence/prod/TURSO_AUTH_TOKEN` (step 2 above); the Lambdas themselves never migrate. First time only,
+on a new stack: create every `/cadence/prod/<KEY>` parameter by hand
 (Secrets section of `backend/README.md`), then create the tables with
-`backend.db --require-turso` as in "Releasing by hand" below. The secret must include
-`TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`: Lambda's disk is read-only, so the
+`backend.db --require-turso` as in "Releasing by hand" below. A Lambda whose listed key is
+missing stops with `secret key missing`: Lambda's disk is read-only, so the
 local SQLite fallback can't work there. Set the alert email as the
 `CADENCE_ALERT_EMAIL` GitHub secret (it's never committed), and after the first
 release click the confirmation link AWS emails: no alert is delivered until
@@ -151,9 +152,10 @@ does, from the repo root (Turso keys in your `.env` win over these, so check
 they're prod's or absent):
 
 ```sh
-secret=$(aws ssm get-parameter --region ap-southeast-2 --name /cadence/prod --with-decryption --query Parameter.Value --output text)
-TURSO_DATABASE_URL=$(jq -r '.TURSO_DATABASE_URL // empty' <<<"$secret") \
-TURSO_AUTH_TOKEN=$(jq -r '.TURSO_AUTH_TOKEN // empty' <<<"$secret") \
+reply=$(aws ssm get-parameters --region ap-southeast-2 --names /cadence/prod/TURSO_DATABASE_URL /cadence/prod/TURSO_AUTH_TOKEN --with-decryption --output json)
+jq -r '.InvalidParameters[]' <<<"$reply"   # must print nothing
+TURSO_DATABASE_URL=$(jq -r '.Parameters[] | select(.Name == "/cadence/prod/TURSO_DATABASE_URL") | .Value' <<<"$reply") \
+TURSO_AUTH_TOKEN=$(jq -r '.Parameters[] | select(.Name == "/cadence/prod/TURSO_AUTH_TOKEN") | .Value' <<<"$reply") \
   .venv/bin/python -m backend.db --require-turso
 ```
 
