@@ -720,6 +720,17 @@ PERIOD_START_MAX_DAYS_BACK = 365
 _BAD_PERIOD_START = Response(400, {"error": "bad request body"})  # fixed text: never echo a date
 _PERIOD_START_REFUSALS = {"not_found": Response(404, {"error": "not found"}),
                           "duplicate": Response(409, {"error": "already logged"})}
+_HEALTH_CONNECTED = Response(409, {"error": "health connected"})
+_HEALTH_NOT_CONNECTED = Response(409, {"error": "health not connected"})
+_PERIOD_SOURCES = ("app", "health")
+
+
+def _period_day_in_range(text: Any, today: date) -> date | None:
+    """`text` as a period start day, a year back at most and never after her today, or None when refused."""
+    day = parse_iso_date(text) if isinstance(text, str) else None
+    if day is None or not today - timedelta(days=PERIOD_START_MAX_DAYS_BACK) <= day <= today:
+        return None
+    return day
 
 
 def _period_start_day(database: Database, request: Request, today_by_default: bool) -> date | None:
@@ -731,20 +742,26 @@ def _period_start_day(database: Database, request: Request, today_by_default: bo
     today = _user_today(database, request.user_id)
     if "date" not in body and today_by_default:
         return today
-    text = body.get("date")
-    day = parse_iso_date(text) if isinstance(text, str) else None
-    if day is None or not today - timedelta(days=PERIOD_START_MAX_DAYS_BACK) <= day <= today:
-        return None
-    return day
+    return _period_day_in_range(body.get("date"), today)
+
+
+def _health_connected(database: Database, request: Request) -> bool:
+    return menstrual_cycle.read_period_source(database, request.user_id) == "health"
 
 
 def get_period_starts(database: Database, request: Request) -> Response:
-    """Her latest period starts: {starts: [{id, date}]}, newest first."""
-    return Response(200, {"starts": menstrual_cycle.read_period_starts(database, request.user_id)})
+    """Her latest period starts, newest first, and where they come from now: {starts: [{id, date}], source:
+    app|health}."""
+    user_id = request.user_id
+    return Response(200, {"starts": menstrual_cycle.read_period_starts(database, user_id),
+                          "source": menstrual_cycle.read_period_source(database, user_id)})
 
 
 def post_period_start(database: Database, request: Request) -> Response:
-    """Log a period start (`{"date"?}`, her today by default) and reply 204. 409 when already logged."""
+    """Log a period start (`{"date"?}`, her today by default) and reply 204. 409 when already logged, or while
+    Apple Health is connected."""
+    if _health_connected(database, request):
+        return _HEALTH_CONNECTED
     day = _period_start_day(database, request, today_by_default=True)
     if day is None:
         return _BAD_PERIOD_START
@@ -754,7 +771,9 @@ def post_period_start(database: Database, request: Request) -> Response:
 
 def put_period_start(database: Database, request: Request) -> Response:
     """Fix a start's date (`{"date"}`), keeping its id, and reply 204. 404 for another user's or an unknown id,
-    409 when the day is already logged."""
+    409 when the day is already logged or while Apple Health is connected."""
+    if _health_connected(database, request):
+        return _HEALTH_CONNECTED
     day = _period_start_day(database, request, today_by_default=False)
     if day is None:
         return _BAD_PERIOD_START
@@ -763,9 +782,40 @@ def put_period_start(database: Database, request: Request) -> Response:
 
 
 def delete_period_start(database: Database, request: Request) -> Response:
-    """Delete one of her starts (204). 404 for another user's or an unknown id."""
+    """Delete one of her starts (204). 404 for another user's or an unknown id, 409 while Apple Health is
+    connected."""
+    if _health_connected(database, request):
+        return _HEALTH_CONNECTED
     result = menstrual_cycle.delete_period_start(database, request.user_id, request.path_params["id"])
     return _PERIOD_START_REFUSALS.get(result, Response(204))
+
+
+def put_period_source(database: Database, request: Request) -> Response:
+    """Connect (`{"source": "health"}`) or disconnect (`"app"`) Apple Health for all her phones; reply 204.
+    Saved starts stay either way."""
+    source = request.body.get("source") if isinstance(request.body, dict) else None
+    if source not in _PERIOD_SOURCES:
+        return _BAD_PERIOD_START
+    menstrual_cycle.set_period_source(database, request.user_id, source)
+    return Response(204)
+
+
+def put_health_period_starts(database: Database, request: Request) -> Response:
+    """Apple Health's period starts of the last year (`{"dates": [...]}`), saved by
+    `menstrual_cycle.sync_health_starts`'s rules; reply 204. Any bad date is a 400 with nothing saved; 409 when
+    Health isn't connected (a stale phone after a disconnect)."""
+    if not _health_connected(database, request):
+        return _HEALTH_NOT_CONNECTED
+    texts = request.body.get("dates") if isinstance(request.body, dict) else None
+    if not isinstance(texts, list) or len(texts) > menstrual_cycle.HEALTH_SYNC_MAX_STARTS:
+        return _BAD_PERIOD_START
+    today = _user_today(database, request.user_id)
+    days = [_period_day_in_range(text, today) for text in texts]
+    if None in days:
+        return _BAD_PERIOD_START
+    window_start = today - timedelta(days=PERIOD_START_MAX_DAYS_BACK)
+    menstrual_cycle.sync_health_starts(database, request.user_id, days, window_start, datetime.now(timezone.utc))
+    return Response(204)
 
 
 _BAD_SHOE = Response(400, {"error": "bad shoe"})  # fixed text: never echo her shoe's name
@@ -899,6 +949,8 @@ ROUTES: dict[str, Handler] = {
     "POST /today/ease-offer/dismiss": post_today_ease_offer_dismiss,
     "GET /period-starts": get_period_starts,
     "POST /period-starts": post_period_start,
+    "PUT /period-starts/source": put_period_source,  # before {id}: the first matching route wins
+    "PUT /period-starts/health": put_health_period_starts,
     "PUT /period-starts/{id}": put_period_start,
     "DELETE /period-starts/{id}": delete_period_start,
     "GET /shoes/current": get_current_shoe,

@@ -3588,6 +3588,124 @@ def test_period_start_days_follow_her_melbourne_today_a_year_back_inclusive_and_
     assert list(_logged_starts(database, sub)) == ["2026-12-04"] + [f"2026-{m:02d}-10" for m in range(11, 0, -1)]
 
 
+HEALTH_SYNC = f"{PERIOD_STARTS}/health"
+PERIOD_SOURCE = f"{PERIOD_STARTS}/source"
+
+
+def _period_source(database, sub):
+    response = _period_starts(database, sub)
+    assert response.status == 200
+    return response.body["source"]
+
+
+def test_health_sync_keeps_health_starts_replaces_hand_starts_within_7_days_and_follows_changes_never_on_an_empty_list(
+    backend_db, monkeypatch
+):
+    # Thu 3 Dec, 10:00 in Melbourne: the sync's window reaches back to 3 Dec 2025.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 2, 23, 0, tzinfo=timezone.utc))
+    database.batch([
+        user_row("someone-else"),
+        ("INSERT INTO period_starts (id, user_id, start_date, created_at) VALUES (?, 'someone-else', ?, ?)",
+         (new_id(), "2026-11-27", "2026-11-27T08:00:00+00:00")),
+    ])
+    # Hand-logged before connecting: 7 days before a Health start, 8 days before one, and one with no match.
+    for day in ("2026-11-23", "2026-10-25", "2025-12-05"):
+        assert _period_starts(database, sub, "POST", body={"date": day}).status == 204, day
+    assert _period_source(database, sub) == "app"
+
+    # Not connected: the sync is refused and saves nothing.
+    stale = _period_starts(database, sub, "PUT", HEALTH_SYNC, {"dates": ["2026-11-30"]})
+    assert (stale.status, stale.body) == (409, {"error": "health not connected"})
+    assert list(_logged_starts(database, sub)) == ["2026-11-23", "2026-10-25", "2025-12-05"]
+
+    assert _period_starts(database, sub, "PUT", PERIOD_SOURCE, {"source": "health"}).status == 204
+    assert _period_source(database, sub) == "health"
+    # Older than the window: a Health start and a hand-logged one, both kept by every sync.
+    database.batch([
+        ("INSERT INTO period_starts (id, user_id, start_date, created_at, source) VALUES (?, ?, ?, ?, 'health')",
+         (new_id(), sub, "2025-11-20", "2025-11-20T08:00:00+00:00")),
+        ("INSERT INTO period_starts (id, user_id, start_date, created_at, source) VALUES (?, ?, ?, ?, 'app')",
+         (new_id(), sub, "2025-11-01", "2025-11-01T08:00:00+00:00")),
+    ])
+
+    first = {"dates": ["2026-11-30", "2026-11-02", "2026-10-05"]}
+    assert _period_starts(database, sub, "PUT", HEALTH_SYNC, first).status == 204
+    synced = _logged_starts(database, sub)
+    assert list(synced) == [
+        "2026-11-30", "2026-11-02", "2026-10-25", "2026-10-05", "2025-12-05", "2025-11-20", "2025-11-01"]
+
+    # Opening the app again sends the same list: the same starts, the same ids.
+    assert _period_starts(database, sub, "PUT", HEALTH_SYNC, first).status == 204
+    assert _logged_starts(database, sub) == synced
+
+    # Moved (30 Nov to 1 Dec) and deleted (5 Oct) in Health: the same in Cadence; hand starts stay.
+    moved = {"dates": ["2026-12-01", "2026-11-02"]}
+    assert _period_starts(database, sub, "PUT", HEALTH_SYNC, moved).status == 204
+    after_move = _logged_starts(database, sub)
+    assert list(after_move) == ["2026-12-01", "2026-11-02", "2026-10-25", "2025-12-05", "2025-11-20", "2025-11-01"]
+
+    # An empty read may only mean permission was turned off: nothing is deleted.
+    assert _period_starts(database, sub, "PUT", HEALTH_SYNC, {"dates": []}).status == 204
+    assert _logged_starts(database, sub) == after_move
+
+    [their_row] = database.execute("SELECT start_date FROM period_starts WHERE user_id = 'someone-else'")
+    assert their_row["start_date"] == "2026-11-27"
+
+
+def test_while_health_is_connected_hand_logging_is_refused_bad_syncs_save_nothing_and_disconnect_keeps_the_dates(
+    backend_db, monkeypatch
+):
+    # Thu 3 Dec, 10:00 in Melbourne.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 2, 23, 0, tzinfo=timezone.utc))
+    assert _period_starts(database, sub, "POST", body={"date": "2026-11-05"}).status == 204
+    [hand_id] = _logged_starts(database, sub).values()
+
+    assert _period_starts(database, sub, "PUT", PERIOD_SOURCE, {"source": "health"}).status == 204
+    refused = [
+        # (case, method, path, body, expected reply)
+        ("hand log today", "POST", PERIOD_STARTS, None, (409, {"error": "health connected"})),
+        ("hand log a day", "POST", PERIOD_STARTS, {"date": "2026-11-20"}, (409, {"error": "health connected"})),
+        ("hand move", "PUT", f"{PERIOD_STARTS}/{hand_id}", {"date": "2026-11-06"}, (409, {"error": "health connected"})),
+        ("hand delete", "DELETE", f"{PERIOD_STARTS}/{hand_id}", None, (409, {"error": "health connected"})),
+        ("sync with tomorrow", "PUT", HEALTH_SYNC, {"dates": ["2026-11-30", "2026-12-04"]}, 400),
+        ("sync over a year back", "PUT", HEALTH_SYNC, {"dates": ["2026-11-30", "2025-12-02"]}, 400),
+        ("sync with a non-date", "PUT", HEALTH_SYNC, {"dates": ["2026-11-30", "2026-13-01"]}, 400),
+        ("sync with a number", "PUT", HEALTH_SYNC, {"dates": [20261130]}, 400),
+        ("sync with no list", "PUT", HEALTH_SYNC, {"dates": "2026-11-30"}, 400),
+        ("sync not an object", "PUT", HEALTH_SYNC, ["2026-11-30"], 400),
+        ("sync over 60 dates", "PUT", HEALTH_SYNC,
+         {"dates": [(date(2026, 12, 3) - timedelta(days=day)).isoformat() for day in range(61)]}, 400),
+        ("unknown source", "PUT", PERIOD_SOURCE, {"source": "phone"}, 400),
+    ]
+    for case, method, path, body, expected in refused:
+        response = _period_starts(database, sub, method, path, body)
+        if isinstance(expected, tuple):
+            assert (response.status, response.body) == expected, case
+        else:
+            assert response.status == expected, case
+            assert set(response.body) == {"error"}, case
+        assert "2026" not in repr(response.body) and "2025" not in repr(response.body), case
+    assert _logged_starts(database, sub) == {"2026-11-05": hand_id}
+    assert _period_source(database, sub) == "health"
+
+    # A year of 8-day-apart starts (46, more than any real year) all save; 5 Nov's hand start is 4 days from one.
+    year = [(date(2026, 12, 3) - timedelta(days=8 * n)).isoformat() for n in range(46)]
+    assert _period_starts(database, sub, "PUT", HEALTH_SYNC, {"dates": year}).status == 204
+    rows = database.execute("SELECT start_date, source FROM period_starts WHERE user_id = ?", (sub,))
+    assert sorted(row["start_date"] for row in rows) == sorted(year)
+    assert {row["source"] for row in rows} == {"health"}
+
+    # Disconnect keeps every date, hand logging works again and a stale phone's sync is refused.
+    assert _period_starts(database, sub, "PUT", PERIOD_SOURCE, {"source": "app"}).status == 204
+    assert _period_source(database, sub) == "app"
+    assert database.execute("SELECT COUNT(*) AS n FROM period_starts WHERE user_id = ?", (sub,))[0]["n"] == 46
+    assert _period_starts(database, sub, "POST", body={"date": "2026-12-02"}).status == 204
+    stale = _period_starts(database, sub, "PUT", HEALTH_SYNC, {"dates": year})
+    assert (stale.status, stale.body) == (409, {"error": "health not connected"})
+
+
 def _shoes(database, sub, method="GET", body=None, claims=None):
     path = "/shoes/current" if method == "GET" else "/shoes"
     return handle_request(database, method, path, claims or _claims(sub), body, INVITED)
