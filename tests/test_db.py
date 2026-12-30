@@ -17,8 +17,9 @@ from tests.support.core_rows import seed_user_with_plan
 from tests.support.core_rows import user_row as _user
 from tests.support.core_rows import workout_row as _workout
 from tests.support.database import TOKEN
+from tests.support.migrations import apply_migrations_before as _apply_migrations_before
+from tests.support.migrations import migration_file, migration_files_from
 from tests.support.old_session_layout import MOVE_MIGRATION, old_strength_row, seed_old_session_layout
-from tests.support.old_session_layout import apply_migrations_before as _apply_migrations_before
 
 MIGRATION_0001 = """
 -- the first table
@@ -119,23 +120,7 @@ def test_cli_reports_backend_and_migrations_and_refuses_insecure_url_without_lea
     assert code == 0, err
     assert out.splitlines() == [
         "database: turso",
-        "applied: 0001_create_core_tables.sql, 0002_add_strength_days_to_plans.sql, 0003_add_paused_on_to_plans.sql,"
-        " 0004_add_plan_reasons.sql, 0005_add_activity_details_to_workouts.sql, 0006_create_plan_weeks.sql,"
-        " 0007_create_plan_generation_runs.sql, 0008_add_coros_synced_at_to_users.sql, 0009_create_check_ins.sql,"
-        " 0010_create_calendar_sync_locks.sql, 0011_add_coach_asked_at_to_adjustments.sql,"
-        " 0012_add_push_reminders_to_users.sql, 0013_add_reminder_on_to_users.sql,"
-        " 0014_create_daily_signals.sql, 0015_create_period_starts.sql, 0016_create_shoes.sql,"
-        " 0017_create_exercise_catalog.sql, 0018_add_benchmark_distance_to_workouts.sql,"
-        " 0019_create_strength_workouts.sql, 0020_create_strength_pushes.sql, 0021_create_account_logins.sql,"
-        " 0022_add_claimed_at_to_check_ins.sql, 0023_add_heart_rate_to_users.sql, 0024_create_push_tokens.sql,"
-        " 0025_add_progression_to_plans.sql,"
-        " 0026_add_strength_session_minutes.sql, 0028_create_pace_changes.sql,"
-        " 0029_create_ease_offer_dismissals.sql, 0030_create_watch_entries.sql, 0031_add_plan_first_day.sql,"
-        " 0032_create_strength_push_history.sql, 0033_create_coach_usage.sql, 0034_remove_slashes_from_saved_titles.sql,"
-        " 0035_add_pain_report_to_feedback.sql, 0036_add_strength_goal_to_plans.sql,"
-        " 0037_add_watch_walk_to_workouts.sql, 0038_move_sessions_into_one_workouts_table.sql,"
-        " 0039_add_source_to_period_starts.sql,"
-        " 0040_add_effort_rating_to_workouts.sql",
+        "applied: " + ", ".join(migration_files_from("create_core_tables")),
     ]
     code, out, err = _run_cli(monkeypatch, capsys, {"TURSO_DATABASE_URL": url, "TURSO_AUTH_TOKEN": TOKEN})
     assert code == 0, err
@@ -421,51 +406,11 @@ def test_core_tables_apply_once_and_refuse_broken_links_duplicate_live_workouts_
     database, backend_name, _, _ = both_backends_db
 
     # The real migrations folder builds the six core tables, once.
-    assert db.apply_migrations(database) == [
-        "0001_create_core_tables.sql",
-        "0002_add_strength_days_to_plans.sql",
-        "0003_add_paused_on_to_plans.sql",
-        "0004_add_plan_reasons.sql",
-        "0005_add_activity_details_to_workouts.sql",
-        "0006_create_plan_weeks.sql",
-        "0007_create_plan_generation_runs.sql",
-        "0008_add_coros_synced_at_to_users.sql",
-        "0009_create_check_ins.sql",
-        "0010_create_calendar_sync_locks.sql",
-        "0011_add_coach_asked_at_to_adjustments.sql",
-        "0012_add_push_reminders_to_users.sql",
-        "0013_add_reminder_on_to_users.sql",
-        "0014_create_daily_signals.sql",
-        "0015_create_period_starts.sql",
-        "0016_create_shoes.sql",
-        "0017_create_exercise_catalog.sql",
-        "0018_add_benchmark_distance_to_workouts.sql",
-        "0019_create_strength_workouts.sql",
-        "0020_create_strength_pushes.sql",
-        "0021_create_account_logins.sql",
-        "0022_add_claimed_at_to_check_ins.sql",
-        "0023_add_heart_rate_to_users.sql",
-        "0024_create_push_tokens.sql",
-        "0025_add_progression_to_plans.sql",
-        "0026_add_strength_session_minutes.sql",
-        "0028_create_pace_changes.sql",
-        "0029_create_ease_offer_dismissals.sql",
-        "0030_create_watch_entries.sql",
-        "0031_add_plan_first_day.sql",
-        "0032_create_strength_push_history.sql",
-        "0033_create_coach_usage.sql",
-        "0034_remove_slashes_from_saved_titles.sql",
-        "0035_add_pain_report_to_feedback.sql",
-        "0036_add_strength_goal_to_plans.sql",
-        "0037_add_watch_walk_to_workouts.sql",
-        MOVE_MIGRATION,
-        "0039_add_source_to_period_starts.sql",
-        "0040_add_effort_rating_to_workouts.sql",
-    ]
+    assert db.apply_migrations(database) == migration_files_from("create_core_tables")
     assert db.apply_migrations(database) == []
     tables = {row["name"] for row in database.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert CORE_TABLES <= tables
-    # Today's ease-the-plan read finds her ratings by user (migration 0029).
+    # Today's ease-the-plan read finds her ratings by user.
     assert database.execute("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'feedback_by_user_felt'")
 
     user_id, plan_id = _new_id(), _new_id()
@@ -726,13 +671,9 @@ def test_values_outside_the_allowed_lists_are_refused(backend_db):
 
 
 def test_adding_strength_days_keeps_existing_plans_with_none(both_backends_db, tmp_path):
-    # Jas's Turso database already holds plans when 0002 lands; even a 7-run plan must survive it.
+    # Jas's Turso database already holds plans when strength days land; even a 7-run plan must survive it.
     database = both_backends_db[0]
-    only_0001 = tmp_path / "migrations"
-    only_0001.mkdir()
-    core = db.MIGRATIONS_DIR / "0001_create_core_tables.sql"
-    (only_0001 / core.name).write_text(core.read_text(encoding="utf-8"), encoding="utf-8")
-    db.apply_migrations(database, only_0001)
+    _apply_migrations_before(database, tmp_path, "add_strength_days_to_plans")
     user_id, active_id, seven_id = _new_id(), _new_id(), _new_id()
     database.batch([
         _user(user_id),
@@ -740,23 +681,7 @@ def test_adding_strength_days_keeps_existing_plans_with_none(both_backends_db, t
         _plan(seven_id, user_id, status="finished", days_per_week=7),
     ])
 
-    assert db.apply_migrations(database) == [
-        "0002_add_strength_days_to_plans.sql", "0003_add_paused_on_to_plans.sql", "0004_add_plan_reasons.sql",
-        "0005_add_activity_details_to_workouts.sql", "0006_create_plan_weeks.sql",
-        "0007_create_plan_generation_runs.sql", "0008_add_coros_synced_at_to_users.sql", "0009_create_check_ins.sql",
-        "0010_create_calendar_sync_locks.sql", "0011_add_coach_asked_at_to_adjustments.sql",
-        "0012_add_push_reminders_to_users.sql", "0013_add_reminder_on_to_users.sql",
-        "0014_create_daily_signals.sql", "0015_create_period_starts.sql", "0016_create_shoes.sql",
-        "0017_create_exercise_catalog.sql", "0018_add_benchmark_distance_to_workouts.sql",
-        "0019_create_strength_workouts.sql", "0020_create_strength_pushes.sql", "0021_create_account_logins.sql",
-        "0022_add_claimed_at_to_check_ins.sql", "0023_add_heart_rate_to_users.sql", "0024_create_push_tokens.sql",
-        "0025_add_progression_to_plans.sql",
-        "0026_add_strength_session_minutes.sql", "0028_create_pace_changes.sql",
-        "0029_create_ease_offer_dismissals.sql", "0030_create_watch_entries.sql", "0031_add_plan_first_day.sql",
-        "0032_create_strength_push_history.sql", "0033_create_coach_usage.sql", "0034_remove_slashes_from_saved_titles.sql",
-        "0035_add_pain_report_to_feedback.sql", "0036_add_strength_goal_to_plans.sql",
-        "0037_add_watch_walk_to_workouts.sql", MOVE_MIGRATION, "0039_add_source_to_period_starts.sql",
-        EFFORT_MIGRATION]
+    assert db.apply_migrations(database) == migration_files_from("add_strength_days_to_plans")
 
     # Plans saved before the strength session length was a choice count as 30 min.
     rows = database.execute("SELECT id, days_per_week, strength_days_per_week, strength_session_minutes FROM plans"
@@ -770,11 +695,11 @@ def test_adding_strength_days_keeps_existing_plans_with_none(both_backends_db, t
 def test_adding_heart_rate_sets_only_jas_row_and_refuses_a_max_not_above_lthr(both_backends_db, tmp_path):
     # Jas's row holds the values her bands were built from; anyone else starts without (no heart-rate targets).
     database = both_backends_db[0]
-    _apply_migrations_before(database, tmp_path, "0023_add_heart_rate_to_users.sql")
+    _apply_migrations_before(database, tmp_path, "add_heart_rate_to_users")
     jas, partner = "d95e34e8-9031-707a-8147-2f934cfad0f0", _new_id()
     database.batch([_user(jas), _user(partner)])
 
-    assert db.apply_migrations(database)[0] == "0023_add_heart_rate_to_users.sql"
+    assert db.apply_migrations(database)[0] == migration_file("add_heart_rate_to_users")
 
     rows = database.execute("SELECT id, lthr_bpm, max_hr_bpm FROM users")
     assert {row["id"]: (row["lthr_bpm"], row["max_hr_bpm"]) for row in rows} == {
@@ -786,20 +711,13 @@ def test_adding_heart_rate_sets_only_jas_row_and_refuses_a_max_not_above_lthr(bo
 
 def test_creating_push_tokens_copies_each_saved_phone_and_a_deleted_person_takes_theirs_along(both_backends_db, tmp_path):
     database = both_backends_db[0]
-    _apply_migrations_before(database, tmp_path, "0024_create_push_tokens.sql")
+    _apply_migrations_before(database, tmp_path, "create_push_tokens")
     jas, partner, no_phone = _new_id(), _new_id(), _new_id()
     database.batch([_user(jas), _user(partner), _user(no_phone)])
     for user_id, token in ((jas, "ExponentPushToken[jas]"), (partner, "ExponentPushToken[partner]")):
         database.execute("UPDATE users SET push_token = ? WHERE id = ?", (token, user_id))
 
-    assert db.apply_migrations(database) == [
-        "0024_create_push_tokens.sql", "0025_add_progression_to_plans.sql", "0026_add_strength_session_minutes.sql",
-        "0028_create_pace_changes.sql", "0029_create_ease_offer_dismissals.sql",
-        "0030_create_watch_entries.sql", "0031_add_plan_first_day.sql", "0032_create_strength_push_history.sql",
-        "0033_create_coach_usage.sql", "0034_remove_slashes_from_saved_titles.sql",
-        "0035_add_pain_report_to_feedback.sql", "0036_add_strength_goal_to_plans.sql",
-        "0037_add_watch_walk_to_workouts.sql", MOVE_MIGRATION, "0039_add_source_to_period_starts.sql",
-        EFFORT_MIGRATION]
+    assert db.apply_migrations(database) == migration_files_from("create_push_tokens")
 
     rows = database.execute("SELECT token, user_id FROM push_tokens ORDER BY token")
     assert [(row["token"], row["user_id"]) for row in rows] == [
@@ -810,11 +728,11 @@ def test_creating_push_tokens_copies_each_saved_phone_and_a_deleted_person_takes
 
 def test_adding_progression_makes_existing_plans_balanced_with_no_cap_and_refuses_unknown_values(both_backends_db, tmp_path):
     database = both_backends_db[0]
-    _apply_migrations_before(database, tmp_path, "0025_add_progression_to_plans.sql")
+    _apply_migrations_before(database, tmp_path, "add_progression_to_plans")
     user_id, plan_id = _new_id(), _new_id()
     database.batch([_user(user_id), _plan(plan_id, user_id)])
 
-    assert db.apply_migrations(database)[0] == "0025_add_progression_to_plans.sql"
+    assert db.apply_migrations(database)[0] == migration_file("add_progression_to_plans")
 
     assert database.execute("SELECT progression, max_run_min FROM plans") == [
         {"progression": "balanced", "max_run_min": None}]
@@ -825,7 +743,7 @@ def test_adding_progression_makes_existing_plans_balanced_with_no_cap_and_refuse
 
 def test_creating_the_strength_push_history_copies_every_send(both_backends_db, tmp_path):
     database = both_backends_db[0]
-    _apply_migrations_before(database, tmp_path, "0032_create_strength_push_history.sql")
+    _apply_migrations_before(database, tmp_path, "create_strength_push_history")
     user_id, plan_id, day_id = _new_id(), _new_id(), _new_id()
     push = ("INSERT INTO strength_pushes (id, user_id, strength_workout_id, scheduled_date, name, plan_hash, version,"
             " status, created_at) VALUES (?, ?, ?, '2026-11-20', 'Cadence · 2026-11-20 · Legs', 'hash', 1, 'sent', ?)",
@@ -833,7 +751,7 @@ def test_creating_the_strength_push_history_copies_every_send(both_backends_db, 
     database.batch([_user(user_id), _plan(plan_id, user_id),
                     old_strength_row(day_id, user_id, plan_id, "2026-11-20", "legs", "planned", None, 30), push])
 
-    assert db.apply_migrations(database)[0] == "0032_create_strength_push_history.sql"
+    assert db.apply_migrations(database)[0] == migration_file("create_strength_push_history")
 
     columns = "id, user_id, scheduled_date, name, plan_hash, version, status, created_at"
     copied = database.execute(f"SELECT {columns} FROM strength_push_history")
@@ -842,7 +760,7 @@ def test_creating_the_strength_push_history_copies_every_send(both_backends_db, 
 
 def test_saved_titles_lose_their_slash_and_the_watch_name_stays(both_backends_db, tmp_path):
     database = both_backends_db[0]
-    _apply_migrations_before(database, tmp_path, "0034_remove_slashes_from_saved_titles.sql")
+    _apply_migrations_before(database, tmp_path, "remove_slashes_from_saved_titles")
     user_id, plan_id = _new_id(), _new_id()
     watch_name = "Cadence · Walk/run 5 × 3 min · 34 min"
     database.batch([_user(user_id), _plan(plan_id, user_id),
@@ -852,7 +770,7 @@ def test_saved_titles_lose_their_slash_and_the_watch_name_stays(both_backends_db
                     old_strength_row(_new_id(), user_id, plan_id, DAY, "upper_core", "planned", None, 30,
                                      title="Upper-body/core strength")])
 
-    assert db.apply_migrations(database)[0] == "0034_remove_slashes_from_saved_titles.sql"
+    assert db.apply_migrations(database)[0] == migration_file("remove_slashes_from_saved_titles")
 
     assert database.execute("SELECT title, coros_name FROM workouts WHERE type = 'run'") == [
         {"title": "Walk-run 5 × 3 min", "coros_name": watch_name}]
@@ -875,10 +793,10 @@ def test_moving_sessions_puts_every_run_walk_and_strength_day_in_one_workouts_ta
     feedback_before = database.execute("SELECT * FROM feedback ORDER BY id")
     pushes_before = database.execute("SELECT * FROM strength_pushes ORDER BY id")
 
-    assert db.apply_migrations(database)[:1] == [MOVE_MIGRATION]
+    assert db.apply_migrations(database)[0] == migration_file(MOVE_MIGRATION)
 
     # One table with exactly the agreed columns, every session in it under its old id, mapped by the move's rules.
-    # (0040, applied after it, adds the effort rating at the end.)
+    # (A later migration adds the effort rating at the end.)
     assert [row["name"] for row in database.execute("PRAGMA table_info(workouts)")] == SESSION_COLUMNS + [
         "effort_rating"]
     checked = list(next(iter(expected.values())))
@@ -929,7 +847,7 @@ def test_moving_sessions_puts_every_run_walk_and_strength_day_in_one_workouts_ta
     database.execute(*new_session("2026-11-29", "yoga"))
 
 
-EFFORT_MIGRATION = "0040_add_effort_rating_to_workouts.sql"
+EFFORT_MIGRATION = "add_effort_rating_to_workouts"
 
 # The feedback save as the server code before the five-step rating writes it: during a release that code keeps
 # running on the new database and writes only `feedback.felt`.
@@ -949,7 +867,7 @@ def test_the_five_step_effort_rating_is_copied_from_old_ratings_and_old_code_sav
         for i, workout_id in enumerate(runs.values())] + [
         _feedback(user_id, runs[felt], felt) for felt in ("easy", "just_right", "hard")])
 
-    assert db.apply_migrations(database)[0] == EFFORT_MIGRATION
+    assert db.apply_migrations(database)[0] == migration_file(EFFORT_MIGRATION)
 
     def ratings():
         # Through the runs view, as every reader does: the new field must show up there on Turso too.

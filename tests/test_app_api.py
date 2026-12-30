@@ -1330,7 +1330,7 @@ def test_patch_me_accepts_the_edges_of_each_setting_and_refuses_values_just_past
 
 def test_she_can_save_and_clear_her_heart_rate_through_patch_me_and_a_bad_pair_is_refused_without_echoing_it(
         backend_db):
-    # Threshold and max heart rate are saved as a pair (whole bpm, threshold below max, migration 0023's ranges) and
+    # Threshold and max heart rate are saved as a pair (whole bpm, threshold below max, the database's ranges) and
     # turn on the watch's heart-rate targets; both null clears them back to effort targets.
     database = backend_db[0]
     db.apply_migrations(database)

@@ -5,7 +5,8 @@ moved `workouts` table. Both print counts and totals only, and exit 1 on any mis
 from backend import db, workouts_move_check
 from tests.support.commands import command_exit_code
 from tests.support.core_rows import strength_workout_row, watch_walk_row, workout_row
-from tests.support.old_session_layout import MOVE_MIGRATION, apply_migrations_before, seed_old_session_layout
+from tests.support.migrations import apply_migrations_before
+from tests.support.old_session_layout import MOVE_MIGRATION, seed_old_session_layout
 
 
 def _local_database(path):
