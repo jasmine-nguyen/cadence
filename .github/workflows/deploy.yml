@@ -182,12 +182,14 @@ jobs:
         run: |
           set -euo pipefail
           reply=$(aws ssm get-parameters --names /cadence/prod/TURSO_DATABASE_URL /cadence/prod/TURSO_AUTH_TOKEN --with-decryption --output json)
-          if [ "$(jq '.InvalidParameters | length' <<<"$reply")" != "0" ]; then
-            echo "a Turso parameter is missing from Parameter Store" >&2
+          missing=$(jq -r '.InvalidParameters | join(", ")' <<<"$reply")
+          if [ -n "$missing" ]; then
+            echo "missing from Parameter Store: $missing" >&2
             exit 1
           fi
-          url=$(jq -r '.Parameters[] | select(.Name == "/cadence/prod/TURSO_DATABASE_URL") | .Value' <<<"$reply")
-          token=$(jq -r '.Parameters[] | select(.Name == "/cadence/prod/TURSO_AUTH_TOKEN") | .Value' <<<"$reply")
+          values=$(jq '.Parameters | map({(.Name): .Value}) | add' <<<"$reply")
+          url=$(jq -r '."/cadence/prod/TURSO_DATABASE_URL"' <<<"$values")
+          token=$(jq -r '."/cadence/prod/TURSO_AUTH_TOKEN"' <<<"$values")
           if [ -n "$url" ]; then echo "::add-mask::$url"; fi
           if [ -n "$token" ]; then echo "::add-mask::$token"; fi
           TURSO_DATABASE_URL="$url" TURSO_AUTH_TOKEN="$token" python3 -m backend.db --require-turso

@@ -68,9 +68,9 @@ def cli_failures(safe_errors: tuple[type[Exception], ...] = (), prefix: str = ""
         fail(f"{prefix}database request failed")
     except CorosWriteError:
         fail(f"{prefix}COROS write failed")
-    except SecretsError as error:  # only a missing key's text is fixed (key names only); others may vary
-        fail(f"{prefix}{error}" if isinstance(error, MissingSecretKeyError) else f"{prefix}could not read secret")
-    except (CliError, AccountLoginsError, *safe_errors) as error:
+    except (MissingSecretKeyError, CliError, AccountLoginsError, *safe_errors) as error:
         fail(f"{prefix}{error}")
+    except SecretsError:  # any other secret error: its text isn't shown
+        fail(f"{prefix}could not read secret")
     except Exception as error:  # coros-mcp and network errors: their text may hold credentials
         fail(f"{prefix}{stage.name} failed ({type(error).__name__})")

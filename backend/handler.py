@@ -25,6 +25,7 @@ def _error_label(error: Exception) -> str:
     only), else the error's type only, as other errors' text may hold SQL, responses or credentials."""
     return str(error) if isinstance(error, MissingSecretKeyError) else type(error).__name__
 
+
 def short_user_id(user_id: str) -> str:
     """The code that names a person in logs: the first 8 characters of their id, never the email."""
     return user_id[:8]

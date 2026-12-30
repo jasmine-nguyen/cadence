@@ -14,10 +14,8 @@ The main Terraform stack:
   starter would run nights twice) and it has its own alarm.
 - IAM for the Lambda.
 - Each Lambda's IAM read of only its own keys: one SSM SecureString per key, `/cadence/prod/<KEY>`,
-  read in one `GetParameters` call (`parameter_keys` in `main.tf` sets each function's key list
-  and its IAM). Jas creates and fills them by hand; Terraform only builds their ARNs from the
-  names (never a resource or data source), so values stay out of code and state, and plans
-  work with the preview role's `ssm:GetParameter*` deny.
+  made by hand, never by Terraform. `parameter_keys` in `main.tf` is the one list; how it works:
+  [backend/README.md](../../backend/README.md), "Secrets".
 - CloudWatch logs.
 - The app's server (`api.tf`): a Cognito user pool (email + password, self
   sign-up open to any email; emailed code for sign-up and password reset; deletion-protected) and its app client (no secret), an HTTP API whose

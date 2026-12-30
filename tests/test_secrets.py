@@ -134,7 +134,7 @@ def test_ten_keys_are_read_in_one_call(monkeypatch):
 # [A2] A hand-edited list with spaces and a trailing comma reads the same names, and every missing key is named.
 def test_key_list_is_trimmed_and_every_missing_key_is_named(monkeypatch):
     fake_parameter_store.install_parameters(monkeypatch, {"TURSO_AUTH_TOKEN": "turso-token-xyz"})
-    monkeypatch.setenv("CADENCE_AWS_PARAMETER_KEYS", " TURSO_DATABASE_URL , TURSO_AUTH_TOKEN, CLAUDE_API_KEY ,")
+    monkeypatch.setenv(secrets.PARAMETER_KEYS_ENV, " TURSO_DATABASE_URL , TURSO_AUTH_TOKEN, CLAUDE_API_KEY ,")
     with pytest.raises(secrets.SecretsError) as err:
         secrets.get_secrets()
     assert str(err.value) == "secret key missing: TURSO_DATABASE_URL, CLAUDE_API_KEY"
@@ -155,7 +155,7 @@ def test_client_error_keeps_cause(monkeypatch):
 def test_local_mode_does_not_return_aws_cache(tmp_path, monkeypatch):
     fake_parameter_store.install_parameters(monkeypatch, {"COROS_EMAIL": "aws@example.com"})
     assert secrets.get_secrets() == {"COROS_EMAIL": "aws@example.com"}
-    monkeypatch.delenv("CADENCE_AWS_PARAMETER_KEYS")
+    monkeypatch.delenv(secrets.PARAMETER_KEYS_ENV)
     env = tmp_path / ".env"
     env.write_text("COROS_EMAIL=local@example.com\n", encoding="utf-8")
     assert secrets.get_secrets(env) == {"COROS_EMAIL": "local@example.com"}
@@ -168,9 +168,9 @@ def test_os_environ_untouched(tmp_path, monkeypatch):
     fake_parameter_store.install_parameters(monkeypatch, {"QA_ONLY_KEY_AWS": API_KEY})
     before = dict(os.environ)
     secrets.get_secrets()
-    monkeypatch.delenv("CADENCE_AWS_PARAMETER_KEYS")
+    monkeypatch.delenv(secrets.PARAMETER_KEYS_ENV)
     secrets.get_secrets(env)
-    monkeypatch.setenv("CADENCE_AWS_PARAMETER_KEYS", "QA_ONLY_KEY_AWS")
+    monkeypatch.setenv(secrets.PARAMETER_KEYS_ENV, "QA_ONLY_KEY_AWS")
     assert dict(os.environ) == before
 
 

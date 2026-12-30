@@ -386,9 +386,8 @@ resource "aws_iam_role" "github_apply" {
 # jobs of a main-branch run holds it. Chosen for zero upkeep (decision B); the build
 # job has no login for this reason.
 #
-# Its only SSM access is reading the two Turso parameters (/cadence/prod/TURSO_DATABASE_URL and
-# /cadence/prod/TURSO_AUTH_TOKEN), so each release can apply database migrations before the new
-# code goes live, plus the old /cadence/prod parameter until a later change deletes it.
+# Its only SSM access is the two reads below, so each release can apply database migrations
+# before the new code goes live.
 # It may read no Secrets Manager value: Abundo shares the account.
 resource "aws_iam_role_policy" "github_apply" {
   name = "cadence-github-apply"

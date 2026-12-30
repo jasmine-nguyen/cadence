@@ -585,8 +585,7 @@ def _allowed_claims():
 
 def _install_api_secret(monkeypatch, secret):
     """Parameter Store holding the Turso pair every Lambda lists (the database itself is faked) plus `secret`."""
-    turso = {"TURSO_DATABASE_URL": "libsql://cadence-test.turso.io", "TURSO_AUTH_TOKEN": "turso-test-token"}
-    stored = {**turso, **secret}
+    stored = {**fake_parameter_store.TURSO_PARAMETERS, **secret}
     fake_parameter_store.install_parameters(monkeypatch, stored)
     return stored
 
@@ -1152,7 +1151,7 @@ def test_a_lambda_whose_listed_parameter_is_missing_logs_the_missing_keys_name_a
     # forgotten parameter shows in the Lambda's own log. Only the key's name: no stored value ever shows.
     from backend import handler
 
-    present = {"TURSO_DATABASE_URL": "libsql://cadence-test.turso.io", "TURSO_AUTH_TOKEN": "turso-test-token"}
+    present = fake_parameter_store.TURSO_PARAMETERS
     fake_parameter_store.install_parameters(monkeypatch, present, keys=[*present, "CADENCE_CREDS_KEY"])
     monkeypatch.setenv("CADENCE_SNS_ALERT_TOPIC_ARN", ALERT_TOPIC)
     publishes = _install_fake_sns(monkeypatch)
@@ -1168,7 +1167,7 @@ def test_a_lambda_whose_listed_parameter_is_missing_logs_the_missing_keys_name_a
             run({"source": "schedule"}, None)
 
     out, err = capsys.readouterr()
-    assert "CADENCE_CREDS_KEY" in err
+    assert "secret key missing: CADENCE_CREDS_KEY" in err
     shown = out + err + "".join(p["Subject"] + p["Message"] for p in publishes)
     for value in present.values():
         assert value not in shown
