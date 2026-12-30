@@ -1,5 +1,5 @@
 import { addPeriodStart, changePeriodStart, fetchPeriodStarts } from '@/api/server';
-import { lastStartLabel, loggedToday, periodDayOptions, savePeriodPick, startToMove } from '@/features/periodStarts';
+import { cycleRows, lastStartLabel,loggedToday, periodDayOptions, savePeriodPick, startToMove } from '@/features/periodStarts';
 
 jest.mock('@/api/server', () => ({
   ...jest.requireActual('@/api/server'),
@@ -57,13 +57,23 @@ test.each([
   expect(startToMove(starts, TODAY)?.id ?? null).toBe(movedId);
 });
 
+// Settings → Cycle shows one way to log at a time; connected with nothing found, it offers to log here instead.
+test.each<[string, 'app' | 'health', boolean | null, ReturnType<typeof cycleRows>]>([
+  ['not connected to Health', 'app', null, 'byHand'],
+  ['connected, before the first read', 'health', null, 'health'],
+  ['connected, Health found starts', 'health', true, 'health'],
+  ['connected, Health found nothing', 'health', false, 'healthEmpty'],
+])('Cycle rows when %s', (_case, source, found, rows) => {
+  expect(cycleRows(source, found)).toBe(rows);
+});
+
 // The screen's list can be out of date (a start saved with its reply lost, then a failed reload): a pick reads again.
 test.each([
   ['the server has a start in the sheet the screen missed', [{ id: 'a', date: '2026-12-01' }], 'moved'],
   ['the server has none in the sheet', [{ id: 'b', date: '2026-11-05' }], 'added'],
 ])('a picked day when %s is %s', async (_case, starts, outcome) => {
   jest.clearAllMocks();
-  mockFetchStarts.mockResolvedValueOnce({ starts });
+  mockFetchStarts.mockResolvedValueOnce({ starts, source: 'app' });
 
   await savePeriodPick('2026-12-02', TODAY);
 

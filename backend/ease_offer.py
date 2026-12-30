@@ -20,7 +20,7 @@ HARD_TO_RETURN = 2  # more hard ratings since the dismissal before it shows agai
 # Her hard ratings (Hard and Max Effort), ever: what a dismissal saves and the offer compares against. Read from the
 # workouts_by_user_effort index alone: a rating is only saved on a done run (`save_feedback`), and a done run is
 # never replaced (only planned ones are). A dismissal saved before the five-step rating counted `feedback.felt =
-# 'hard'`; migration 0039 made each of those Hard, so its stored count still compares.
+# 'hard'`; migration 0040 made each of those Hard, so its stored count still compares.
 _HARD_IN = sql_values(HARD_EFFORT_RATINGS)
 _HARD_RATINGS_SQL = f"SELECT COUNT(*) FROM workouts WHERE user_id = ? AND effort_rating IN ({_HARD_IN})"
 

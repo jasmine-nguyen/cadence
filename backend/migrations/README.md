@@ -57,9 +57,9 @@ check.
 Roll back: the runner only goes forward, so restore the backup taken just before the merge and revert the PR (a
 release of the revert brings back the old code). Anything saved since the backup is lost.
 
-## 0039: the five-step effort rating and its bridge triggers
+## 0040: the five-step effort rating and its bridge triggers
 
-`workouts.effort_rating` holds her rating on the COROS watch's five steps; 0039 copies `feedback.felt` across (easy is
+`workouts.effort_rating` holds her rating on the COROS watch's five steps; 0040 copies `feedback.felt` across (easy is
 light, just right moderate, hard hard). The old code keeps running for a while after the migration and writes only
 `feedback.felt`, so two triggers on `feedback` (`feedback_felt_sets_effort_rating_on_insert` and `…_on_update`) copy
 each old-style write into `effort_rating`, leaving a saved rating whose nearest old one already matches (Max Effort

@@ -134,7 +134,8 @@ def test_cli_reports_backend_and_migrations_and_refuses_insecure_url_without_lea
         " 0032_create_strength_push_history.sql, 0033_create_coach_usage.sql, 0034_remove_slashes_from_saved_titles.sql,"
         " 0035_add_pain_report_to_feedback.sql, 0036_add_strength_goal_to_plans.sql,"
         " 0037_add_watch_walk_to_workouts.sql, 0038_move_sessions_into_one_workouts_table.sql,"
-        " 0039_add_effort_rating_to_workouts.sql",
+        " 0039_add_source_to_period_starts.sql,"
+        " 0040_add_effort_rating_to_workouts.sql",
     ]
     code, out, err = _run_cli(monkeypatch, capsys, {"TURSO_DATABASE_URL": url, "TURSO_AUTH_TOKEN": TOKEN})
     assert code == 0, err
@@ -458,7 +459,8 @@ def test_core_tables_apply_once_and_refuse_broken_links_duplicate_live_workouts_
         "0036_add_strength_goal_to_plans.sql",
         "0037_add_watch_walk_to_workouts.sql",
         MOVE_MIGRATION,
-        "0039_add_effort_rating_to_workouts.sql",
+        "0039_add_source_to_period_starts.sql",
+        "0040_add_effort_rating_to_workouts.sql",
     ]
     assert db.apply_migrations(database) == []
     tables = {row["name"] for row in database.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
@@ -753,7 +755,7 @@ def test_adding_strength_days_keeps_existing_plans_with_none(both_backends_db, t
         "0029_create_ease_offer_dismissals.sql", "0030_create_watch_entries.sql", "0031_add_plan_first_day.sql",
         "0032_create_strength_push_history.sql", "0033_create_coach_usage.sql", "0034_remove_slashes_from_saved_titles.sql",
         "0035_add_pain_report_to_feedback.sql", "0036_add_strength_goal_to_plans.sql",
-        "0037_add_watch_walk_to_workouts.sql", MOVE_MIGRATION,
+        "0037_add_watch_walk_to_workouts.sql", MOVE_MIGRATION, "0039_add_source_to_period_starts.sql",
         EFFORT_MIGRATION]
 
     # Plans saved before the strength session length was a choice count as 30 min.
@@ -796,7 +798,7 @@ def test_creating_push_tokens_copies_each_saved_phone_and_a_deleted_person_takes
         "0030_create_watch_entries.sql", "0031_add_plan_first_day.sql", "0032_create_strength_push_history.sql",
         "0033_create_coach_usage.sql", "0034_remove_slashes_from_saved_titles.sql",
         "0035_add_pain_report_to_feedback.sql", "0036_add_strength_goal_to_plans.sql",
-        "0037_add_watch_walk_to_workouts.sql", MOVE_MIGRATION,
+        "0037_add_watch_walk_to_workouts.sql", MOVE_MIGRATION, "0039_add_source_to_period_starts.sql",
         EFFORT_MIGRATION]
 
     rows = database.execute("SELECT token, user_id FROM push_tokens ORDER BY token")
@@ -876,7 +878,7 @@ def test_moving_sessions_puts_every_run_walk_and_strength_day_in_one_workouts_ta
     assert db.apply_migrations(database)[:1] == [MOVE_MIGRATION]
 
     # One table with exactly the agreed columns, every session in it under its old id, mapped by the move's rules.
-    # (0039, applied after it, adds the effort rating at the end.)
+    # (0040, applied after it, adds the effort rating at the end.)
     assert [row["name"] for row in database.execute("PRAGMA table_info(workouts)")] == SESSION_COLUMNS + [
         "effort_rating"]
     checked = list(next(iter(expected.values())))
@@ -927,7 +929,7 @@ def test_moving_sessions_puts_every_run_walk_and_strength_day_in_one_workouts_ta
     database.execute(*new_session("2026-11-29", "yoga"))
 
 
-EFFORT_MIGRATION = "0039_add_effort_rating_to_workouts.sql"
+EFFORT_MIGRATION = "0040_add_effort_rating_to_workouts.sql"
 
 # The feedback save as the server code before the five-step rating writes it: during a release that code keeps
 # running on the new database and writes only `feedback.felt`.

@@ -1,4 +1,4 @@
-import { addPeriodStart, changePeriodStart, fetchPeriodStarts, type PeriodStart } from '@/api/server';
+import { addPeriodStart, changePeriodStart, fetchPeriodStarts, type PeriodSource, type PeriodStart } from '@/api/server';
 import { addIsoDays, isoDaysBetween, weekdayDayMonth } from '@/state/dates';
 
 /** How far back the fix-date sheet goes: today and the 14 days before it. */
@@ -22,6 +22,16 @@ export function periodDayOptions(today: string): PeriodDayOption[] {
   return isoDaysBetween(addIsoDays(today, -DAYS_BACK), today)
     .reverse()
     .map((date) => ({ date, label: dayLabel(date, today) }));
+}
+
+/**
+ * Which way to log Settings → Cycle shows, one at a time: `byHand` (not connected to Apple Health), `health` (dates come
+ * from Health, no hand logging) or `healthEmpty` (connected but Health's last read found nothing: say what to check
+ * and offer to log here instead). `found` is the Health sync's last result.
+ */
+export function cycleRows(source: PeriodSource, found: boolean | null): 'byHand' | 'health' | 'healthEmpty' {
+  if (source === 'app') return 'byHand';
+  return found === false ? 'healthEmpty' : 'health';
 }
 
 /** Her latest start is today: "Period started today" is done. `starts` are newest first. */

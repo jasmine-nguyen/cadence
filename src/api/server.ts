@@ -718,15 +718,32 @@ export interface PeriodStart {
   date: string;
 }
 
+/** Where her period starts come from now, for all her phones: logged in Cadence, or synced from Apple Health. */
+export type PeriodSource = "app" | "health";
+
 /** Her latest logged starts, newest first. */
 export interface PeriodStartsReply {
   starts: PeriodStart[];
+  source: PeriodSource;
 }
 
 const PERIOD_STARTS_PATH = "/period-starts";
 
 export function fetchPeriodStarts(): Promise<PeriodStartsReply> {
   return serverFetch<PeriodStartsReply>(PERIOD_STARTS_PATH);
+}
+
+/** Connect (`health`) or disconnect (`app`) Apple Health; saved starts stay either way. */
+export function setPeriodSource(source: PeriodSource): Promise<void> {
+  return serverFetch<void>(`${PERIOD_STARTS_PATH}/source`, { method: "PUT", body: JSON.stringify({ source }) });
+}
+
+/**
+ * Sends Health's starts of the last year (ISO, never empty: an empty list may only mean permission was turned off).
+ * The server replaces a hand-logged start within a week and drops Health starts missing from the list.
+ */
+export function syncHealthPeriodStarts(dates: string[]): Promise<void> {
+  return serverFetch<void>(`${PERIOD_STARTS_PATH}/health`, { method: "PUT", body: JSON.stringify({ dates }) });
 }
 
 /** Log a start: today (her time zone) without a date. 409 when that day is already logged. */

@@ -23,7 +23,7 @@ LOGS_COMMAND = "aws logs tail /aws/lambda/cadence-nightly --region ap-southeast-
 
 
 class Reason(Enum):
-    SECRET = "could not read secret"  # the same words as the log's `error:` line
+    SECRET = "could not read secret"  # the log's `error:` line says which (e.g. `secret key missing: <KEY>`)
     DATABASE = "database request failed"
     COROS_LOGIN_MISSING = "no COROS login stored"
     NO_SINGLE_USER = "no user named and more than one person"

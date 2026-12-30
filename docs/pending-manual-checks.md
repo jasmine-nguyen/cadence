@@ -130,7 +130,7 @@ These run in AWS, not against the database, so they don't need a saved plan. Run
 4. [ ] **A good run logs a clean summary.** Run `AWS_MAX_ATTEMPTS=1 aws lambda invoke --region ap-southeast-2 --cli-read-timeout 0 --function-name cadence-nightly --cli-binary-format raw-in-base64-out --payload '{"practice_run": true, "user_id": "<her user id>"}' /tmp/out.json && cat /tmp/out.json` (a practice night: any time, writes nothing; the flags stop the CLI starting a second one), then `aws logs tail /aws/lambda/cadence-nightly --region ap-southeast-2 --since 10m`. Not a real night (`{"user_id": …}` alone): during the day it saves today's run as missed if it isn't done yet and can make a paid coach call that stops the 22:00 night asking the coach.
    - The last line is `nightly practice run [xxxxxxxx]: ok · N full, N partial, N missed, N extra; planner …`.
    - No workout titles, minutes or passwords anywhere in the log.
-5. [ ] **A real failure emails you.** Not near 22:00 Melbourne, and only briefly: the other person's saves, builds and check-ins fail while the key is out. Break the run on purpose: copy `CADENCE_CREDS_KEY` somewhere safe, remove it from the secret, invoke the practice night as in check 4 (with `"user_id": "<her user id>"`; it fails with `run_nightly: logins key missing` like a real night would), then put it back exactly as it was (a new key makes every stored login unreadable). The COROS password in the secret no longer affects the night: logins come from `account_logins`.
+5. [ ] **A real failure emails you.** Not near 22:00 Melbourne, and only briefly: the other person's saves, builds and check-ins fail while the key is out. Break the run on purpose: copy the value of the `/cadence/prod/CADENCE_CREDS_KEY` parameter somewhere safe, delete that parameter, invoke the practice night as in check 4 (with `"user_id": "<her user id>"`; it fails with `run_nightly: secret key missing: CADENCE_CREDS_KEY` like a real night would), then put it back exactly as it was (a new key makes every stored login unreadable).
    - The log ends with `error: …` then `nightly practice run [xxxxxxxx]: failed` (`xxxxxxxx`: the first 8 characters of her user id).
    - One alarm email arrives.
 6. [ ] **The budget is set.** In Billing → Budgets, `cadence-monthly-cost` shows a US$5 monthly limit that emails you when actual spend goes over 100%.
@@ -184,7 +184,7 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 
 ## Daily reminder (CAD-18)
 
-Notifications are a native add-on: test on a new TestFlight build. Before building it, upload Apple's push key once with `eas credentials` (iOS → Push Notifications → set up a new key), so Expo can reach the phone. Add an Expo access token to `/cadence/prod` as `EXPO_ACCESS_TOKEN` too (Expo → Account settings → Access tokens): without it Expo refuses each push (`UNAUTHORIZED`).
+Notifications are a native add-on: test on a new TestFlight build. Before building it, upload Apple's push key once with `eas credentials` (iOS → Push Notifications → set up a new key), so Expo can reach the phone. Save an Expo access token as the `/cadence/prod/EXPO_ACCESS_TOKEN` parameter too (Expo → Account settings → Access tokens): without it Expo refuses each push (`UNAUTHORIZED`).
 
 1. [ ] **Turn it on.** Settings → Daily reminder on: iOS asks to allow notifications. Allow.
 2. [ ] **It arrives.** On a day with a planned run, at 6 PM (Melbourne) or within 15 minutes after: "Easy run · 30 min" (the run's name and minutes) with "Tap for why today". No WHY TODAY text or anything about your health in it.
@@ -197,7 +197,7 @@ Notifications are a native add-on: test on a new TestFlight build. Before buildi
 
 ## Speediance reads and dry-run push (CAD-28)
 
-On the Mac, from the main checkout, with the Turso keys and `CADENCE_CREDS_KEY` in its `.env` (or the commands prefixed with `CADENCE_AWS_SECRET_ID=/cadence/prod`, as in CAD-111's copy), with the pinned `speediance-cli` on PATH. No cost, and nothing reaches the machine. Put her Cognito user id (`sub`) in place of `<her user id>`: there's more than one user now.
+On the Mac, from the main checkout, with the Turso keys and `CADENCE_CREDS_KEY` in its `.env` (or the commands prefixed with `CADENCE_AWS_PARAMETER_PREFIX=/cadence/prod/ CADENCE_AWS_PARAMETER_KEYS=TURSO_DATABASE_URL,TURSO_AUTH_TOKEN,CADENCE_CREDS_KEY`), with the pinned `speediance-cli` on PATH. No cost, and nothing reaches the machine. Put her Cognito user id (`sub`) in place of `<her user id>`: there's more than one user now.
 
 1. [ ] **Catalogue and workouts.** `.venv/bin/python -c "from backend import account_logins, db, secrets, speediance_client as s; c=secrets.get_secrets(); d=db.connect(c); k=account_logins.user_credentials(d, c, '<her user id>'); print(len(s.get_library(k))); print(len(s.get_workouts(k, 7)))"` prints about 914, then the number of strength sessions in the last 7 days. No `library.json` appears in the checkout.
 2. [ ] **Dry-run push.** `.venv/bin/python -c "from backend import account_logins, db, secrets, speediance_client as s; c=secrets.get_secrets(); d=db.connect(c); k=account_logins.user_credentials(d, c, '<her user id>'); p={'name':'Cadence · Test','exercises':[{'id':<an id from the catalogue>,'title':'Test','sets':[{'reps':10,'weight':5,'mode':1,'rest':60}]}]}; print(sorted(s.push_plan(k, p, dry_run=True)))"` prints only the payload's keys, and no workout shows up in the Speediance app.
@@ -326,7 +326,7 @@ https://github.com/jasmine-nguyen/cadence/pull/115
 https://github.com/jasmine-nguyen/cadence/pull/117
 
 1. [ ] **Logged.** In a real outage (or with Turso access briefly broken), open any app screen → cadence-api logs show one `api: server unavailable (TursoError)` line (or SecretsError / OperationalError), with no SQL, URL or token.
-2. [ ] **Token change.** After a new Turso token is saved in `/cadence/prod`, open the app → at most the first request fails; the next loads normally with no redeploy.
+2. [ ] **Token change.** After a new Turso token is saved in `/cadence/prod/TURSO_AUTH_TOKEN`, open the app → at most the first request fails; the next loads normally with no redeploy.
 
 ## Copied code and dead buttons removed (CAD-108)
 
@@ -393,10 +393,10 @@ https://github.com/jasmine-nguyen/cadence/pull/134
 
 ## Each person's COROS and Speediance logins (CAD-111)
 
-1. [ ] **Before release.** Make a key (`backend/README.md` → Stored COROS and Speediance logins) and add it to `/cadence/prod` as `CADENCE_CREDS_KEY`, and to `.env`.
-2. [ ] **Right after release, before 10 pm.** `CADENCE_AWS_SECRET_ID=/cadence/prod .venv/bin/python -m backend.account_logins copy-from-secret --user-id <her user id>` (only while the secret holds only her logins; see the warnings in `backend/README.md` → Stored COROS and Speediance logins) → prints `coros: copied` and `speediance: copied`, nothing else. Without it that night fails with `COROS credentials missing` and the alarm email.
+1. [ ] **Before release.** Make a key (`backend/README.md` → Stored COROS and Speediance logins) and save it as the `/cadence/prod/CADENCE_CREDS_KEY` parameter, and in `.env`.
+2. [ ] **Right after release, before 10 pm.** `.venv/bin/python -m backend.account_logins copy-from-secret --user-id <her user id>` (with her logins in `.env`, only while it holds only hers; see the warnings in `backend/README.md` → Stored COROS and Speediance logins) → prints `coros: copied` and `speediance: copied`, nothing else. Without it that night fails with `COROS credentials missing` and the alarm email.
 3. [ ] **Next morning.** The night ran normally (log ends `nightly run [xxxxxxxx]: ok · …`, `xxxxxxxx` the first 8 characters of her user id), runs on the watch and tomorrow's strength workout on the GM2 as usual.
-4. [ ] **Then.** Remove `COROS_EMAIL`, `COROS_PASSWORD`, `COROS_REGION`, `SPEEDIANCE_EMAIL`, `SPEEDIANCE_PASSWORD`, `SPEEDIANCE_REGION` from `/cadence/prod`; the next night still runs. The manual `{"speediance_login_check": true, "user_id": "<her user id>"}` event signs in once (her own token cache, so expect a fresh login).
+4. [ ] **Then.** Remove `COROS_EMAIL`, `COROS_PASSWORD`, `COROS_REGION`, `SPEEDIANCE_EMAIL`, `SPEEDIANCE_PASSWORD`, `SPEEDIANCE_REGION` from `.env` (the per-key `/cadence/prod/<KEY>` parameters never hold logins); the next night still runs. The manual `{"speediance_login_check": true, "user_id": "<her user id>"}` event signs in once (her own token cache, so expect a fresh login).
 5. [ ] **COROS wrong-password code.** Once, on the Mac, try your COROS email with a wrong password: `PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -c "from backend.coros_client import check_login; check_login('<your email>', 'wrong-password', 'us')"` → it should end `CorosLoginError: COROS login refused`. If it says `unavailable`, COROS uses another code for a real account: add it to `_WRONG_LOGIN_CODES` in `backend/coros_client.py` (only `1030`, an unknown account, is confirmed).
 6. [ ] **Settings → Connected accounts (Simulator, after release).** Both rows say `Connected` after the copy. Open COROS and type a wrong password → "That email or password didn't work." within about 15 s, the sheet stays open and the row still says `Connected`. Type the right one → "Connection verified", Done closes the sheet, and the next night still runs. Same for Speediance.
 6b. [ ] **Wrong COROS region.** Settings → Connected accounts → COROS: your right login with EU picked → "That login works, but not in this region. Try another one." and nothing changes. With US → "Connection verified".
@@ -536,3 +536,31 @@ On Jas's phone and watch. COROS keeping the link after a type change is unconfir
 2. [ ] **On the watch.** After the 22:00 check the watch has `Cadence · Added walk · N min` as a run workout with no heart-rate or pace target, so it never nags.
 3. [ ] **Started from its entry.** Start the walk from its calendar entry without changing its type. That night's log has `1 added walk(s)` and `0 unplanned run(s)`, and Activities lists it as a walk outside the totals.
 4. [ ] **Type changed to Walk.** Another day: start it from its entry, then change the recording's type to Walk in the COROS app before 22:00. It's saved done as a walk. If it's saved missed with a separate walk instead, COROS dropped the link: note it on the card.
+
+## Period starts from Apple Health
+
+On Jas's iPhone with her real Health data, in a new development build (the Simulator has no real Health data). Settings → Cycle.
+
+1. [ ] **Before the build.** The HealthKit capability is on for bundle id `jasmine.cadence.app` in the Apple Developer account (EAS syncs capabilities on `eas build`; else turn it on by hand under Identifiers).
+2. [ ] **Connect.** Not connected, Cycle shows Period started today, Last period start and Connect Apple Health. iOS asks for nothing until the tap; then it asks to read Menstrual Flow only, and nothing to write.
+3. [ ] **Past starts.** Once allowed, Last period start shows her latest Health start with "From Apple Health" under it, as plain text with no tap, and the line about the Health app. Both ways to log by hand are gone.
+4. [ ] **Start detection.** The starts saved match the first day of each period in Health over the last year (spotting before a period not counted as its own start). If not, note which on the card.
+5. [ ] **Move and delete in Health.** Move the latest start a day in Health, reopen Cadence: the new day shows. Delete it in Health, reopen: the one before shows.
+6. [ ] **No duplicates.** Close and reopen Cadence a few times: still one start per period.
+7. [ ] **Same period.** A hand-logged start 7 days or less from a Health one is replaced by it; one 8 days apart stays.
+8. [ ] **Permission off.** In Health, turn off Cadence's Menstrual Flow access and reopen: "No period dates found in Apple Health" with what to check, and no saved date is deleted. Log here instead brings hand logging back, with the dates still there.
+9. [ ] **Refused.** Disconnect, Connect again and refuse in the iOS sheet (or with access already off): the nothing-found state shows, and Log here instead works.
+10. [ ] **Disconnect.** Disconnect Apple Health keeps the dates and brings hand logging back, on her other phone too.
+11. [ ] **No dates in logs.** CloudWatch logs for `cadence-api` around these checks hold no dates.
+
+## One parameter per key (CAD-167)
+
+From the Mac, with AWS credentials. Never print a value.
+
+1. [ ] **Before merging: copy the keys.** Run the one-off copy in `backend/README.md` → Secrets. Its `jq -r 'keys[]'` line lists only key names: if `SPEEDIANCE_DEVICE_TYPE` is there with a value other than `1`, stop and add it to the `nightly`, `plan_generation` and `api` lists in `infra/main/main.tf` (it is dropped otherwise, so the GM2's default `1` applies). It ends with 6 `copied` lines (`CADENCE_INVITED_EMAILS` saved as `,` if it was empty).
+2. [ ] **Before merging: widen the release role.** `terraform apply` in `infra/bootstrap` from the branch: only `cadence-github-apply`'s policy changes (adds `ReadTursoParameters`).
+3. [ ] **The release.** Its migration step passes, and the preview showed only IAM and environment changes on the 5 Lambdas.
+4. [ ] **Right after release.** The next `cadence-reminder` tick logs normally (no `secret key missing`), the app loads Today, and the practice event `{"practice_run": true, "user_id": "<her user id>"}` ends `ok`.
+5. [ ] **That night.** The 22:00 night runs normally (`nightly run [xxxxxxxx]: ok · …`).
+6. [ ] **CloudTrail.** Event history for `GetParameters` shows each Lambda reading only its own `/cadence/prod/<KEY>` names.
+7. [ ] **Then.** File (or run) the follow-up card: delete `/cadence/prod` and remove `ReadCadenceParameter` from the release role.

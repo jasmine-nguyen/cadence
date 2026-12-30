@@ -274,34 +274,55 @@ standard library's `secrets` module.
 All credentials come from one function, `backend.secrets.get_secrets()`, which
 returns a `dict[str, str]`:
 
-- **In AWS:** when the env var `CADENCE_AWS_SECRET_ID` is set, it reads the SSM
-  Parameter Store parameter of that name (decrypted) once and keeps it in memory.
-  Call `clear_cache()` at the start of each run, because a warm Lambda keeps memory
-  between runs.
+- **In AWS:** when the env var `CADENCE_AWS_PARAMETER_KEYS` is set (comma-separated key names), it
+  reads each key's SSM Parameter Store parameter, `CADENCE_AWS_PARAMETER_PREFIX` + key name, in one
+  decrypted `GetParameters` call, once, and keeps them in memory. A listed key that isn't there stops the
+  read with `secret key missing: <KEY>` (the name only). Call `clear_cache()` at the start of each run,
+  because a warm Lambda keeps memory between runs.
 - **On the Mac:** otherwise it reads `.env` in the repo root. Copy
   `.env.example`, then `chmod 600 .env`. `.env` is gitignored.
 
-The secret (`/cadence/prod`, a standard-tier SecureString with the default `aws/ssm` key, at most
-4 KB) is one JSON object with the same keys as `.env`:
-`CLAUDE_API_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `CADENCE_INVITED_EMAILS`
-(people exempt from the usage limits: comma-separated emails, any case; empty or missing means nobody), `CADENCE_CREDS_KEY` (encrypts the stored
-logins, below), `EXPO_ACCESS_TOKEN` (sent with each reminder push; without it Expo refuses them with
-`UNAUTHORIZED` while enhanced push security is on) and optional `SPEEDIANCE_DEVICE_TYPE` (default `1`, the GM2's catalogue).
-`COROS_EMAIL`, `COROS_PASSWORD`, `COROS_REGION`, `SPEEDIANCE_EMAIL`, `SPEEDIANCE_PASSWORD` and
-`SPEEDIANCE_REGION` are read only by `copy-from-secret`, which stores them in the database; no
-sign-in uses them. Terraform never creates or reads it (its value would land in state); set the
-value yourself:
+Each key is its own standard-tier SecureString `/cadence/prod/<KEY>` (default `aws/ssm` key), with the same
+names as `.env`: `CLAUDE_API_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `CADENCE_INVITED_EMAILS`
+(people exempt from the usage limits: comma-separated emails, any case; `,` means nobody, as Parameter
+Store can't hold an empty value), `CADENCE_CREDS_KEY` (encrypts the stored logins, below) and
+`EXPO_ACCESS_TOKEN` (sent with each reminder push; without it Expo refuses them with `UNAUTHORIZED` while
+enhanced push security is on). `SPEEDIANCE_DEVICE_TYPE` (default `1`, the GM2's catalogue) is `.env`
+only: no Lambda lists it. No COROS or Speediance login is kept here: sign-ins use the stored logins below.
+
+`parameter_keys` in `infra/main/main.tf` lists which keys each Lambda reads (at most 10, one call). It
+sets both env vars on each Lambda and allows `ssm:GetParameters` on those parameters only, so e.g. the
+reminder can read Turso and Expo and nothing else. The release's migration step reads the two Turso
+parameters. Terraform never creates or reads them (a value would land in state); set each one yourself:
 
 ```sh
-aws ssm put-parameter --region ap-southeast-2 --name /cadence/prod --type SecureString --overwrite --value file://creds.json > /dev/null
-rm creds.json   # creds.json is gitignored, but don't keep it around
+# Change one key, the others untouched: type or paste the value at the prompt (not shown, not in history)
+read -rs value && aws ssm put-parameter --region ap-southeast-2 --name /cadence/prod/CLAUDE_API_KEY --type SecureString --overwrite --value "$value" > /dev/null; unset value
 ```
 
-`infra/main` sets `CADENCE_AWS_SECRET_ID` on each Lambda to `/cadence/prod` and allows
-`ssm:GetParameter` on that parameter only.
+A key a Lambda newly needs goes in its `parameter_keys` list in the same change, and its parameter is made
+before the release.
+
+**One-off copy from the old all-in-one `/cadence/prod` parameter** (from the Mac, with AWS credentials; prints key
+names only, never values):
+
+```sh
+old=$(aws ssm get-parameter --region ap-southeast-2 --name /cadence/prod --with-decryption --query Parameter.Value --output text)
+jq -r 'keys[]' <<<"$old"   # names only: check nothing a Lambda needs is left out
+for key in TURSO_DATABASE_URL TURSO_AUTH_TOKEN CLAUDE_API_KEY CADENCE_CREDS_KEY CADENCE_INVITED_EMAILS EXPO_ACCESS_TOKEN; do
+  value=$(jq -r --arg k "$key" '.[$k] // empty' <<<"$old")
+  if [ -z "$value" ] && [ "$key" = CADENCE_INVITED_EMAILS ]; then value=","; fi
+  if [ -z "$value" ]; then echo "$key: not in /cadence/prod"; continue; fi
+  aws ssm put-parameter --region ap-southeast-2 --name "/cadence/prod/$key" --type SecureString --overwrite --value "$value" > /dev/null && echo "$key: copied"
+done
+unset old value
+```
+
+The old `/cadence/prod` parameter stays until the new layout has run a full night; a later change deletes it.
 
 Never log or print the dict. Errors (`SecretsError`) carry no values. Command-line tools read the
-secret inside `with cli_failures(...)`, which turns any `SecretsError` into `error: could not read secret`.
+secret inside `with cli_failures(...)`, which shows a missing key as `error: secret key missing: <KEY>` and any
+other `SecretsError` as `error: could not read secret`. The Lambdas' logs name a missing key the same way.
 
 ### Stored COROS and Speediance logins
 
@@ -310,7 +331,8 @@ encrypted in `account_logins` (`backend/account_logins.py`), and `user_credentia
 user_id)` builds the creds dict every sign-in uses. With no stored login there's no fallback: the night
 fails with `COROS credentials missing`.
 
-1. Once: make the key and add it to `/cadence/prod` and `.env` as `CADENCE_CREDS_KEY`:
+1. Once: make the key and save it as `CADENCE_CREDS_KEY` in `.env` and in Parameter Store
+   (`aws ssm put-parameter --region ap-southeast-2 --name /cadence/prod/CADENCE_CREDS_KEY --type SecureString --value ...`):
    `.venv/bin/python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
    Losing it makes every stored login unreadable (connect them again).
 2. Each person connects (or fixes) their logins in the app: Settings → Connected accounts, or onboarding
@@ -320,8 +342,8 @@ fails with `COROS credentials missing`.
 3. Keep `COROS_EMAIL`, `COROS_PASSWORD`, `COROS_REGION`, `SPEEDIANCE_EMAIL`, `SPEEDIANCE_PASSWORD` and
    `SPEEDIANCE_REGION` out of the secret and `.env`.
 
-**Last resort (the app can't be used):** `copy-from-secret` stores every login the secret (or, without
-`CADENCE_AWS_SECRET_ID`, `.env`) holds into one person's row, overwriting it, with no live sign-in and no
+**Last resort (the app can't be used):** `copy-from-secret` stores every login `.env` holds (the AWS
+parameters hold no COROS or Speediance logins) into one person's row, overwriting it, with no live sign-in and no
 "account in use" check. So first make sure the source holds only that person's logins for the service you
 mean to fix (remove any `COROS_*` keys when fixing Speediance, and the other way round), always pass
 `--user-id`, and dry-run first (`would copy` lines only):
@@ -354,8 +376,8 @@ turso db tokens create cadence          # -> TURSO_AUTH_TOKEN
 ```
 
 You can give the token an expiry with `--expiration 90d`; then create a new one
-before it runs out and update `.env` and the secret. Put both values in `.env` and
-in `/cadence/prod` (see Secrets above).
+before it runs out and update `.env` and Parameter Store. Put both values in `.env` and
+in `/cadence/prod/TURSO_DATABASE_URL` and `/cadence/prod/TURSO_AUTH_TOKEN` (see Secrets above).
 
 ### Migrations and the connection check
 
@@ -411,7 +433,8 @@ both back ends.
   planner's kind of run, finer than `type`), `plans.rationale`. Written by
   `plan_generation.py`; a resume copies them to the moved runs.
 - `period_starts` (`0015_create_period_starts.sql`): the days her period started, logged in
-  the app; one row per user per day, nothing else about the cycle. Health data: never logged.
+  the app or synced from Apple Health (`source`, migration 0039); one row per user per day,
+  nothing else about the cycle. Health data: never logged.
 - `exercise_catalog` (`0017_create_exercise_catalog.sql`): her GM2 exercise shortlist, one
   row per user per Speediance `exercise_id`. See "Exercise catalogue".
 - `strength_pushes` (`0020_create_strength_pushes.sql`): every strength workout sent to the GM2,
@@ -424,8 +447,8 @@ both back ends.
   its user). It copied every `users.push_token`; that column stays (additive) but is no longer read or written.
 - `ease_offer_dismissals` (`0029_create_ease_offer_dismissals.sql`): her hard-rating count when she last dismissed
   Today's "ease the plan?" card (or held next week, or started a pace change), one row per user. The same migration
-  adds `feedback_by_user_felt` on `feedback(user_id, felt, workout_id)` (no longer read since 0039).
-- `workouts.effort_rating` (`0039_add_effort_rating_to_workouts.sql`): her rating of a done run on the COROS watch's
+  adds `feedback_by_user_felt` on `feedback(user_id, felt, workout_id)` (no longer read since 0040).
+- `workouts.effort_rating` (`0040_add_effort_rating_to_workouts.sql`): her rating of a done run on the COROS watch's
   five-step scale (`very_light`, `light`, `moderate`, `hard`, `max_effort`; NULL: not rated), copied from
   `feedback.felt` (easy is light, just right moderate, hard hard), with `workouts_by_user_effort` for the ease offer's
   count. Two bridge triggers copy any old-style `feedback.felt` write across (`backend/migrations/README.md`).
@@ -693,6 +716,16 @@ the same database, and `app_api.handle_request` runs the route.
   (`{"date"}`) fixes a date and keeps the id; `DELETE` removes one. All three reply 204. Dates must be from a year
   back to her today (else 400); a day already logged is 409; another user's or an unknown id
   is 404. Errors are fixed text and never echo a date. Health data: never log it.
+  Each start has a `source` (`app`: by hand, `health`: from Apple Health) and `users.period_source`
+  (migration 0039) says whether Health is connected, for all her phones; `GET` adds `source`.
+  `PUT /period-starts/source` (`{"source": "app"|"health"}`) connects or disconnects, keeping every
+  saved start. While connected, hand `POST`, `PUT` and `DELETE` are 409 `health connected`.
+  `PUT /period-starts/health` (`{"dates": [...]}`, at most 60, each in the same year-back range, else
+  400 with nothing saved; 409 `health not connected` when not connected) is the app's sync, one
+  batch that saves nothing if Health was disconnected meanwhile: a hand start within 7 days of a
+  Health date is replaced by it (8 or more apart, both stay); a Health start from a year back on that
+  isn't in the list is deleted (changed or deleted in Health); each date is saved once, so a resend
+  adds nothing. An empty list changes nothing: it may only mean permission was turned off.
 - **Shoes** (`running_shoes.py`, table `shoes`: one current pair per user, retired pairs kept):
   `GET /shoes/current` returns `{"shoe": {id, name, startingKm, startDate, km} | null}`; `POST /shoes`
   (`{"name", "startingKm"?}`: name trimmed, 1–40 printable characters; km 0–2000, default 0) retires the
@@ -721,7 +754,9 @@ the same database, and `app_api.handle_request` runs the route.
   It logs the error's type only (e.g. `api: server unavailable (TursoError)`) and forgets the saved
   secret, so the next request reads it again (a rotated Turso token is picked up without a cold start).
   The event (which holds the token) is never logged.
-- **Exempting someone from the limits:** add their email to `CADENCE_INVITED_EMAILS` in `/cadence/prod`.
+- **Exempting someone from the limits:** add their email to the list and save the whole list with
+  `aws ssm put-parameter --region ap-southeast-2 --name /cadence/prod/CADENCE_INVITED_EMAILS --type SecureString --overwrite --value '<emails, comma-separated>'`
+  (`,` for nobody).
   The server reads the secret on a cold start and after an outage, so an edit applies within about an hour in
   practice (a warm server keeps the old list until then).
 
@@ -777,7 +812,7 @@ them there. This stops their logins and everything that runs for them. The exemp
    `.env` isn't read; must print `turso False`):
 
    ```sh
-   CADENCE_AWS_SECRET_ID=/cadence/prod AWS_DEFAULT_REGION=ap-southeast-2 .venv/bin/python -c "from backend.db import backend_name, connect; from backend.secrets import get_secrets; from backend.planned_workouts import list_users_for_nightly; d = connect(get_secrets()); print(backend_name(d), '<their user id>' in list_users_for_nightly(d))"
+   CADENCE_AWS_PARAMETER_PREFIX=/cadence/prod/ CADENCE_AWS_PARAMETER_KEYS=TURSO_DATABASE_URL,TURSO_AUTH_TOKEN AWS_DEFAULT_REGION=ap-southeast-2 .venv/bin/python -c "from backend.db import backend_name, connect; from backend.secrets import get_secrets; from backend.planned_workouts import list_users_for_nightly; d = connect(get_secrets()); print(backend_name(d), '<their user id>' in list_users_for_nightly(d))"
    ```
 
 4. Don't delete their `users` or `coach_usage` rows: their usage stays counted. The same email can't start over
@@ -794,8 +829,8 @@ The API has one `$default` route, so there's no Terraform change.
 
 ### First time
 
-1. Add `CADENCE_INVITED_EMAILS` (Jas's login email, so she's exempt from the usage limits) to the
-   `/cadence/prod` secret (see Secrets).
+1. Save `CADENCE_INVITED_EMAILS` (Jas's login email, so she's exempt from the usage limits) as the
+   `/cadence/prod/CADENCE_INVITED_EMAILS` parameter (see Secrets).
 2. Remove any hand-made test user (like a `'jas'` row from the old calendar-sync check). First check it has no
    plans:
 

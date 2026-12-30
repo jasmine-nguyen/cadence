@@ -6,7 +6,7 @@ only source of a person's `COROS_*` and `SPEEDIANCE_*` keys: it drops the secret
 
 Never print, log or return a login, not even the email. Errors carry fixed text only.
 
-Copy Jas's logins out of the secret once, from the repo root (safe to rerun; prints no values):
+Last resort: copy the logins `.env` holds into one person's row, from the repo root (safe to rerun; prints no values):
     python -m backend.account_logins copy-from-secret [--user-id ID] [--dry-run]
 """
 

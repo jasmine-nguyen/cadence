@@ -14,11 +14,11 @@ from backend.planned_workouts import DONE_STATUS, RUNS_TABLE, planned_minutes, r
 from backend.user_time_zone import utc_stamp
 
 FELT_VALUES = ("easy", "just_right", "hard")  # the old three-step ratings older apps still send and read
-# The COROS watch's five-step effort scale, lightest to hardest (`workouts.effort_rating`, migration 0039).
+# The COROS watch's five-step effort scale, lightest to hardest (`workouts.effort_rating`, migration 0040).
 EFFORT_RATINGS = ("very_light", "light", "moderate", "hard", "max_effort")
 HARD_EFFORT_RATINGS = ("hard", "max_effort")
 # `feedback.felt` can't be empty and takes only the old values: each new rating's nearest is written there too,
-# until a later card removes the column (migration 0039's triggers use the same two maps).
+# until a later card removes the column (migration 0040's triggers use the same two maps).
 NEAREST_FELT = {"very_light": "easy", "light": "easy", "moderate": "just_right", "hard": "hard", "max_effort": "hard"}
 EFFORT_FROM_FELT = {"easy": "light", "just_right": "moderate", "hard": "hard"}
 NOTE_MAX_CHARS = 500
@@ -63,7 +63,7 @@ def save_feedback(database: Database, user_id: str, workout_id: str, effort_rati
     if from_old_app and NEAREST_FELT.get(before) == felt:
         effort_rating = before
     database.batch([
-        # First, so migration 0039's trigger on `feedback` finds the rating already there and leaves it alone.
+        # First, so migration 0040's trigger on `feedback` finds the rating already there and leaves it alone.
         ("UPDATE workouts SET effort_rating = ? WHERE id = ? AND user_id = ?", (effort_rating, workout_id, user_id)),
         ("INSERT INTO feedback (id, user_id, workout_id, felt, note, created_at, hurts_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
          " ON CONFLICT(workout_id) DO UPDATE SET felt = excluded.felt, note = excluded.note"

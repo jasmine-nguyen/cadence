@@ -97,7 +97,7 @@ def test_max_effort_counts_as_hard_and_a_dismissal_saved_before_the_five_step_ra
         backend_db, tmp_path):
     # Before the five-step rating: three hard runs, then a "Not now" as the old code saved it (her hard count, 3).
     database = backend_db[0]
-    apply_migrations_before(database, tmp_path, "0039_add_effort_rating_to_workouts.sql")
+    apply_migrations_before(database, tmp_path, "0040_add_effort_rating_to_workouts.sql")
     user_id, plan_id = new_id(), new_id()
     days = ("2026-12-01", "2026-12-03", "2026-12-05", "2026-12-06", "2026-12-07")
     rated = {day: new_id() for day in days}
