@@ -116,3 +116,18 @@ test('she rates a run on the watch five-step scale by tapping an emoji, and the 
 
   expect(postFeedback).toHaveBeenCalledWith('w1', 'max_effort', null, undefined);
 });
+
+// [A4] Opened from a run she rated before, the sheet starts on that rating; the saved screen names it in the watch's words.
+test('opened on a saved Very Light, the sheet picks it, and saving says she marked it very light', async () => {
+  mockParams = { workoutId: 'w1', effortRating: 'very_light' };
+  const tree = renderOpenFeedback();
+
+  expect(shownRatingLabels(tree.root)).toEqual(['Very Light']);
+  expect(pressableLabelled(tree.root, 'Very Light').props.accessibilityState).toMatchObject({ selected: true });
+  expect(pressableLabelled(tree.root, 'Moderate').props.accessibilityState).toMatchObject({ selected: false });
+
+  await act(async () => buttonsLabelled(tree, 'Save feedback')[0].props.onPress());
+
+  expect(postFeedback).toHaveBeenCalledWith('w1', 'very_light', null, undefined);
+  expect(textIn(tree.root)).toContain('very light');
+});
