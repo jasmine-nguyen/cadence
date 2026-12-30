@@ -226,7 +226,7 @@ On the Mac, from the main checkout, with the pinned `speediance-cli` on PATH and
 
 - If a run is saved as a one-off and is linked to its calendar entry only later the same day, the planned workout stays missed. The one-off keeps the run.
 - A night the job never starts (e.g. the schedule is switched off) sends no email. Only a failed run does.
-- A run finished after the 22:00 check stays `missed`. Only today is checked, so it changes to done only if the check is run again for that day.
+- A run that reaches COROS after the 22:00 check shows `missed` until the next night's check, which saves it as done (yesterday's runs only, started from their Cadence entry).
 
 ## Strength coach sample (CAD-30)
 

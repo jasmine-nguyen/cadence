@@ -41,12 +41,14 @@ _FILL_UNPLANNED_SPLITS_SQL = (
 
 
 def save_day_results(
-    database: Database, user_id: str, comparison: DayComparison, day: date, splits: dict | None = None
+    database: Database, user_id: str, comparison: DayComparison, day: date, splits: dict | None = None,
+    extra_statements: list[tuple[str, tuple]] | None = None,
 ) -> None:
     """Save each outcome on its workout and each unplanned run and watch walk on `day`, all in one transaction.
 
     `splits` maps an activity id to its per-km splits ([{"km", "seconds"}]). An activity without
-    them keeps whatever splits were saved before (NULL on a first save).
+    them keeps whatever splits were saved before (NULL on a first save). `extra_statements` run last in the same
+    transaction.
     """
     splits = splits or {}
 
@@ -77,5 +79,6 @@ def save_day_results(
         if run_splits:
             statements.append((_FILL_UNPLANNED_SPLITS_SQL, (run_splits, activity_id, user_id)))
     statements += [save_one_off(a, "walk") for a in comparison.walks]  # no splits for walks
+    statements += extra_statements or []
     if statements:
         database.batch(statements)

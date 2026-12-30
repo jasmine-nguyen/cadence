@@ -639,9 +639,16 @@ and the night still reports the earlier one.
   adjustment row is set once saved, or when nothing needs changing (a conflict tries again the
   next night). A Sunday coach that night gets `eased_until` (the week back's last day) and
   can't put a hard session back.
-- **22:00 cut-off, today only:** an activity finished after the 22:00 run counts as missed
-  and stays missed unless the check is rerun for that day. That's the cautious side: the
-  night lets the run go or moves it in plain code, never adding running time.
+- **22:00 cut-off:** an activity that reaches COROS after the 22:00 run (finished late, or the watch synced
+  late) counts as missed that night: the night lets the run go or moves it in plain code, never adding running time.
+- **Late results** (`late_results.py`): the next night first compares yesterday's still-missed runs and added walks
+  with COROS again (only when there is one; the entry's link only, never day or length) and saves any found as done
+  with its actuals, splits and benchmark distance. The copy the missed-run rule moved to today is replaced in the same
+  save, unless she ran it too or skipped it for a reason other than too busy, so it's never run twice; the sessions
+  that shift slid a day stay. A copy she or the coach changed since stays. It prints
+  `late result: saved 1 done yesterday, 1 moved copy dropped` (`would save` in a practice run). A failed read prints
+  `late results: not available (<error type>)` and never fails the night. Yesterday only: later than that it stays
+  missed, and a late run she did outside its entry isn't picked up.
 
 ### Failure email (`nightly_failure_reasons.py`)
 
