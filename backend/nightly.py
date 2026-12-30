@@ -272,6 +272,8 @@ def _adjust_tonight(database: Database, creds: dict, user_id: str, today: date, 
     cycle reaches the logs). Returns the failure status, or None."""
     outcome = adjust_tonight(database, creds, user_id, today, comparison, client, eased_until=eased_until,
                              limits_exempt=limits_exempt)
+    if outcome.coach_call is not None:  # who answered and its tokens only, never the night's data
+        print(f"run_nightly: {outcome.coach_call}")
     if not outcome.ok:  # printed now: a sync or push failure raised later would hide it
         print(f"run_nightly: planner failed (status={outcome.status})")
         return outcome.status

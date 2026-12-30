@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend import secrets
+from backend.workout_planners import claude
 from tests.support.core_rows import save_adjustment
 
 
@@ -57,6 +58,11 @@ def tagged_block(text: str, tag: str) -> str:
 def sent_strength_request(call: dict) -> dict:
     """The strength request a recorded call sent (its <strength_request> block)."""
     return json.loads(tagged_block(call["messages"][0]["content"], "strength_request"))
+
+
+def use_claude_client(monkeypatch, client) -> None:
+    """Every Claude call built from a key gets `client` instead of a real one."""
+    monkeypatch.setattr(claude, "make_client", lambda api_key: client)
 
 
 def text_block(text):

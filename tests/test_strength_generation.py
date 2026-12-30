@@ -17,10 +17,9 @@ from backend.menstrual_cycle import add_period_start
 from backend.plan_validation import check_strength_workout
 from backend.recovery_signals import save_daily_signals
 from backend.workout_planner import STRENGTH_WORKOUT_JSON_SCHEMA
-from backend.workout_planners import claude
 from tests.support.commands import command_exit_code
 from tests.support.core_rows import new_user
-from tests.support.fake_claude_client import FakeClient, sent_strength_request
+from tests.support.fake_claude_client import FakeClient, sent_strength_request, use_claude_client
 from tests.support.strength_replies import LIBRARY, OWNED, sample_strength_reply, strength_request
 
 SECRET_USER_ID = "4242-secret-user-id"
@@ -43,7 +42,7 @@ def _fake_speediance_cli(monkeypatch, tmp_path, exit_code=0):
 def _fake_coach(monkeypatch, database, replies):
     """A fake secret, `database` as the connection and a fake Claude giving `replies`. Returns the fake client."""
     client = FakeClient(texts=[json.dumps(reply) for reply in replies])
-    monkeypatch.setattr(claude, "make_client", lambda api_key: client)
+    use_claude_client(monkeypatch, client)
     monkeypatch.setattr(strength_generation, "get_secrets", lambda: dict(CREDS))
     monkeypatch.setattr(strength_generation, "connect", lambda secrets: database)
     return client

@@ -33,7 +33,7 @@ Three goals shape scope: (1) a real app Jas uses, (2) a portfolio piece for arch
 - **Daily reminder: Expo Push Service.** The app saves its Expo push token on the server; a Lambda (`cadence-reminder`) runs every 15 minutes and sends the push over HTTPS (standard library), so it always follows the latest plan. The message is only the run's title and minutes plus "Tap for why today": never WHY TODAY or other health text.
 - **Database: Turso (serverless SQLite)** — ADR-006. Plain SQLite file for local dev.
 - **COROS: direct, no Intervals.icu (ADR-005).** All reads and writes go through the community library `cygnusb/coros-mcp` (web login only). The official MCP server isn't used (ADR-010).
-- **AI: Claude API behind a swappable planner interface** so another provider can be added later.
+- **AI: Claude API behind a swappable planner interface** so another provider can be added later: each task's provider and model is one line of `COACH_TASKS` (`backend/workout_planners/__init__.py`, all Claude Opus 5.5 for now); a provider's file only sends the request (`backend/README.md`, "Adding a provider").
 - **When Claude is called (ADR-009):** only for a new plan (new goal or block) and for adjustments. The nightly check calls Claude only for the Sunday weekly review; every other change it makes is plain code (`backend/nightly_plan_changes.py`), and most nights change nothing. Jas's edits (sick, period, skip, pause) come from the app; skip and pause need no AI. A missed or skipped session is handled in plain code (`backend/missed_run_moves.py`: the week shifts back a day, up to the next rest day) and never calls the coach on its own; the Sunday coach hears about Sunday's (with a skip's reason), an adjustment this allows. Claude Code Routines only for optional jobs, never the nightly check.
 - **Strength content: ADR-007 (decided 2026-12-04):** Cadence generates strength workouts and pushes them to the GM2 through `speediance-cli`; Fitbod is out.
 - **Weekly split is per plan,** chosen in the app (run days + strength days, at least one rest day). Jas: 4 run; strength days can be chosen again. Which weekday gets what is up to the planner.
@@ -78,7 +78,9 @@ cadence/
 │   ├── speediance_client.py  # runs speediance-cli (bundled at bin/ in the zip) with the secret's Speediance keys
 │   ├── exercise_catalog.py   # her GM2 exercise shortlist (owned accessories), refreshed from the Mac
 │   ├── strength_generation.py  # the strength coach: one checked GM2 workout (a new plan stores one per focus; --focus prints a sample)
-│   ├── workout_planner.py + workout_planners/claude.py
+│   ├── workout_planner.py    # the coach's reply formats and statuses
+│   ├── coach_calls.py        # asking the coach, any provider: prompts, data fences, reply checks, the one retry, time limits
+│   ├── workout_planners/     # the coach's AI providers (claude.py) + COACH_TASKS: which provider and model each task uses
 │   ├── plan_generation.py    # new plan from config.yaml: saved, then COROS week (--dry-run prints it; --strength-only refills gym days)
 │   ├── workout_steps.py      # planner blocks → coros-mcp heart-rate steps
 │   ├── plan_adjustment.py    # nightly plan adjustment: ask Claude, save the changes (+ example preview)

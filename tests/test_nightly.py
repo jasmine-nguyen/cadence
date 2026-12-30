@@ -6,6 +6,7 @@ coros-mcp (the shared in-memory COROS) and Turso (`backend_db`).
 
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime, time, timedelta
@@ -818,6 +819,10 @@ def test_cli_a_failed_planner_is_logged_even_when_the_watch_sync_fails_too(backe
     assert exit_info.value.code == 1
     assert err.strip() == "error: run_nightly: COROS sync failed (RuntimeError)"
     assert "run_nightly: planner failed (status=invalid)" in out.splitlines()
+    # Who answered and both tries' tokens, in a line of fixed fields only (never the night's data or the reply).
+    [call_line] = [line for line in out.splitlines() if line.startswith("run_nightly: coach call ")]
+    assert re.fullmatch(r"run_nightly: coach call \d+ s \(claude claude-opus-5-5, tokens in/out 8400/3800\)",
+                        call_line), call_line
     # The failure email names both, once each, never the password in the error's text.
     assert report.reasons == [(Reason.PLANNER, "status=invalid"), (Reason.COROS_SYNC, "RuntimeError")]
 

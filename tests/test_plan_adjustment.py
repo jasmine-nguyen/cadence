@@ -100,7 +100,7 @@ def test_adjust_plan_reports_a_stop_on_its_retry_and_returns_no_adjustment(stop)
 def test_adjust_plan_without_a_claude_key_is_an_api_error_not_a_crash():
     result = plan_adjustment.adjust_plan({}, SITUATION)
 
-    assert (result["ok"], result["status"], result["error_type"]) == (False, "api_error", "KeyError")
+    assert (result["ok"], result["status"], result["error_type"]) == (False, "api_error", "missing_key")
     assert isinstance(result["duration_ms"], int)
 
 

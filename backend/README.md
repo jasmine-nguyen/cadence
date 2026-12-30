@@ -1189,7 +1189,9 @@ With no `target_date` it runs 10 weeks (5K), 12 (10K) or 8 (habit) from week 1's
 cap; whole 20–180). Both are checked in code (`check_new_plan`) and saved on `plans` (migration 0025; older plans
 read as balanced with no cap). The app sends them from onboarding step 3.
 `--dry-run` writes nothing (no database, no COROS) and needs only
-`CLAUDE_API_KEY`.
+the new-plan coach's key (`CLAUDE_API_KEY`). It can try another coach for that run only, the task table untouched:
+`--provider <name> --model <model>`, or `--model <model>` alone for the table's provider (see "The coach's AI
+provider").
 
 Without `--dry-run` it saves the checked plan and its runs in one transaction
 (`plans.rationale`; each run's `why_today`, `session_type` and watch steps from
@@ -1280,8 +1282,10 @@ start up to 26 weeks on, else the goal's default length. The app sends no health
 Each step prints a timing line, `<label>: <step> <whole seconds> s<detail>`:
 `checks and COROS read`, `plan call`, `save`, `done after` (from the claim),
 `COROS sync`, `<focus> strength call` and `total` (the command prints the plan
-call, save and sync lines too). A Claude call that didn't pass on its first try
-adds its tries, e.g. `plan call 310 s (tries: 170 s invalid: run_cap, weekly_volume; 140 s ok)`:
+call, save and sync lines too). A coach call names who answered and its tokens, e.g.
+`plan call 95 s (claude claude-opus-5-5, tokens in/out 4200/1900)` (a missing key: `(missing CLAUDE_API_KEY)`), and
+one that didn't pass on its first try adds its tries, e.g.
+`plan call 310 s (claude claude-opus-5-5, tokens in/out 8400/3800) (tries: 170 s invalid: run_cap, weekly_volume; 140 s ok)`:
 outcomes (`ok`, `malformed`, `invalid`, or the call's failed status) and rule labels
 (`plan_validation.new_plan_problems_by_rule`) only, never the request, the reply, a
 problem's text, the goal or any health data. To see where a build's time went, read
@@ -1403,6 +1407,31 @@ check-in calls wait at most 240 s each, a call and its retry share 300 s, and th
 plus the COROS sync and GM2 push fit in the 900s Lambda. A timeout, 429, 5xx or
 connection error is an `api_error` (no retry): the night still syncs the
 unchanged week and fails, so the failure email says why.
+
+## The coach's AI provider
+
+Every coach task (new plan, nightly review, check-in, pace change, strength workout) is asked through
+`coach_calls.py`: it builds the prompts, fences her data as untrusted, checks the reply against our own format and
+rules, sends one retry, and owns the time limits (`CLIENT_TIMEOUT_S`, `COACH_CALL_TIMEOUT_S`, `COACH_CALLS_BUDGET_S`,
+`MIN_RETRY_S`) and each try's timing. A provider only sends the request and returns the text, token counts and a
+status. Which provider and model answer each task is one line each in `COACH_TASKS`
+(`workout_planners/__init__.py`): change a line to move that task; the others stay. All start on Claude Opus 5.5 at
+medium effort. Logs name the provider, model and token counts, never the prompt, the reply or health data. A missing
+key fails only the tasks on that provider, as `api_error` naming the key (`missing <KEY>`).
+
+### Adding a provider
+
+1. One file, `workout_planners/<name>.py`, with `make_provider(model, api_key, client=None)` returning an object
+   whose `send(request)` sends a neutral request (`system`, `messages`, `schema`, `max_tokens`, `timeout` when
+   set) and returns `(status, text, usage, error_type)`: status `None` with the text, else `refusal` or
+   `max_tokens`; usage `{input_tokens, output_tokens}`. Let an SDK error raise: the shared code reports it as an
+   `api_error`. Import its SDK inside the function (the app server's
+   start stays quick), turn SDK retries off, and keep its own settings there. It may adapt the format it sends
+   (a provider may refuse a large schema); our checks still judge the reply against the full one.
+2. One `PROVIDERS` line in `workout_planners/__init__.py`: name → (module, key name).
+3. Its key (`<SERVICE>_API_KEY`) in `.env.example` and the SSM secret; its package in `requirements.txt` here (the
+   Lambda zip installs it from there, as it does `anthropic`).
+4. Try it with a dry run (`plan_generation --dry-run --provider <name> --model <model>`) before moving a task.
 
 ## Plan adjustment preview
 
