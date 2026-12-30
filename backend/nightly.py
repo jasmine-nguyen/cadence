@@ -22,8 +22,9 @@ night) it sends tomorrow's planned strength workout to the GM2 once (`push_stren
 `strength_pushes`); a failed send, or tomorrow's strength day without exercises or with one off her shortlist,
 fails the night after the sync (`StrengthPushError`), ranked below a sync or planner failure. Before that, a sent
 strength day (today or yesterday) is marked done when the GM2 has a session with its exact name
-(`mark_done_from_machine`; a failed read never fails the night). Today only: a run finished after the 22:00 check
-stays missed unless the check is rerun for that day.
+(`mark_done_from_machine`; a failed read never fails the night). A run that reaches COROS after the 22:00
+check is saved missed, then done the next night (`late_results`: yesterday's missed runs only, checked before
+today's results are saved; its copy moved to today is dropped).
 
 A practice run (`--practice`) reads and decides the same way, then prints what a real run would save,
 resume, ask, change on COROS and send to the GM2 ("would …" lines, the GM2 through the tool's dry run) and writes
@@ -43,6 +44,7 @@ from backend.calendar_sync import sync_calendar
 from backend.cli_errors import CliStage, cli_failures, resolve_user_id, stored_coros_credentials
 from backend.coros_client import MELBOURNE, CorosSession, CorosWriteError
 from backend.db import Database, TursoError, backend_name, connect
+from backend.late_results import find_late_results, save_late_results
 from backend.menstrual_cycle import read_period_starts, summarise_cycle
 from backend.nightly_failure_reasons import FailureReport, Reason, reason_for
 from backend.nightly_plan_changes import apply_nightly_plan_changes
@@ -135,6 +137,10 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
     try:
         coros = CorosSession(creds)  # one sign-in for both reads
         comparison = compare_day_with_coros(coros, planned, today)
+        dropped = _save_late_results(database, coros, user_id, today, comparison, practice)
+        # Yesterday's run turned up: its copy moved to today is no longer planned, so it's neither missed nor made up.
+        comparison.outcomes = [o for o in comparison.outcomes if o.workout_id not in dropped]
+        skipped = [row for row in skipped if row["id"] not in dropped]
         for o in comparison.outcomes + comparison.added_walks:
             print(f"{o.status} {o.title} ({_minutes(o.planned_min)} → {_minutes(o.actual_min)} min)")
         for a in comparison.extras:
@@ -282,6 +288,29 @@ def _adjust_tonight(database: Database, creds: dict, user_id: str, today: date, 
         kind = "ease" if change["kind"] == "period" else change["kind"]  # health data: the cycle never reaches logs
         print(f"adjusted: {change['action']} {kind} {change.get('from_date') or '-'} → {change['date']}")
     return None
+
+
+def _save_late_results(database: Database, coros: CorosSession, user_id: str, today: date,
+                       comparison: DayComparison, practice: bool) -> list[str]:
+    """Save yesterday's missed runs COROS has only now (`late_results`). Returns the ids of their copies moved to
+    today, dropped. A failed COROS read is printed by its type only and never fails the night."""
+    yesterday = today - timedelta(days=1)
+    try:
+        late = find_late_results(database, coros, user_id, yesterday, today, comparison)
+    except (TursoError, sqlite3.Error):  # main reports these with their own fixed messages
+        raise
+    except Exception as error:  # COROS text and health data stay out of the logs
+        print(f"late results: not available ({type(error).__name__})")
+        return []
+    line = late.line(practice)
+    if line is None:
+        return []
+    if not practice:
+        save_late_results(database, user_id, late, yesterday, _read_splits(coros, late.comparison))
+    for status in save_benchmark_results(database, coros, user_id, late.workouts, late.comparison, dry_run=practice):
+        print(f"benchmark: {status}")  # never the distance: health data
+    print(line)
+    return late.copy_ids
 
 
 def _read_splits(coros: CorosSession, comparison: DayComparison) -> dict[str, list[dict]]:
