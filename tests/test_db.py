@@ -133,7 +133,8 @@ def test_cli_reports_backend_and_migrations_and_refuses_insecure_url_without_lea
         " 0029_create_ease_offer_dismissals.sql, 0030_create_watch_entries.sql, 0031_add_plan_first_day.sql,"
         " 0032_create_strength_push_history.sql, 0033_create_coach_usage.sql, 0034_remove_slashes_from_saved_titles.sql,"
         " 0035_add_pain_report_to_feedback.sql, 0036_add_strength_goal_to_plans.sql,"
-        " 0037_add_watch_walk_to_workouts.sql, 0038_move_sessions_into_one_workouts_table.sql",
+        " 0037_add_watch_walk_to_workouts.sql, 0038_move_sessions_into_one_workouts_table.sql,"
+        " 0039_add_effort_rating_to_workouts.sql",
     ]
     code, out, err = _run_cli(monkeypatch, capsys, {"TURSO_DATABASE_URL": url, "TURSO_AUTH_TOKEN": TOKEN})
     assert code == 0, err
@@ -457,6 +458,7 @@ def test_core_tables_apply_once_and_refuse_broken_links_duplicate_live_workouts_
         "0036_add_strength_goal_to_plans.sql",
         "0037_add_watch_walk_to_workouts.sql",
         MOVE_MIGRATION,
+        "0039_add_effort_rating_to_workouts.sql",
     ]
     assert db.apply_migrations(database) == []
     tables = {row["name"] for row in database.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
@@ -751,7 +753,8 @@ def test_adding_strength_days_keeps_existing_plans_with_none(both_backends_db, t
         "0029_create_ease_offer_dismissals.sql", "0030_create_watch_entries.sql", "0031_add_plan_first_day.sql",
         "0032_create_strength_push_history.sql", "0033_create_coach_usage.sql", "0034_remove_slashes_from_saved_titles.sql",
         "0035_add_pain_report_to_feedback.sql", "0036_add_strength_goal_to_plans.sql",
-        "0037_add_watch_walk_to_workouts.sql", MOVE_MIGRATION]
+        "0037_add_watch_walk_to_workouts.sql", MOVE_MIGRATION,
+        EFFORT_MIGRATION]
 
     # Plans saved before the strength session length was a choice count as 30 min.
     rows = database.execute("SELECT id, days_per_week, strength_days_per_week, strength_session_minutes FROM plans"
@@ -793,7 +796,8 @@ def test_creating_push_tokens_copies_each_saved_phone_and_a_deleted_person_takes
         "0030_create_watch_entries.sql", "0031_add_plan_first_day.sql", "0032_create_strength_push_history.sql",
         "0033_create_coach_usage.sql", "0034_remove_slashes_from_saved_titles.sql",
         "0035_add_pain_report_to_feedback.sql", "0036_add_strength_goal_to_plans.sql",
-        "0037_add_watch_walk_to_workouts.sql", MOVE_MIGRATION]
+        "0037_add_watch_walk_to_workouts.sql", MOVE_MIGRATION,
+        EFFORT_MIGRATION]
 
     rows = database.execute("SELECT token, user_id FROM push_tokens ORDER BY token")
     assert [(row["token"], row["user_id"]) for row in rows] == [
@@ -872,7 +876,9 @@ def test_moving_sessions_puts_every_run_walk_and_strength_day_in_one_workouts_ta
     assert db.apply_migrations(database)[:1] == [MOVE_MIGRATION]
 
     # One table with exactly the agreed columns, every session in it under its old id, mapped by the move's rules.
-    assert [row["name"] for row in database.execute("PRAGMA table_info(workouts)")] == SESSION_COLUMNS
+    # (0039, applied after it, adds the effort rating at the end.)
+    assert [row["name"] for row in database.execute("PRAGMA table_info(workouts)")] == SESSION_COLUMNS + [
+        "effort_rating"]
     checked = list(next(iter(expected.values())))
     moved = {row["id"]: {column: row[column] for column in checked}
              for row in database.execute(f"SELECT id, {', '.join(checked)} FROM workouts")}
@@ -919,6 +925,58 @@ def test_moving_sessions_puts_every_run_walk_and_strength_day_in_one_workouts_ta
             database.execute(*refused)
     database.execute("INSERT INTO workout_types (type) VALUES ('yoga')")
     database.execute(*new_session("2026-11-29", "yoga"))
+
+
+EFFORT_MIGRATION = "0039_add_effort_rating_to_workouts.sql"
+
+# The feedback save as the server code before the five-step rating writes it: during a release that code keeps
+# running on the new database and writes only `feedback.felt`.
+_OLD_CODE_FEEDBACK_SAVE = (
+    "INSERT INTO feedback (id, user_id, workout_id, felt, note, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+    " ON CONFLICT(workout_id) DO UPDATE SET felt = excluded.felt, note = excluded.note")
+
+
+def test_the_five_step_effort_rating_is_copied_from_old_ratings_and_old_code_saves_still_reach_it(
+        backend_db, tmp_path):
+    database = backend_db[0]
+    _apply_migrations_before(database, tmp_path, EFFORT_MIGRATION)
+    user_id = _new_id()
+    runs = {name: _new_id() for name in ("easy", "just_right", "hard", "unrated", "later")}
+    database.batch([_user(user_id)] + [
+        _workout(user_id, None, day=f"2026-11-{17 + i}", status="completed", workout_id=workout_id)
+        for i, workout_id in enumerate(runs.values())] + [
+        _feedback(user_id, runs[felt], felt) for felt in ("easy", "just_right", "hard")])
+
+    assert db.apply_migrations(database)[0] == EFFORT_MIGRATION
+
+    def ratings():
+        # Through the runs view, as every reader does: the new field must show up there on Turso too.
+        rows = database.execute("SELECT id, effort_rating FROM run_workouts WHERE user_id = ?", (user_id,))
+        by_id = {row["id"]: row["effort_rating"] for row in rows}
+        return {name: by_id[workout_id] for name, workout_id in runs.items()}
+
+    assert ratings() == {"easy": "light", "just_right": "moderate", "hard": "hard", "unrated": None, "later": None}
+
+    # Only the five watch steps (or empty) are allowed.
+    for value in ("easy", "great"):
+        with pytest.raises((sqlite3.IntegrityError, db.TursoError)):
+            database.execute("UPDATE workouts SET effort_rating = ? WHERE id = ?", (value, runs["unrated"]))
+
+    def old_code_save(name, felt, note=None):
+        database.execute(_OLD_CODE_FEEDBACK_SAVE, (_new_id(), user_id, runs[name], felt, note, CREATED_AT))
+
+    # Old code's first save and its overwrite both reach the new field.
+    old_code_save("later", "just_right")
+    old_code_save("easy", "hard")
+    # A Max Effort saved by the new code, then an old app re-saving it (its nearest, hard) with a note: kept.
+    database.execute("UPDATE workouts SET effort_rating = 'max_effort' WHERE id = ?", (runs["hard"],))
+    old_code_save("hard", "hard", note="windy")
+    assert ratings() == {"easy": "hard", "just_right": "moderate", "hard": "max_effort", "unrated": None,
+                         "later": "moderate"}
+
+    # A different old rating does replace it.
+    old_code_save("hard", "easy")
+    assert ratings()["hard"] == "light"
 
 
 def test_turso_refusing_the_foreign_keys_pragma_raises_instead_of_writing_unchecked(fake_turso, monkeypatch):

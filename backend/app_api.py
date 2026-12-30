@@ -452,14 +452,28 @@ def post_plan_hold_week(database: Database, request: Request) -> Response:
 
 
 def post_workout_feedback(database: Database, request: Request) -> Response:
-    """Save how her done run felt: {"felt": "easy"|"just_right"|"hard", "note"?: text, "hurts"?: bool}. Saving again overwrites;
-    without `hurts` (older apps) what she said before stays. The nightly check eases the days after a `hurts`.
+    """Save how her done run felt on the watch's five-step scale: {"effortRating": "very_light"|"light"|"moderate"|
+    "hard"|"max_effort", "note"?: text, "hurts"?: bool}. Older apps send {"felt": "easy"|"just_right"|"hard"} instead
+    (Light, Moderate, Hard; a saved rating with that nearest old one, e.g. Max Effort for "hard", is kept). Saving
+    again overwrites; without `hurts` (older apps) what she said before stays. The nightly check eases the days after
+    a `hurts`.
 
-    The reply carries her next planned run (`nextUp`, null when none). Errors never echo the note.
+    The reply carries the saved `effortRating`, its nearest old rating (`felt`, for older apps) and her next planned
+    run (`nextUp`, null when none). Errors never echo the body.
     """
     body = request.body
-    if not isinstance(body, dict) or body.get("felt") not in workout_feedback.FELT_VALUES:
+    if not isinstance(body, dict):
         return Response(400, {"error": "bad request body"})
+    effort_rating, felt = body.get("effortRating"), body.get("felt")
+    if effort_rating is not None:
+        if effort_rating not in workout_feedback.EFFORT_RATINGS or (
+                felt is not None and felt not in workout_feedback.FELT_VALUES):
+            return Response(400, {"error": "bad request body"})
+    elif felt in workout_feedback.FELT_VALUES:
+        effort_rating = workout_feedback.EFFORT_FROM_FELT[felt]
+    else:
+        return Response(400, {"error": "bad request body"})
+    from_old_app = "effortRating" not in body
     note = body.get("note")
     if note is not None and not isinstance(note, str):
         return Response(400, {"error": "bad request body"})
@@ -469,15 +483,18 @@ def post_workout_feedback(database: Database, request: Request) -> Response:
     hurts = body.get("hurts")
     if hurts is not None and not isinstance(hurts, bool):
         return Response(400, {"error": "bad request body"})
-    result = workout_feedback.save_feedback(database, request.user_id, request.path_params["id"], body["felt"], note,
-                                            datetime.now(timezone.utc), hurts)
+    user_id, workout_id = request.user_id, request.path_params["id"]
+    result = workout_feedback.save_feedback(database, user_id, workout_id, effort_rating, note,
+                                            datetime.now(timezone.utc), hurts, from_old_app=from_old_app)
     if result == "not_found":
         return Response(404, {"error": "not found"})
     if result == "not_done":
         return Response(409, {"error": "workout not done"})
-    next_up = workout_feedback.next_planned_workout(
-        database, request.user_id, _user_today(database, request.user_id))
-    return Response(200, {"felt": body["felt"], "note": note, "nextUp": next_up})
+    if from_old_app:  # a kept rating (Max Effort for "hard") is what she sees
+        effort_rating = workout_feedback.read_effort_rating(database, user_id, workout_id)
+    next_up = workout_feedback.next_planned_workout(database, user_id, _user_today(database, user_id))
+    return Response(200, {"effortRating": effort_rating, "felt": workout_feedback.NEAREST_FELT[effort_rating],
+                          "note": note, "nextUp": next_up})
 
 
 def post_workout_reschedule(database: Database, request: Request) -> Response:

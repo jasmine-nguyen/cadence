@@ -1142,16 +1142,18 @@ def test_tonights_data_carries_her_ratings_and_notes_for_done_runs_in_the_last_7
         feedback_row(user_id, ids["missed"], "easy"),
         feedback_row(user_id, ids["one_off"], "easy", hurts_at="2026-11-23T01:00:00+00:00"),
         feedback_row(user_id, ids["today"], "just_right"),
+        # Rated on the five-step scale by the new app: past what the old three ratings could say.
+        ("UPDATE workouts SET effort_rating = 'max_effort' WHERE id = ?", (ids["first_day"],)),
     ])
     client = FakeClient(text=json.dumps(sample_adjustment(no_change=True)))
 
     assert _adjust(database, user_id, DayComparison(outcomes=[], extras=[]), client).ok
 
     assert _nightly_data(client.calls[0])["recent_feedback"] == [
-        {"date": "2026-11-18", "session_type": "intervals", "felt": "hard", "note": "Legs felt heavy from the start.",
-         "hurts": False},
-        {"date": "2026-11-22", "session_type": "run", "felt": "easy", "note": None, "hurts": True},
-        {"date": "2026-11-24", "session_type": "easy_run", "felt": "just_right", "note": None, "hurts": False},
+        {"date": "2026-11-18", "session_type": "intervals", "effort_rating": "max_effort",
+         "note": "Legs felt heavy from the start.", "hurts": False},
+        {"date": "2026-11-22", "session_type": "run", "effort_rating": "light", "note": None, "hurts": True},
+        {"date": "2026-11-24", "session_type": "easy_run", "effort_rating": "moderate", "note": None, "hurts": False},
     ]
 
 

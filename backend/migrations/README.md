@@ -56,3 +56,14 @@ check.
 
 Roll back: the runner only goes forward, so restore the backup taken just before the merge and revert the PR (a
 release of the revert brings back the old code). Anything saved since the backup is lost.
+
+## 0039: the five-step effort rating and its bridge triggers
+
+`workouts.effort_rating` holds her rating on the COROS watch's five steps; 0039 copies `feedback.felt` across (easy is
+light, just right moderate, hard hard). The old code keeps running for a while after the migration and writes only
+`feedback.felt`, so two triggers on `feedback` (`feedback_felt_sets_effort_rating_on_insert` and `…_on_update`) copy
+each old-style write into `effort_rating`, leaving a saved rating whose nearest old one already matches (Max Effort
+for `hard`). The new code still writes the nearest old rating to `feedback.felt` (it can't be empty). The later card
+that removes `feedback.felt` must drop both triggers (and `feedback_by_user_felt`) in the same migration.
+
+Rehearse it on a Turso copy before merging, as for 0038: its `ALTER TABLE` and `CREATE TRIGGER` must apply there.

@@ -288,7 +288,8 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
         "later_in_plan_week": later_in_plan_week,
         "strength_days": strength_days,
         "recent_feedback": [
-            {"date": row["scheduled_date"], "session_type": row["session_type"] or "run", "felt": row["felt"],
+            {"date": row["scheduled_date"], "session_type": row["session_type"] or "run",
+             "effort_rating": row["effort_rating"],
              "note": row["note"], "hurts": row["hurts_at"] is not None}
             for row in read_recent_feedback(database, user_id, (today - timedelta(days=6)).isoformat(),
                                             today.isoformat())

@@ -24,7 +24,7 @@ def _next(day, title, minutes=40):
 
 def test_the_message_uses_her_numbers_rating_and_next_session_in_two_sentences_for_every_situation():
     cases = [
-        # (case, run, felt, next run, units, fragments that must appear, fragments that must not)
+        # (case, run, five-step rating, next run, units, fragments that must appear, fragments that must not)
         ("as planned, felt hard, a run tomorrow",
          _run(2470, 5.02), "hard", _next("2026-11-26", "Tempo run"), "km",
          ["5.02 km", "41:10", "8:12 /km", "as planned", "It felt hard", "Tempo run is tomorrow."], ["/mi"]),
@@ -32,20 +32,27 @@ def test_the_message_uses_her_numbers_rating_and_next_session_in_two_sentences_f
          _run(1445, 3.10), None, _next("2026-11-27", "Long run"), "km",
          ["3.10 km", "24:05", "7:46 /km", "24 of the 40 minutes planned", "Rest tomorrow, then Long run on Friday."],
          ["as planned", "felt"]),
-        ("longer than planned, felt easy, nothing next",
-         _run(3150, 6.40), "easy", None, "km",
-         ["6.40 km", "52:30", "8:12 /km", "past the 40 minutes planned", "It felt easy",
+        ("as planned, a max effort, a run tomorrow",
+         _run(2470, 5.02), "max_effort", _next("2026-11-26", "Tempo run"), "km",
+         ["as planned", "That was a max effort, so rest up well", "Tempo run is tomorrow."], ["felt"]),
+        ("longer than planned, felt light, nothing next",
+         _run(3150, 6.40), "light", None, "km",
+         ["6.40 km", "52:30", "8:12 /km", "past the 40 minutes planned", "It felt light, a good sign",
           "last session in your plan for now."], ["as planned"]),
-        ("indoor (no distance), just right, strength tomorrow",
-         _run(2400, None), "just_right", _next("2026-11-26", "Upper body strength"), "km",
-         ["40:00", "as planned", "Just right", "Upper body strength is tomorrow."], [" km", "/km", "–"]),
+        ("as planned, felt very light, rest first",
+         _run(2470, 5.02), "very_light", _next("2026-11-27", "Long run"), "km",
+         ["as planned", "It felt very light, a good sign: rest tomorrow"], []),
+        ("indoor (no distance), moderate, strength tomorrow",
+         _run(2400, None), "moderate", _next("2026-11-26", "Upper body strength"), "km",
+         ["40:00", "as planned", "Moderate is where you want to be", "Upper body strength is tomorrow."],
+         [" km", "/km", "–"]),
         ("in miles, no rating, next session more than 6 days ahead",
          _run(2470, 5.02), None, _next("2026-12-05", "Long run"), "mi",
          ["3.12 mi", "41:10", "13:12 /mi", "as planned", "Rest tomorrow, then Long run on Saturday 5 Dec."],
          ["km", "felt"]),
     ]
-    for case, run, felt, next_run, units, present, absent in cases:
-        message = post_run_message(run, felt, next_run, units, TODAY)
+    for case, run, effort_rating, next_run, units, present, absent in cases:
+        message = post_run_message(run, effort_rating, next_run, units, TODAY)
 
         for fragment in present:
             assert fragment in message, (case, fragment, message)

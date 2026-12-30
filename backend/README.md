@@ -424,7 +424,11 @@ both back ends.
   its user). It copied every `users.push_token`; that column stays (additive) but is no longer read or written.
 - `ease_offer_dismissals` (`0029_create_ease_offer_dismissals.sql`): her hard-rating count when she last dismissed
   Today's "ease the plan?" card (or held next week, or started a pace change), one row per user. The same migration
-  adds `feedback_by_user_felt` on `feedback(user_id, felt, workout_id)` for the offer's read on every Today load.
+  adds `feedback_by_user_felt` on `feedback(user_id, felt, workout_id)` (no longer read since 0039).
+- `workouts.effort_rating` (`0039_add_effort_rating_to_workouts.sql`): her rating of a done run on the COROS watch's
+  five-step scale (`very_light`, `light`, `moderate`, `hard`, `max_effort`; NULL: not rated), copied from
+  `feedback.felt` (easy is light, just right moderate, hard hard), with `workouts_by_user_effort` for the ease offer's
+  count. Two bridge triggers copy any old-style `feedback.felt` write across (`backend/migrations/README.md`).
 
 ### Weekly split (`weekly_split.py`)
 
@@ -875,8 +879,9 @@ user row. "Today" is her date in `users.timezone` (Melbourne when unset or unkno
   entry saved missed), else the plan's missed one, else an added run still planned (`adHoc`).
   `why` is `why_today`, else the linked adjustment's reason. Null on a rest day. Strip dots count runs outside the plan; `week`'s totals don't.
 - Today's run done: `state` is `completed` and `result` = `{distanceKm, durationS,
-  avgPaceSPerKm, felt, coachMessage}` from what COROS recorded (no pace without a distance).
-  `felt` is her rating, left out until she gives one; once there, Today hides "How did it feel?".
+  avgPaceSPerKm, effortRating, felt, coachMessage}` from what COROS recorded (no pace without a distance).
+  `effortRating` is her five-step rating and `felt` its nearest old one (for older apps), both left out until she
+  gives one; once there, Today hides "How did it feel?".
   `coachMessage` is the "Nice work" line (`backend/post_run_message.py`): two plain-code
   sentences in `users.units`, from her actuals vs planned minutes, her rating (never the note)
   and the next planned session. Built on each load, nothing stored, no Claude.
@@ -1097,18 +1102,23 @@ her planned runs to another day of its Mon–Sun plan week; a planned run alread
 
 **`POST /workouts/{id}/feedback`** (`backend/workout_feedback.py`) saves how one of her done runs felt.
 
-- Body: `{"felt": "easy" | "just_right" | "hard", "note"?: text or null, "hurts"?: true or false}`. The note is trimmed
-  (blank is stored as null) and holds at most 500 characters.
-- 200 `{felt, note, nextUp}`. `nextUp` = `{date, title, minutes}` for her first live planned run
+- Body: `{"effortRating": "very_light" | "light" | "moderate" | "hard" | "max_effort", "note"?: text or null,
+  "hurts"?: true or false}` (the COROS watch's five steps, saved as `workouts.effort_rating`). Older apps send
+  `{"felt": "easy" | "just_right" | "hard", …}` instead: Light, Moderate, Hard, except that a saved rating with that
+  nearest old one is kept (Max Effort stays when an older app re-saves `hard` with a note). `feedback.felt` gets the
+  nearest old rating (Very Light and Light: easy; Moderate: just right; Hard and Max Effort: hard) until a later card
+  removes it. The note is trimmed (blank is stored as null) and holds at most 500 characters.
+- 200 `{effortRating, felt, note, nextUp}` (`felt` the nearest old rating). `nextUp` = `{date, title, minutes}` for her first live planned run
   of the active plan after today, or null. Saving again overwrites the rating and note (one row per run).
 - `hurts` true ("Something hurts") saves when she said it (`feedback.hurts_at`, migration 0035; said again: the later
   time), false clears it, left out keeps it (older apps). The nightly check eases the next 3 days (**Easing** above):
   a report before 22:00 that same night, a later one the next night, a day later.
-- 400 `bad request body` (not an object, unknown or missing `felt`, a `hurts` that isn't true or false, a note that isn't text or is too
+- 400 `bad request body` (not an object, no rating, an unknown `effortRating` or `felt`, a `hurts` that isn't true or false, a note that isn't text or is too
   long), 404 `not found` (unknown or someone else's run), 409 `workout not done`. No error writes a row
   or echoes the note.
 - The nightly coach's input carries the last 7 days of ratings, notes and `hurts` (`recent_feedback`, one-offs
-  included). Hard is a reason to hold back; Easy alone never makes the plan harder.
+  included; `effort_rating`). Hard or Max Effort is a reason to hold back; Very Light or Light alone never makes the
+  plan harder. Activities (the list and a run's page) carry `effortRating` and `felt` the same way.
 
 ## Plan generation
 

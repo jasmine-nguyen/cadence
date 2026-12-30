@@ -12,7 +12,8 @@ TODAY = date(2026, 11, 25)
 
 
 def _feedback(database):
-    return database.execute("SELECT workout_id, felt, note, created_at FROM feedback")
+    return database.execute("SELECT f.workout_id, w.effort_rating, f.felt, f.note, f.created_at FROM feedback f"
+                            " JOIN workouts w ON w.id = f.workout_id")
 
 
 def test_a_blank_note_is_stored_as_null_and_a_resave_keeps_the_first_saved_time(backend_db):
@@ -27,15 +28,15 @@ def test_a_blank_note_is_stored_as_null_and_a_resave_keeps_the_first_saved_time(
 
     # A done one-off (no plan) still takes feedback; a walk from the watch or a done strength day reads as no such
     # workout.
-    assert save_feedback(database, user_id, "walk", "easy", None, FIRST_SAVE) == "not_found"
-    assert save_feedback(database, user_id, "gym", "easy", None, FIRST_SAVE) == "not_found"
-    assert save_feedback(database, user_id, "one-off", "easy", "   \n ", FIRST_SAVE) == "saved"
-    assert _feedback(database) == [
-        {"workout_id": "one-off", "felt": "easy", "note": None, "created_at": FIRST_SAVE.isoformat()}]
+    assert save_feedback(database, user_id, "walk", "light", None, FIRST_SAVE) == "not_found"
+    assert save_feedback(database, user_id, "gym", "light", None, FIRST_SAVE) == "not_found"
+    assert save_feedback(database, user_id, "one-off", "light", "   \n ", FIRST_SAVE) == "saved"
+    assert _feedback(database) == [{"workout_id": "one-off", "effort_rating": "light", "felt": "easy", "note": None,
+                                    "created_at": FIRST_SAVE.isoformat()}]
 
-    assert save_feedback(database, user_id, "one-off", "hard", "  calves tight  ", LATER_SAVE) == "saved"
-    assert _feedback(database) == [
-        {"workout_id": "one-off", "felt": "hard", "note": "calves tight", "created_at": FIRST_SAVE.isoformat()}]
+    assert save_feedback(database, user_id, "one-off", "max_effort", "  calves tight  ", LATER_SAVE) == "saved"
+    assert _feedback(database) == [{"workout_id": "one-off", "effort_rating": "max_effort", "felt": "hard",
+                                    "note": "calves tight", "created_at": FIRST_SAVE.isoformat()}]
 
 
 def test_the_next_run_is_the_first_live_planned_run_of_her_active_plan_after_today(backend_db):
@@ -73,8 +74,8 @@ def test_recent_feedback_leaves_out_another_users_ratings(backend_db):
         feedback_row(other_id, "theirs", "hard", note="Not hers."),
     ])
 
-    assert [row["felt"] for row in read_recent_feedback(database, user_id, "2026-11-18", "2026-11-24")] == [
-        "just_right"]
+    assert [row["effort_rating"] for row in read_recent_feedback(database, user_id, "2026-11-18", "2026-11-24")] == [
+        "moderate"]
 
 
 def test_something_hurts_eases_3_days_from_the_report_not_the_run_until_she_clears_it(backend_db):
@@ -97,5 +98,5 @@ def test_something_hurts_eases_3_days_from_the_report_not_the_run_until_she_clea
         (at_ten, None, date(2026, 11, 29)),  # a save that doesn't mention it keeps it
         (at_ten, False, None),
     ):
-        assert save_feedback(database, user_id, "hers", "easy", None, now, hurts) == "saved"
+        assert save_feedback(database, user_id, "hers", "light", None, now, hurts) == "saved"
         assert read_pain_ease_until(database, user_id) == until, (now, hurts)
