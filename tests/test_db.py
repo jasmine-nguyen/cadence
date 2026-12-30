@@ -978,6 +978,17 @@ def test_the_five_step_effort_rating_is_copied_from_old_ratings_and_old_code_sav
     old_code_save("hard", "easy")
     assert ratings()["hard"] == "light"
 
+    # Each of the five steps survives an old app re-saving its nearest old rating, and an old rating that isn't its
+    # nearest replaces it (the card's table: Very Light and Light are easy, Max Effort and Hard are hard).
+    nearest = {"very_light": "easy", "light": "easy", "moderate": "just_right", "hard": "hard", "max_effort": "hard"}
+    from_felt = {"easy": "light", "just_right": "moderate", "hard": "hard"}
+    for effort_rating, felt in nearest.items():
+        for old_rating in from_felt:
+            database.execute("UPDATE workouts SET effort_rating = ? WHERE id = ?", (effort_rating, runs["hard"]))
+            old_code_save("hard", old_rating)
+            expected = effort_rating if old_rating == felt else from_felt[old_rating]
+            assert ratings()["hard"] == expected, (effort_rating, old_rating)
+
 
 def test_turso_refusing_the_foreign_keys_pragma_raises_instead_of_writing_unchecked(fake_turso, monkeypatch):
     # [A8] If Turso rejects the pragma, nothing is written with foreign keys silently off.

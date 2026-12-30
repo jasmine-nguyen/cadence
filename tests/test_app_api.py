@@ -1846,7 +1846,7 @@ def test_saving_how_her_done_run_felt_stores_it_once_shows_her_next_run_and_tags
 
 
 def test_she_rates_a_done_run_on_the_five_step_effort_scale_and_older_apps_sending_three_ratings_keep_working(
-    backend_db, monkeypatch
+    backend_db, monkeypatch, capsys, caplog
 ):
     # Wed 25 Nov in Melbourne: today's run is done, with nothing planned after it.
     database = backend_db[0]
@@ -1900,6 +1900,12 @@ def test_she_rates_a_done_run_on_the_five_step_effort_scale_and_older_apps_sendi
     assert (result["effortRating"], result["felt"]) == ("very_light", "easy")
     page = handle_request(database, "GET", "/activities/done-today", _claims(sub), None, INVITED).body
     assert (page["effortRating"], page["felt"]) == ("very_light", "easy")
+
+    # Ratings are health data: saving and reading them prints and logs none.
+    printed = capsys.readouterr()
+    logged = printed.out + printed.err + caplog.text
+    for rating in ("very_light", "max_effort", "just_right", "moderate"):
+        assert rating not in logged, rating
 
 
 def _reschedule(database, sub, workout_id, body):
