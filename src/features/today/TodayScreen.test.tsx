@@ -7,6 +7,7 @@ import { mockAppStateChanges } from '@/test-support/appState';
 import { restDay, runDay, type ReplyDay } from '@/test-support/planReply';
 import { mockAlert } from '@/test-support/alert';
 import { buttonsLabelled, pressableLabelled, textIn } from '@/test-support/rendered';
+import { unmountAfterTest } from '@/test-support/unmountAfterTest';
 import { seedSettings } from '@/state/data';
 import { isoDaysBetween } from '@/state/dates';
 // The Today screen (Expo Router owns app/, so its test lives here with its header).
@@ -61,10 +62,6 @@ function completedReply(done: number, total: number): Extract<TodayReply, { stat
   };
 }
 
-const trees: TestRenderer.ReactTestRenderer[] = [];
-// Unmounted after each test, so a screen still waiting on a watch sync stops polling and Jest can exit.
-afterEach(() => act(() => trees.splice(0).forEach((tree) => tree.unmount())));
-
 function renderTodayScreen(reply: TodayReply, store: Record<string, unknown> = {}) {
   mockStore = {
     todayState: reply.state,
@@ -82,8 +79,7 @@ function renderTodayScreen(reply: TodayReply, store: Record<string, unknown> = {
   act(() => {
     tree = TestRenderer.create(<Today />);
   });
-  trees.push(tree);
-  return tree;
+  return unmountAfterTest(tree);
 }
 
 describe("Today screen's header on a finished day", () => {

@@ -1,6 +1,7 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { pressableLabelled, textIn } from '@/test-support/rendered';
+import { unmountAfterTest } from '@/test-support/unmountAfterTest';
 import { AuthError, OFFLINE_MESSAGE } from '@/auth/cognito';
 import { ServerError } from '@/api/server';
 import { Button, ServerLoadState } from '@/components';
@@ -27,15 +28,12 @@ jest.mock('@/api/server', () => ({
   startCheckIn: () => mockStartCheckIn(),
 }));
 
-let tree: TestRenderer.ReactTestRenderer | undefined;
-// Unmounted after each test, so a screen still following a re-plan stops polling.
-afterEach(() => act(() => tree?.unmount()));
-
 async function renderCheckin() {
+  let tree!: TestRenderer.ReactTestRenderer;
   await act(async () => {
     tree = TestRenderer.create(<Checkin />);
   });
-  return tree!.root;
+  return unmountAfterTest(tree).root;
 }
 
 // A failed "keep my plan" save keeps her on the check-in and says so, with the questions still there.
