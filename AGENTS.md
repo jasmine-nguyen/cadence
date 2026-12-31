@@ -78,6 +78,7 @@ cadence/
 │   ├── coros_client.py
 │   ├── speediance_client.py  # runs speediance-cli (bundled at bin/ in the zip) with the secret's Speediance keys
 │   ├── exercise_catalog.py   # her GM2 exercise shortlist (owned accessories), refreshed from the Mac
+│   ├── speediance_accessories.py  # read-only check, by hand: Speediance's accessory lists and each exercise's equipment
 │   ├── strength_generation.py  # the strength coach: one checked GM2 workout (a new plan stores one per focus; --focus prints a sample)
 │   ├── workout_planner.py    # the coach's reply formats and statuses
 │   ├── coach_calls.py        # asking the coach, any provider: prompts, data fences, reply checks, the one retry, time limits
