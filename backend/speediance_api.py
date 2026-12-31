@@ -30,6 +30,10 @@ class SpeedianceReadError(Exception):
     """A read was refused or unreadable. Fixed text plus a status or code: never the server's message."""
 
 
+class SpeedianceUnreachableError(SpeedianceReadError):
+    """Speediance didn't answer (no connection or a time-out): the next read would most likely wait as long."""
+
+
 class SpeedianceSession:
     """GETs with the session speediance-cli left in its token cache.
 
@@ -47,18 +51,19 @@ class SpeedianceSession:
         except (OSError, ValueError, KeyError, TypeError):
             raise SpeedianceReadError("no Speediance session in the token cache") from None
 
-    def get(self, path: str, params: list[tuple[str, Any]] | None = None) -> Any:
+    def get(self, path: str, params: list[tuple[str, Any]] | None = None, timeout: float | None = None) -> Any:
+        """The reply's `data`; `timeout` (seconds) replaces the session's for this read."""
         query = f"?{urllib.parse.urlencode(params)}" if params else ""
         headers = {**_HEADERS, **self._session_headers, "Timestamp": str(int(time.time() * 1000))}
         request = urllib.request.Request(f"{self._base_url}/{path}{query}", headers=headers)
         opener = self._opener or NO_REDIRECT_OPENER
         try:
-            with opener.open(request, timeout=self._timeout) as response:
+            with opener.open(request, timeout=self._timeout if timeout is None else timeout) as response:
                 reply = json.loads(response.read())
         except urllib.error.HTTPError as error:
             raise SpeedianceReadError(f"HTTP {error.code}") from None
         except OSError:  # URLError and timeouts too
-            raise SpeedianceReadError("unreachable") from None
+            raise SpeedianceUnreachableError("unreachable") from None
         except ValueError:
             raise SpeedianceReadError("unreadable reply") from None
         if not isinstance(reply, dict):

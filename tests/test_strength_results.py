@@ -8,6 +8,7 @@ the date and Turso (`backend_db`).
 
 import json
 import urllib.error
+import urllib.parse
 from datetime import date, timedelta
 
 import pytest
@@ -16,7 +17,7 @@ from backend import speediance_api, strength_results
 from backend.strength_pushes import push_strength_workouts
 from backend.strength_results import read_strength_results, save_strength_results
 from tests.support.commands import command_exit_code
-from tests.support.core_rows import seed_user_with_plan
+from tests.support.core_rows import seed_user_with_plan, strength_push_rows, strength_workout_row
 from tests.support.fake_speediance_api import FakeSpeedianceApi, save_cli_session
 from tests.support.fake_speediance_cli import SPEEDIANCE_CREDS, FakeSpeedianceCli, install_fake_tool
 from tests.support.strength_replies import save_shortlist_and_strength_day, sample_strength_workout
@@ -188,3 +189,165 @@ def test_the_check_prints_field_names_counts_and_weight_ratios_only(backend_db, 
     for secret in SECRETS:
         assert secret not in out
     assert read_strength_results(database, "day") is None  # a check saves nothing
+
+
+# [A1] The parser: an exercise without `totalCapacity` counts its sets' volumes; a detail with no exercises (or none
+# with an id) reads as no sets and no volume, so the save leaves the day to retry.
+@pytest.mark.parametrize("detail, expected_volume, expected_sets", [
+    ([{"actionLibraryGroupId": 202, "actionLibraryName": "Squat",
+       "finishedReps": [_set(10, 10, [8] * 10, 80), _set(10, 8, [8] * 8, 64)]}], 144, 2),
+    ([], None, 0),
+    ({"not": "a list"}, None, 0),
+], ids=["no totalCapacity", "no exercises", "not a list"])
+def test_a_sessions_volume_falls_back_to_its_sets_and_an_empty_detail_reads_as_nothing(
+    detail, expected_volume, expected_sets
+):
+    sets, volume = strength_results.sets_from_detail(detail, set())
+    assert (len(sets), volume) == (expected_sets, expected_volume)
+
+
+# [A2] A detail with nothing readable saves nothing (no length, no volume), and a later night saves it.
+def test_a_session_detail_with_no_sets_saves_nothing_and_is_read_again_the_next_night(
+    backend_db, monkeypatch, tmp_path
+):
+    database = backend_db[0]
+    user_id = _a_sent_leg_day(database, monkeypatch, tmp_path)
+
+    assert save_strength_results(database, SPEEDIANCE_CREDS, user_id, TODAY, run=_machine(),
+                                 opener=_api({"code": 0, "data": []})) == ["strength: results saved for 0 session(s)"]
+    [row] = database.execute("SELECT actual_duration_seconds, strength_volume_raw FROM workouts WHERE id = 'day'")
+    assert (row["actual_duration_seconds"], row["strength_volume_raw"]) == (None, None)
+
+    assert save_strength_results(database, SPEEDIANCE_CREDS, user_id, TODAY + timedelta(days=1), run=_machine(),
+                                 opener=_api()) == ["strength: results saved for 1 session(s)"]
+    assert read_strength_results(database, "day") == WHAT_SHE_LIFTED
+
+
+# [A3] A failed session list (the tool exits non-zero) is one line with the error type, never raises, saves nothing.
+def test_a_failed_session_list_is_one_line_and_saves_nothing(backend_db, monkeypatch, tmp_path):
+    database = backend_db[0]
+    user_id = _a_sent_leg_day(database, monkeypatch, tmp_path)
+    api = _api()
+
+    lines = save_strength_results(database, SPEEDIANCE_CREDS, user_id, TODAY,
+                                  run=FakeSpeedianceCli(returncode=1, stdout="tool broke"), opener=api)
+
+    assert lines == ["strength: results read failed (SpeedianceCliError)"]
+    assert (api.requests, read_strength_results(database, "day")) == ([], None)
+
+
+def _detail_of(training_id):
+    return f"app/trainingInfo/cttTrainingInfoDetail/{training_id}"
+
+
+def _session_row(training_id, title, seconds):
+    return {"training_id": training_id, "title": title, "date": DAY, "duration_secs": seconds, "volume": 0,
+            "kind": "program"}
+
+
+def _requested(api):
+    return [urllib.parse.urlsplit(request.full_url).path.rsplit("/", 1)[1] for request in api.requests]
+
+
+# [A4] Two sessions with the sent name (she started it twice): the longer one is read. With v1 and v2 of the day
+# both on the machine, the newest version's session is read, even when the older one is longer.
+def test_the_longest_session_with_the_newest_sent_name_is_read(backend_db, monkeypatch, tmp_path):
+    database = backend_db[0]
+    user_id = _a_sent_leg_day(database, monkeypatch, tmp_path)
+    v1 = f"Cadence · {DAY} · Legs"
+    machine = FakeSpeedianceCli(stdout=json.dumps([_session_row(7001, v1, 300), _session_row(7002, v1, 1920)],
+                                                  ensure_ascii=False))
+    api = FakeSpeedianceApi({_detail_of(7002): {"code": 0, "data": SESSION_DETAIL}})
+    assert save_strength_results(database, SPEEDIANCE_CREDS, user_id, TODAY, run=machine, opener=api) == [
+        "strength: results saved for 1 session(s)"]
+    assert _requested(api) == ["7002"]
+
+    # The same evening a changed workout went to the GM2 as v2.
+    database.execute("DELETE FROM strength_sets")
+    database.execute("UPDATE workouts SET steps_json = ? WHERE id = 'day'",
+                     (json.dumps(sample_strength_workout(sets_per_exercise=3)),))
+    push_strength_workouts(database, SPEEDIANCE_CREDS, user_id, date.fromisoformat(DAY) - timedelta(days=1),
+                           run=FakeSpeedianceCli(stdout="null"))
+    [newest] = database.execute("SELECT name FROM strength_pushes WHERE version = 2 AND status = 'sent'")
+    machine = FakeSpeedianceCli(stdout=json.dumps(
+        [_session_row(7001, v1, 3000), _session_row(7003, newest["name"], 1500)], ensure_ascii=False))
+    api = FakeSpeedianceApi({_detail_of(7003): {"code": 0, "data": SESSION_DETAIL}})
+    save_strength_results(database, SPEEDIANCE_CREDS, user_id, TODAY, run=machine, opener=api)
+    assert _requested(api) == ["7003"]
+
+
+OTHER_DAY = "2026-12-02"  # an earlier sent leg day of that week, read before DAY
+OTHER_ID = 7009
+
+
+def _a_second_sent_day(database, user_id):
+    """Her earlier leg day on OTHER_DAY, sent too; speediance-cli listing both sessions."""
+    [plan] = database.execute("SELECT plan_id FROM workouts WHERE id = 'day'")
+    database.batch([strength_workout_row(user_id, plan["plan_id"], day=OTHER_DAY, strength_id="other",
+                                         steps_json=json.dumps(sample_strength_workout(sets_per_exercise=2))),
+                    *strength_push_rows(user_id, "other", OTHER_DAY)])
+    sessions = json.loads(_sessions(f"Cadence · {DAY} · Legs")) + [
+        _session_row(OTHER_ID, f"Cadence · {OTHER_DAY} · Legs", 1800)]
+    return FakeSpeedianceCli(stdout=json.dumps(sessions, ensure_ascii=False))
+
+
+# [A5] One session's refused detail read leaves the other days' results saved; only the failed one is read again.
+def test_one_sessions_failed_read_never_stops_another_days_save(backend_db, monkeypatch, tmp_path):
+    database = backend_db[0]
+    user_id = _a_sent_leg_day(database, monkeypatch, tmp_path)
+    machine = _a_second_sent_day(database, user_id)
+    refused = urllib.error.HTTPError("https://x", 500, "her details", None, None)
+    api = FakeSpeedianceApi({DETAIL_PATH: {"code": 0, "data": SESSION_DETAIL}, _detail_of(OTHER_ID): refused})
+
+    assert save_strength_results(database, SPEEDIANCE_CREDS, user_id, TODAY, run=machine, opener=api) == [
+        "strength: results saved for 1 session(s)", "strength: results read failed for 1 (SpeedianceReadError)"]
+    assert read_strength_results(database, "day") == WHAT_SHE_LIFTED
+    assert read_strength_results(database, "other") is None
+
+    later = FakeSpeedianceApi({_detail_of(OTHER_ID): {"code": 0, "data": SESSION_DETAIL}})
+    save_strength_results(database, SPEEDIANCE_CREDS, user_id, TODAY, run=machine, opener=later)
+    assert _requested(later) == [str(OTHER_ID)]  # only the one still without results
+    assert read_strength_results(database, "other") is not None
+
+
+# The night's time stays bounded: once Speediance stops answering, or the step's budget is nearly used up, the
+# sessions left wait for a later night (each detail read gets at most what's left).
+@pytest.mark.parametrize("first_read, clock_after_list, lines", [
+    (TimeoutError("slow"), 0, ["strength: results saved for 0 session(s)",
+                              "strength: results read failed for 1 (SpeedianceUnreachableError)",
+                              "strength: results left for a later night: 1"]),
+    ({"code": 0, "data": SESSION_DETAIL}, strength_results.RESULTS_BUDGET_S - strength_results.MIN_READ_S + 1,
+     ["strength: results saved for 0 session(s)", "strength: results left for a later night: 2"]),
+], ids=["Speediance stops answering", "the budget is used up"])
+def test_the_nights_results_step_stops_reading_when_speediance_stops_answering_or_its_time_is_used_up(
+    backend_db, monkeypatch, tmp_path, first_read, clock_after_list, lines
+):
+    database = backend_db[0]
+    user_id = _a_sent_leg_day(database, monkeypatch, tmp_path)
+    machine = _a_second_sent_day(database, user_id)
+    api = FakeSpeedianceApi({_detail_of(OTHER_ID): first_read, DETAIL_PATH: {"code": 0, "data": SESSION_DETAIL}})
+    times = iter([0] + [clock_after_list] * 3)
+
+    assert save_strength_results(database, SPEEDIANCE_CREDS, user_id, TODAY, run=machine, opener=api,
+                                 clock=lambda: next(times)) == lines
+    assert len(api.requests) == (1 if clock_after_list == 0 else 0)
+    assert read_strength_results(database, "day") is None  # read again on a later night
+
+
+# [A6] The night's reach: a day sent 6 days ago is still read, one 7 days ago is left to the backfill; a skipped or
+# replaced day is never read.
+@pytest.mark.parametrize("days_back, status, read", [
+    (6, "planned", True), (7, "planned", False), (1, "skipped", False), (1, "replaced", False),
+], ids=["6 days back", "7 days back", "skipped", "replaced"])
+def test_the_night_reads_sent_days_of_the_last_week_still_planned_or_done(
+    backend_db, monkeypatch, tmp_path, days_back, status, read
+):
+    database = backend_db[0]
+    day = (TODAY - timedelta(days=days_back)).isoformat()
+    user_id = _a_sent_leg_day(database, monkeypatch, tmp_path, day=day)
+    database.execute("UPDATE workouts SET status = ? WHERE id = 'day'", (status,))
+
+    save_strength_results(database, SPEEDIANCE_CREDS, user_id, TODAY, run=_machine(f"Cadence · {day} · Legs"),
+                          opener=_api())
+
+    assert (read_strength_results(database, "day") is not None) == read

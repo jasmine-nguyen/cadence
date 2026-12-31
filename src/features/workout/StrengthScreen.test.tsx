@@ -96,6 +96,19 @@ describe('the strength page', () => {
     expect(text).not.toContain('90 s rest'); // the plan's sets give way to hers
   });
 
+  // [A7] Results without a length, volume or target: the planned length stays, no "0 kg lifted", reps alone.
+  it('a done day with no length, volume or target from the GM2 falls back without inventing numbers', async () => {
+    const results: StrengthDetailReply['results'] = {
+      minutes: null,
+      volumeKg: 0,
+      exercises: [{ id: 202, title: 'Barbell Back Squat', sets: [{ targetReps: null, reps: 12, weightKg: 5 }] }],
+    };
+    const text = labels(await renderPage(legDay({ status: 'done', canSkip: false, canMarkDone: false, results })));
+    expect(text).toContain('Strength · ~30 min');
+    expect(text).toContain('1 × 12 reps @ 5 kg');
+    expect(text).not.toContain('kg lifted');
+  });
+
   it('Mark done saves the day, then reloads the page as done with nothing left to do', async () => {
     const tree = await renderPage(legDay());
     mockDone.mockResolvedValue({});

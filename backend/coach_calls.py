@@ -26,8 +26,8 @@ STRENGTH_PROMPT_KEYS = ("focus", "catalog", "starting_weights_kg", "recovery", "
 # its calls) fits the 900 s Lambda.
 CLIENT_TIMEOUT_S = 540
 # Nightly adjustment and check-in calls: one waits at most COACH_CALL_TIMEOUT_S and both share COACH_CALLS_BUDGET_S.
-# A night's worst case: GM2 read 45 + coach 300 + sync lock wait 240 + GM2 push 120 = 705 s, leaving 135 s for the
-# COROS calls under 840 s (the Lambda stops at 900 s).
+# A night's worst case: GM2 read 45 + GM2 results 45 (`strength_results.RESULTS_BUDGET_S`) + coach 300 + sync lock
+# wait 240 + GM2 push 120 = 750 s, leaving 90 s for the COROS calls under 840 s (the Lambda stops at 900 s).
 COACH_CALL_TIMEOUT_S = 240
 COACH_CALLS_BUDGET_S = 300
 # The reply retry gets what's left of its budget, and is skipped (the bad reply fails) with less than this left; a plan

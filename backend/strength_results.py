@@ -21,6 +21,7 @@ this module (`read_strength_results`): keep it free of COROS and Claude imports.
 import argparse
 import json
 import subprocess
+import time
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
@@ -28,13 +29,18 @@ from typing import Any
 from backend.account_logins import user_credentials
 from backend.db import Database, connect
 from backend.secrets import get_secrets
-from backend.speediance_api import SpeedianceReadError, SpeedianceSession
+from backend.speediance_api import SpeedianceReadError, SpeedianceSession, SpeedianceUnreachableError
 from backend.speediance_client import MACHINE_READ_TIMEOUT_S, Runner, SpeedianceCliError, get_workouts
 from backend.user_time_zone import local_today
 
 RESULTS_DAYS = 7  # today and the 6 days before: a failed read is retried for a week
 BACKFILL_DAYS = 180
-READ_TIMEOUT_S = 20  # each session's detail, part of the night's budget
+# The nightly step's time, in all: the session list, then each detail read with what's left (`backend/coach_calls.py`
+# counts it in the night's worst case). Details left unread wait for the next night, like a failed read.
+RESULTS_BUDGET_S = 45
+LIST_TIMEOUT_S = 25  # the nightly session list, within the budget
+READ_TIMEOUT_S = 20  # at most, each session's detail
+MIN_READ_S = 5  # with less of the budget left, no further detail is read
 # Speediance's weight unit isn't confirmed: the pinned tool says "Speediance stores lb; the tool converts"
 # (`speediance_client.push_plan`). Assumed kg until `--check` (docs/pending-manual-checks.md) shows the ratio.
 SPEEDIANCE_WEIGHT_TO_KG = 1.0
@@ -166,17 +172,22 @@ def _list_days(today: date, first_day: date) -> int:
 
 
 def save_strength_results(database: Database, creds: dict, user_id: str, today: date, dry_run: bool = False,
-                          run: Runner = subprocess.run, opener=None, first_day: date | None = None) -> list[str]:
+                          run: Runner = subprocess.run, opener=None, first_day: date | None = None,
+                          budget_s: float | None = RESULTS_BUDGET_S, clock=time.monotonic) -> list[str]:
     """Save what she lifted in each sent strength session from `first_day` (default: 6 days ago) to today that has
     no results yet; the status lines (counts and error types only). Skips the Speediance login with no such day.
     `dry_run`: lists the sessions, reads no detail, writes nothing. `opener`: Speediance API's (tests). Never raises.
+    `budget_s`: the whole step's seconds (None: no limit, for the backfill); sessions it leaves unread, and every
+    one after Speediance stops answering, wait for a later night.
     """
     first_day = first_day or today - timedelta(days=RESULTS_DAYS - 1)
+    deadline = None if budget_s is None else clock() + budget_s
     try:
         days = _sent_days(database, user_id, first_day, today)
         if not days:
             return []
-        sessions = get_workouts(creds, _list_days(today, first_day), run=run, timeout=MACHINE_READ_TIMEOUT_S) or []
+        list_timeout = MACHINE_READ_TIMEOUT_S if budget_s is None else LIST_TIMEOUT_S
+        sessions = get_workouts(creds, _list_days(today, first_day), run=run, timeout=list_timeout) or []
         matched = [(day, session) for day in days if (session := _matching_session(day, sessions))]
         if dry_run:
             return [f"would read {len(matched)} strength session(s)"]
@@ -185,20 +196,31 @@ def save_strength_results(database: Database, creds: dict, user_id: str, today: 
         api = SpeedianceSession(creds, timeout=READ_TIMEOUT_S, opener=opener)
     except Exception as error:  # a failed read never fails the night; its text may hold her details
         return [f"strength: results read failed ({type(error).__name__})"]
-    saved, failures = 0, Counter()
-    for day, session in matched:
+    saved, failures, left = 0, Counter(), 0
+    for index, (day, session) in enumerate(matched):
+        remaining = None if deadline is None else deadline - clock()
+        if remaining is not None and remaining < MIN_READ_S:
+            left = len(matched) - index
+            break
         try:
-            detail = api.get(DETAIL_PATH.format(training_id=session.get("training_id")))
+            detail = api.get(DETAIL_PATH.format(training_id=session.get("training_id")),
+                             timeout=READ_TIMEOUT_S if remaining is None else min(READ_TIMEOUT_S, remaining))
             sets, volume = sets_from_detail(detail, _bodyweight_ids(day))
             if sets:  # nothing readable: left to retry
                 database.batch(_save_statements(user_id, day, session, sets, volume))
                 saved += 1
+        except SpeedianceUnreachableError as error:  # the next read would wait as long: stop here
+            failures[type(error).__name__] += 1
+            left = len(matched) - index - 1
+            break
         except Exception as error:  # one session's failure leaves the others
             failures[type(error).__name__] += 1
     lines = [f"strength: results saved for {saved} session(s)"]
     if failures:
         lines.append(f"strength: results read failed for {sum(failures.values())}"
                      f" ({', '.join(sorted(failures))})")
+    if left:
+        lines.append(f"strength: results left for a later night: {left}")
     return lines
 
 
@@ -292,7 +314,8 @@ def main(argv: list[str] | None = None) -> None:
         stage.name = "Speediance read"
         if args.backfill:
             for line in save_strength_results(database, creds, user_id, today, dry_run=args.dry_run,
-                                              first_day=today - timedelta(days=BACKFILL_DAYS - 1)):
+                                              first_day=today - timedelta(days=BACKFILL_DAYS - 1),
+                                              budget_s=None):  # by hand: no night's budget to keep
                 print(line)
             return
         days = _sent_days(database, user_id, args.date, args.date, needing_results=False)
