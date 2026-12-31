@@ -184,3 +184,11 @@ def test_a_walk_run_in_the_first_week_back_is_never_left_longer_than_the_week_be
     eased = eased_run(row, [], None, *ease_rule(row, TODAY, windows))
 
     assert eased["planned_duration_seconds"] <= 25 * 60
+
+
+def test_a_run_eased_on_her_period_saves_that_she_is_on_it_and_her_next_expected_day():
+    # [A3] Thu 3 Dec, day 1 of her period (next expected in 27 days): tomorrow's intervals are eased to Sun 6 Dec.
+    windows = ease_windows(TODAY, None, {"phase": "period", "period_expected_in_days": 27, "easy_days": 3}, [])
+
+    assert ease_reasons(_run("intervals", intervals_steps(), day="2026-12-04"), TODAY, windows) == [
+        {"reason": "cycle", "until": "2026-12-06", "expected_on": "2026-12-30", "on_period": True}]
