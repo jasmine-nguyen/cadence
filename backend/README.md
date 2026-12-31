@@ -553,7 +553,8 @@ and the night still reports the earlier one.
   session type, each reason `{reason, until}` in the order `cycle` (plus `expected_on`, `on_period`), `recovery`,
   `skip`, `pain`, `break`. `GET /today`'s workout `why` and `GET /workouts/{id}`'s `why` word them
   (`backend/ease_explanations.py`, one sentence each, all of them, while the run is planned or done), e.g. `Your
-  period is expected around 20 Nov, so hard runs are easy until 21 Nov.`, `Your recovery has been low, so hard and
+  period is expected around 20 Nov, so hard runs are easy until 21 Nov.` (on a run past that day, `Your period is due
+  any day now, …`), `Your recovery has been low, so hard and
   long runs are easy until 27 Nov.`, `You skipped a run as not up to it or injured, …`, `You said something hurts,
   …`, `You're back after a long break, so this first week back is gentler.` A run eased before this, a run held
   only (no reasons), or an eased run later moved or copied by the coach keeps its WHY TODAY line. Health data: only

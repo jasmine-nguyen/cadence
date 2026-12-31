@@ -394,7 +394,7 @@ def test_a_night_that_eases_two_runs_for_different_reasons_saves_each_its_own(ba
         " WHERE plan_id = ? AND status = 'planned'", (plan_id,))}
     eased = rows["2026-11-19"]
     assert (eased["session_type"], eased["why_today"]) == ("easy_run", "Eased to an easy run tonight.")
-    assert {day: ease_explanation(row["ease_reasons"]) for day, row in rows.items()} == {
+    assert {day: ease_explanation(row["ease_reasons"], day) for day, row in rows.items()} == {
         "2026-11-19": "Your period is expected around 20 Nov, so hard runs are easy until 21 Nov."
                       " Your recovery has been low, so hard and long runs are easy until 21 Nov.",
         "2026-11-20": None,
@@ -420,6 +420,6 @@ def test_a_run_eased_and_held_the_same_night_keeps_its_reason_and_a_run_only_hel
         "SELECT scheduled_date, why_today, ease_reasons FROM workouts WHERE plan_id = ? AND status = 'planned'",
         (plan_id,))}
     until = date.fromisoformat(melbourne_day(3)).strftime("%-d %b")
-    assert ease_explanation(rows[melbourne_day(2)]["ease_reasons"]) == (
+    assert ease_explanation(rows[melbourne_day(2)]["ease_reasons"], melbourne_day(2)) == (
         f"Your recovery has been low, so hard and long runs are easy until {until}.")
     assert (rows[melbourne_day(4)]["why_today"], rows[melbourne_day(4)]["ease_reasons"]) == ("Shortened tonight.", None)

@@ -40,4 +40,12 @@ CASES = {
 
 @pytest.mark.parametrize("saved, expected", CASES.values(), ids=CASES)
 def test_each_saved_reason_reads_as_its_own_sentence_and_unreadable_ones_give_none(saved, expected):
-    assert ease_explanation(saved) == expected
+    assert ease_explanation(saved, "2026-01-02") == expected
+
+
+@pytest.mark.parametrize("run_day, expected", [
+    ("2026-01-12", "Your period is expected around 12 Jan, so hard runs are easy until 13 Jan."),
+    ("2026-01-13", "Your period is due any day now, so hard runs are easy until 13 Jan."),
+], ids=["on_the_expected_day", "past_the_expected_day"])
+def test_a_run_past_her_expected_day_says_her_period_is_due_and_never_names_the_past_day(run_day, expected):
+    assert ease_explanation(_saved(CYCLE_BEFORE), run_day) == expected
