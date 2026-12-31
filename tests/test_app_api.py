@@ -2274,7 +2274,25 @@ def test_a_strength_day_opens_with_its_exercises_and_says_what_she_can_still_do(
     assert body == {
         "id": "today", "title": "Legs and glutes", "status": "today", "exercises": leg_workout["exercises"],
         "date": "2026-11-25", "minutes": 45, "why": "Keeps her legs strong for running.",
-        "canSkip": True, "canMarkDone": True,
+        "canSkip": True, "canMarkDone": True, "results": None,
+    }
+
+    # A done day shows what she lifted, as the nightly check saved it from the GM2 (exercise and set order kept).
+    database.execute("UPDATE workouts SET actual_duration_seconds = 1920, strength_volume_raw = 196 WHERE id = 'done'")
+    database.batch([(
+        "INSERT INTO strength_sets (workout_id, user_id, scheduled_date, exercise_index, set_index, exercise_id,"
+        " exercise_name, target_reps, reps_done, weight_raw, volume_raw) VALUES ('done', ?, '2026-11-23', ?, ?, ?, ?,"
+        " ?, ?, ?, ?)", (sub, *row)) for row in [
+            (1, 1, 202, "Barbell Back Squat", 10, 8, 8, 64),
+            (0, 0, 201, "Jumping Jack", 20, None, 0, 0),
+            (1, 0, 202, "Barbell Back Squat", 10, 10, 8, 80),
+    ]])
+    assert detail("done").body["results"] == {
+        "minutes": 32, "volumeKg": 196, "exercises": [
+            {"id": 201, "title": "Jumping Jack", "sets": [{"targetReps": 20, "reps": None, "weightKg": 0}]},
+            {"id": 202, "title": "Barbell Back Squat", "sets": [
+                {"targetReps": 10, "reps": 10, "weightKg": 8}, {"targetReps": 10, "reps": 8, "weightKg": 8}]},
+        ],
     }
 
     def offers(strength_id):

@@ -30,6 +30,7 @@ HAS_DONE_SESSION_SQL = "EXISTS (SELECT 1 FROM workouts WHERE plan_id = {p} AND s
 # the plan go too, so they never block the removal and no removed plan's data stays in the copy.
 _REMOVE_SQL = [
     "DELETE FROM feedback WHERE workout_id IN (SELECT id FROM workouts WHERE plan_id = {p})",
+    "DELETE FROM strength_sets WHERE workout_id IN (SELECT id FROM workouts WHERE plan_id = {p})",
     # The send itself stays recorded in strength_push_history, which plan deletion never touches.
     "DELETE FROM strength_pushes WHERE workout_id IN (SELECT id FROM workouts WHERE plan_id = {p})",
     "DELETE FROM pace_changes WHERE plan_id = {p}",

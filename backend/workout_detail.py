@@ -24,6 +24,7 @@ from backend.planned_workouts import (
     planned_minutes,
     reply_status,
 )
+from backend.strength_results import read_strength_results
 from backend.strength_days import (
     can_mark_strength_done,
     mark_strength_done,
@@ -100,6 +101,7 @@ def build_strength_detail(database: Database, user_id: str, strength_id: str, to
         "why": row["why_today"],
         "canSkip": can_skip(row, today),
         "canMarkDone": can_mark_strength_done(row, row["plan_status"], today),
+        "results": read_strength_results(database, strength_id),  # what she lifted, once the GM2 has it
     }
 
 

@@ -1,14 +1,13 @@
 """The equipment check: prints Speediance's accessories and each exercise's, never the session or a raw reply."""
 
-import json
 import urllib.error
-import urllib.parse
 
 import pytest
 
-from backend import speediance_accessories
-from backend.speediance_client import SpeedianceCliError, cli_environment
+from backend import speediance_accessories, speediance_api
+from backend.speediance_client import SpeedianceCliError
 from tests.support.commands import command_exit_code
+from tests.support.fake_speediance_api import FakeSpeedianceApi, save_cli_session
 from tests.support.fake_speediance_cli import SPEEDIANCE_CREDS
 
 TOKEN, USER_ID = "session-token-1", "4242-secret-user-id"
@@ -26,44 +25,13 @@ REPLIES = {
 }
 
 
-class FakeSpeedianceApi:
-    """Stands in for the opener: answers by path (an exception is raised), records each request."""
-
-    def __init__(self, replies):
-        self.replies = replies
-        self.requests = []
-
-    def open(self, request, timeout):
-        self.requests.append(request)
-        reply = self.replies[urllib.parse.urlsplit(request.full_url).path.removeprefix("/api/")]
-        if isinstance(reply, Exception):
-            raise reply
-        return _Response(json.dumps(reply).encode())
-
-
-class _Response:
-    def __init__(self, body):
-        self._body = body
-
-    def read(self):
-        return self._body
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        return None
-
-
 @pytest.fixture
 def run_check(monkeypatch, tmp_path):
     """Runs the command against `replies`; returns (exit code, the fake API)."""
     monkeypatch.setenv("SPEEDIANCE_TOKEN_CACHE", str(tmp_path / "token.json"))
 
     def signed_in_library(creds):
-        cache = tmp_path / cli_environment(creds)["SPEEDIANCE_TOKEN_CACHE"]
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(json.dumps({"token": TOKEN, "user_id": USER_ID}))
+        save_cli_session(creds, TOKEN, USER_ID)
         return LIBRARY
 
     monkeypatch.setattr(speediance_accessories, "get_secrets", dict)
@@ -73,7 +41,7 @@ def run_check(monkeypatch, tmp_path):
 
     def run(replies):
         api = FakeSpeedianceApi(replies)
-        monkeypatch.setattr(speediance_accessories, "NO_REDIRECT_OPENER", api)
+        monkeypatch.setattr(speediance_api, "NO_REDIRECT_OPENER", api)
         return command_exit_code(speediance_accessories.main, ["--user-id", "u1"]), api
 
     return run

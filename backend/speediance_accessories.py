@@ -12,73 +12,22 @@ Run from the repo root:  python -m backend.speediance_accessories [--user-id ID]
 """
 
 import argparse
-import json
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
 from collections import Counter
-from pathlib import Path
 from typing import Any
 
 from backend.account_logins import user_credentials
 from backend.cli_errors import cli_failures, resolve_user_id
-from backend.db import NO_REDIRECT_OPENER, connect
+from backend.db import connect
 from backend.secrets import get_secrets
-from backend.speediance_client import SpeedianceCliError, cli_environment, get_library
+from backend.speediance_api import SpeedianceReadError, SpeedianceSession
+from backend.speediance_client import SpeedianceCliError, get_library
 
-# Bases and headers as the pinned speediance-cli sends them.
-_BASE_URLS = {"Global": "https://api2.speediance.com/api", "EU": "https://euapi.speediance.com/api"}
-_HEADERS = {
-    "User-Agent": "Dart/3.9 (dart:io)", "Content-Type": "application/json", "Utc_offset": "+0000", "Timezone": "GMT",
-    "Versioncode": "40304", "Accept-Language": "en", "App_type": "SOFTWARE",
-    "Mobiledevices": '{"brand":"google","device":"emulator64","deviceType":"sdk_gphone64","os":"","os_version":"31",'
-                     '"manufacturer":"Google"}',
-}
-_TIMEOUT_SECONDS = 30
 _CHUNK_SIZE = 50  # ids per exercise read, as the tool does
 _PAUSE_SECONDS = 0.3  # the API throttles bursts
 _SAMPLE_WORDS = ("Incline", "Bench", "Seated", "Supine", "Belt", "Kickback", "Leg Curl", "Lat Pulldown", "Rowing",
                  "Skiing")
 _SAMPLES_PER_WORD = 6
-
-
-class SpeedianceReadError(Exception):
-    """A read was refused or unreadable. Fixed text plus a status or code: never the server's message."""
-
-
-class SpeedianceSession:
-    """GETs with the session speediance-cli left in its token cache."""
-
-    def __init__(self, creds: dict[str, str]):
-        environment = cli_environment(creds)
-        self._base_url = _BASE_URLS.get(environment["SPEEDIANCE_REGION"], _BASE_URLS["Global"])
-        self.device_type = environment["SPEEDIANCE_DEVICE_TYPE"]
-        try:
-            cached = json.loads(Path(environment["SPEEDIANCE_TOKEN_CACHE"]).read_text(encoding="utf-8"))
-            self._session_headers = {"Token": str(cached["token"]), "App_user_id": str(cached["user_id"])}
-        except (OSError, ValueError, KeyError, TypeError):
-            raise SpeedianceReadError("no Speediance session in the token cache") from None
-
-    def get(self, path: str, params: list[tuple[str, Any]] | None = None) -> Any:
-        query = f"?{urllib.parse.urlencode(params)}" if params else ""
-        headers = {**_HEADERS, **self._session_headers, "Timestamp": str(int(time.time() * 1000))}
-        request = urllib.request.Request(f"{self._base_url}/{path}{query}", headers=headers)
-        try:
-            with NO_REDIRECT_OPENER.open(request, timeout=_TIMEOUT_SECONDS) as response:
-                reply = json.loads(response.read())
-        except urllib.error.HTTPError as error:
-            raise SpeedianceReadError(f"HTTP {error.code}") from None
-        except OSError:  # URLError and timeouts too
-            raise SpeedianceReadError("unreachable") from None
-        except ValueError:
-            raise SpeedianceReadError("unreadable reply") from None
-        if not isinstance(reply, dict):
-            raise SpeedianceReadError("unexpected reply")
-        if reply.get("code") != 0:
-            code = reply.get("code")
-            raise SpeedianceReadError(f"refused, code {code}" if isinstance(code, int) else "refused")
-        return reply.get("data")
 
 
 def accessory_names(rows: Any) -> dict[str, str]:

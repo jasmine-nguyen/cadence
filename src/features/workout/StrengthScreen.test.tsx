@@ -71,6 +71,31 @@ describe('the strength page', () => {
     ]) expect(text).toContain(line);
   });
 
+  it('a done day shows what she lifted against the target, with the length and volume', async () => {
+    const results: StrengthDetailReply['results'] = {
+      minutes: 32,
+      volumeKg: 1240,
+      exercises: [
+        { id: 201, title: 'Jumping Jack', sets: [{ targetReps: 20, reps: null, weightKg: 0 }] },
+        {
+          id: 202,
+          title: 'Barbell Back Squat',
+          sets: [
+            { targetReps: 10, reps: 10, weightKg: 8 },
+            { targetReps: 10, reps: 10, weightKg: 8 },
+            { targetReps: 10, reps: 0, weightKg: 0 },
+          ],
+        },
+      ],
+    };
+    const text = labels(await renderPage(legDay({ status: 'done', canSkip: false, canMarkDone: false, results })));
+    for (const line of [
+      'What you lifted', 'Strength · 32 min · 1,240 kg lifted', 'Bodyweight · not counted',
+      '2 × 10 of 10 reps @ 8 kg', '1 × 0 of 10 reps',
+    ]) expect(text).toContain(line);
+    expect(text).not.toContain('90 s rest'); // the plan's sets give way to hers
+  });
+
   it('Mark done saves the day, then reloads the page as done with nothing left to do', async () => {
     const tree = await renderPage(legDay());
     mockDone.mockResolvedValue({});

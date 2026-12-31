@@ -1,0 +1,312 @@
+"""What she lifted on the Gym Monster 2 in a Cadence strength session: each set's target reps, reps done and weight,
+and the session's length and total volume (`strength_sets`, `workouts.strength_volume_raw`).
+
+The nightly check (before tomorrow's GM2 send, so the next session can use them) reads the GM2's recent sessions
+through speediance-cli, matches each sent strength day of the last 7 days by its exact name (`strength_pushes`), done
+or still planned, and reads each match's detail from Speediance's own API (`speediance_api`). Saving never marks a day
+done (`strength_pushes.mark_done_from_machine` does, by its own rule). A day with results is never read again; a
+failed read is one line and the next night tries again. Saved once: a rerun adds nothing.
+
+Weights and volumes are saved as Speediance sends them; only `read_strength_results` converts them
+(`SPEEDIANCE_WEIGHT_TO_KG`). Rope speed, power and per-rep data are left out.
+
+Commands, from the repo root (both print counts and field names only: never weights, names, ids or a reply):
+  python -m backend.strength_results --backfill [--dry-run] [--user-id ID]  # every sent day, up to 180 days back
+  python -m backend.strength_results --check --date YYYY-MM-DD [--user-id ID]  # how that day's session reads
+
+Health data: never print or log the weights, the session id, the exercise names or the reply. The app server imports
+this module (`read_strength_results`): keep it free of COROS and Claude imports.
+"""
+
+import argparse
+import json
+import subprocess
+from collections import Counter
+from datetime import date, datetime, timedelta, timezone
+from typing import Any
+
+from backend.account_logins import user_credentials
+from backend.db import Database, connect
+from backend.secrets import get_secrets
+from backend.speediance_api import SpeedianceReadError, SpeedianceSession
+from backend.speediance_client import MACHINE_READ_TIMEOUT_S, Runner, SpeedianceCliError, get_workouts
+from backend.user_time_zone import local_today
+
+RESULTS_DAYS = 7  # today and the 6 days before: a failed read is retried for a week
+BACKFILL_DAYS = 180
+READ_TIMEOUT_S = 20  # each session's detail, part of the night's budget
+# Speediance's weight unit isn't confirmed: the pinned tool says "Speediance stores lb; the tool converts"
+# (`speediance_client.push_plan`). Assumed kg until `--check` (docs/pending-manual-checks.md) shows the ratio.
+SPEEDIANCE_WEIGHT_TO_KG = 1.0
+DETAIL_PATH = "app/trainingInfo/cttTrainingInfoDetail/{training_id}"
+
+
+def _number(value: Any) -> float | None:
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def majority_weight(weights: list[float]) -> float:
+    """The weight most reps were done at; on a tie the lighter one; 0 with none."""
+    counts = Counter(weight for weight in weights if _number(weight) is not None)
+    if not counts:
+        return 0
+    top = max(counts.values())
+    return min(weight for weight, count in counts.items() if count == top)
+
+
+def _rep_weights(one_set: dict) -> list:
+    detail = one_set.get("trainingInfoDetail")
+    weights = detail.get("weights") if isinstance(detail, dict) else None
+    return weights if isinstance(weights, list) else []
+
+
+def _exercises(detail: Any) -> list[dict]:
+    """The detail's exercises with an id, in order; anything else is passed over."""
+    return [row for row in (detail if isinstance(detail, list) else [])
+            if isinstance(row, dict) and isinstance(row.get("actionLibraryGroupId"), int)]
+
+
+def _sets(exercise: dict) -> list[dict]:
+    rows = exercise.get("finishedReps")
+    return [row for row in (rows if isinstance(rows, list) else []) if isinstance(row, dict)]
+
+
+def sets_from_detail(detail: Any, bodyweight_ids: set[int]) -> tuple[list[dict], float | None]:
+    """The session detail's sets as `strength_sets` values, and the session's total volume (None without sets).
+
+    `bodyweight_ids`: the exercises Cadence sent at weight 0. A set of one with no reps counted is NULL (not
+    counted); a weighted set with none is 0 reps. Values are kept as Speediance sent them.
+    """
+    sets, volume = [], 0.0
+    for exercise_index, exercise in enumerate(_exercises(detail)):
+        exercise_id = exercise["actionLibraryGroupId"]
+        exercise_sets = _sets(exercise)
+        for set_index, one_set in enumerate(exercise_sets):
+            weights = _rep_weights(one_set)
+            reps = _number(one_set.get("finishedCount"))
+            if exercise_id in bodyweight_ids and not reps and not weights:
+                reps = None
+            sets.append({
+                "exercise_index": exercise_index, "set_index": set_index, "exercise_id": exercise_id,
+                "exercise_name": str(exercise.get("actionLibraryName") or "").strip(),
+                "target_reps": _number(one_set.get("targetCount")), "reps_done": reps,
+                "weight_raw": majority_weight(weights), "volume_raw": _number(one_set.get("capacity")),
+            })
+        total = _number(exercise.get("totalCapacity"))
+        volume += total if total is not None else sum(_number(s.get("capacity")) or 0 for s in exercise_sets)
+    return sets, (volume if sets else None)
+
+
+def _sent_days(database: Database, user_id: str, first_day: date, last_day: date,
+               needing_results: bool = True) -> list[dict]:
+    """Each sent strength day between the two dates: `{id, scheduled_date, steps_json, names}`, the sent names
+    newest version first. `needing_results`: only planned or done days with no saved sets."""
+    pending = (" AND s.status IN ('planned', 'completed')"
+               " AND NOT EXISTS (SELECT 1 FROM strength_sets r WHERE r.workout_id = s.id)") if needing_results else ""
+    rows = database.execute(
+        "SELECT s.id, s.scheduled_date, s.steps_json, p.name FROM strength_pushes p JOIN workouts s"
+        " ON s.id = p.workout_id WHERE p.user_id = ? AND p.status = 'sent'"
+        f" AND p.scheduled_date BETWEEN ? AND ?{pending} ORDER BY s.scheduled_date, p.version DESC",
+        (user_id, first_day.isoformat(), last_day.isoformat()))
+    days: dict[str, dict] = {}
+    for row in rows:
+        day = days.setdefault(row["id"], {"id": row["id"], "scheduled_date": row["scheduled_date"],
+                                          "steps_json": row["steps_json"], "names": []})
+        day["names"].append(row["name"])
+    return list(days.values())
+
+
+def _matching_session(day: dict, sessions: list) -> dict | None:
+    """The GM2 session carrying the day's newest sent name (by exact title), the longest one on a repeat."""
+    for name in day["names"]:
+        matches = [s for s in sessions if isinstance(s, dict) and s.get("title") == name]
+        if matches:
+            return max(matches, key=lambda s: _number(s.get("duration_secs")) or 0)
+    return None
+
+
+def _sent_plan(day: dict) -> dict:
+    try:
+        plan = json.loads(day["steps_json"] or "null")
+    except ValueError:
+        return {}
+    return plan if isinstance(plan, dict) else {}
+
+
+def _sent_sets(day: dict) -> dict[int, list]:
+    """Exercise id → the sets Cadence sent for it."""
+    exercises = _sent_plan(day).get("exercises")
+    return {e["id"]: e.get("sets") or [] for e in (exercises if isinstance(exercises, list) else [])
+            if isinstance(e, dict) and isinstance(e.get("id"), int)}
+
+
+def _bodyweight_ids(day: dict) -> set[int]:
+    return {exercise_id for exercise_id, sets in _sent_sets(day).items()
+            if sets and all(isinstance(s, dict) and not s.get("weight") for s in sets)}
+
+
+def _save_statements(user_id: str, day: dict, session: dict, sets: list[dict], volume) -> list[tuple[str, tuple]]:
+    seconds = _number(session.get("duration_secs"))
+    return [
+        ("UPDATE workouts SET actual_duration_seconds = ?, strength_volume_raw = ? WHERE id = ?"
+         " AND NOT EXISTS (SELECT 1 FROM strength_sets WHERE workout_id = ?)",
+         (None if seconds is None else round(seconds), volume, day["id"], day["id"])),
+        *(("INSERT INTO strength_sets (workout_id, user_id, scheduled_date, exercise_index, set_index, exercise_id,"
+           " exercise_name, target_reps, reps_done, weight_raw, volume_raw) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+           " ON CONFLICT DO NOTHING",
+           (day["id"], user_id, day["scheduled_date"], s["exercise_index"], s["set_index"], s["exercise_id"],
+            s["exercise_name"], s["target_reps"], s["reps_done"], s["weight_raw"], s["volume_raw"]))
+          for s in sets),
+    ]
+
+
+def _list_days(today: date, first_day: date) -> int:
+    """How many days of sessions to list: from `first_day`, plus one as the tool's dates are the machine's UTC."""
+    return (today - first_day).days + 2
+
+
+def save_strength_results(database: Database, creds: dict, user_id: str, today: date, dry_run: bool = False,
+                          run: Runner = subprocess.run, opener=None, first_day: date | None = None) -> list[str]:
+    """Save what she lifted in each sent strength session from `first_day` (default: 6 days ago) to today that has
+    no results yet; the status lines (counts and error types only). Skips the Speediance login with no such day.
+    `dry_run`: lists the sessions, reads no detail, writes nothing. `opener`: Speediance API's (tests). Never raises.
+    """
+    first_day = first_day or today - timedelta(days=RESULTS_DAYS - 1)
+    try:
+        days = _sent_days(database, user_id, first_day, today)
+        if not days:
+            return []
+        sessions = get_workouts(creds, _list_days(today, first_day), run=run, timeout=MACHINE_READ_TIMEOUT_S) or []
+        matched = [(day, session) for day in days if (session := _matching_session(day, sessions))]
+        if dry_run:
+            return [f"would read {len(matched)} strength session(s)"]
+        if not matched:
+            return ["strength: results saved for 0 session(s)"]
+        api = SpeedianceSession(creds, timeout=READ_TIMEOUT_S, opener=opener)
+    except Exception as error:  # a failed read never fails the night; its text may hold her details
+        return [f"strength: results read failed ({type(error).__name__})"]
+    saved, failures = 0, Counter()
+    for day, session in matched:
+        try:
+            detail = api.get(DETAIL_PATH.format(training_id=session.get("training_id")))
+            sets, volume = sets_from_detail(detail, _bodyweight_ids(day))
+            if sets:  # nothing readable: left to retry
+                database.batch(_save_statements(user_id, day, session, sets, volume))
+                saved += 1
+        except Exception as error:  # one session's failure leaves the others
+            failures[type(error).__name__] += 1
+    lines = [f"strength: results saved for {saved} session(s)"]
+    if failures:
+        lines.append(f"strength: results read failed for {sum(failures.values())}"
+                     f" ({', '.join(sorted(failures))})")
+    return lines
+
+
+def _kg(value):
+    return None if value is None else round(value * SPEEDIANCE_WEIGHT_TO_KG, 1)
+
+
+def read_strength_results(database: Database, workout_id: str) -> dict | None:
+    """What she lifted in a strength session, in kg, for the app: `{minutes, volumeKg, exercises: [{id, title,
+    sets: [{targetReps, reps, weightKg}]}]}` (`reps` None: not counted); None with nothing saved."""
+    rows = database.execute(
+        "SELECT exercise_index, exercise_id, exercise_name, target_reps, reps_done, weight_raw FROM strength_sets"
+        " WHERE workout_id = ? ORDER BY exercise_index, set_index", (workout_id,))
+    if not rows:
+        return None
+    [session] = database.execute(
+        "SELECT actual_duration_seconds, strength_volume_raw FROM workouts WHERE id = ?", (workout_id,))
+    exercises: dict[int, dict] = {}
+    for row in rows:
+        exercise = exercises.setdefault(row["exercise_index"], {
+            "id": row["exercise_id"], "title": row["exercise_name"], "sets": []})
+        exercise["sets"].append({"targetReps": row["target_reps"], "reps": row["reps_done"],
+                                 "weightKg": _kg(row["weight_raw"])})
+    seconds = session["actual_duration_seconds"]
+    return {"minutes": None if seconds is None else round(seconds / 60),
+            "volumeKg": _kg(session["strength_volume_raw"]), "exercises": list(exercises.values())}
+
+
+def weight_ratio_category(read: float, sent: float) -> str:
+    """How a read weight compares with the kg Cadence sent, as a category only (never the weights)."""
+    ratio = read / sent
+    for label, centre, spread in (("≈ same", 1, 0.1), ("≈ ×2", 2, 0.1), ("≈ ×2.2 (pounds)", 2.2, 0.1),
+                                  ("≈ ×4.4 (pounds, both hands)", 4.4, 0.3), ("≈ ×0.5", 0.5, 0.05)):
+        if abs(ratio - centre) <= spread:
+            return label
+    return "other"
+
+
+def _fields(rows) -> str:
+    return ", ".join(sorted({key for row in rows if isinstance(row, dict) for key in row})) or "(none)"
+
+
+def describe_session(day: dict, session: dict, detail: Any) -> list[str]:
+    """`--check`'s lines for one session: field names, counts and weight-ratio categories only."""
+    exercises = _exercises(detail)
+    sets = [one for exercise in exercises for one in _sets(exercise)]
+    sent = _sent_sets(day)
+    lines = [f"list row fields: {_fields([session])}",
+             f"exercise fields: {_fields(exercises)}",
+             f"set fields: {_fields(sets)}",
+             f"trainingInfoDetail fields: {_fields(one.get('trainingInfoDetail') for one in sets)}",
+             f"exercises read: {len(exercises)}, sent: {len(sent)},"
+             f" ids matching a sent one: {sum(e['actionLibraryGroupId'] in sent for e in exercises)}"]
+    ratios = Counter()
+    for index, exercise in enumerate(exercises):
+        sent_sets = sent.get(exercise["actionLibraryGroupId"])
+        read_sets = _sets(exercise)
+        lines.append(f"exercise {index + 1}: sets sent {'?' if sent_sets is None else len(sent_sets)},"
+                     f" read {len(read_sets)}")
+        for read_set, sent_set in zip(read_sets, sent_sets or []):
+            read, kg = majority_weight(_rep_weights(read_set)), _number(sent_set.get("weight"))
+            if read and kg:
+                ratios[weight_ratio_category(read, kg)] += 1
+    short = sum((_number(s.get("finishedCount")) or 0) < (_number(s.get("targetCount")) or 0) for s in sets)
+    empty = sum(not s.get("finishedCount") and not _rep_weights(s) for s in sets)
+    lines += [f"sets with fewer reps than the target: {short}", f"sets with 0 reps and no weights: {empty}",
+              "read weight against sent: " + (", ".join(f"{label} {count}" for label, count in ratios.most_common())
+                                              or "no weighted sets to compare")]
+    return lines
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Fill in earlier strength results, or check how a session reads.")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--backfill", action="store_true", help="save every sent session without results yet")
+    mode.add_argument("--check", action="store_true", help="print how --date's session reads (counts only)")
+    parser.add_argument("--date", type=date.fromisoformat, help="with --check: the strength day, YYYY-MM-DD")
+    parser.add_argument("--dry-run", action="store_true", help="with --backfill: list only, save nothing")
+    parser.add_argument("--user-id", help="whose sessions (default: the only user)")
+    args = parser.parse_args(argv)
+    if args.check and not args.date:
+        parser.error("--check needs --date")
+    from backend.cli_errors import cli_failures, resolve_user_id  # here: it loads the COROS client, which the app
+    # server (`read_strength_results`) never needs
+    with cli_failures(safe_errors=(SpeedianceCliError, SpeedianceReadError), prefix="strength_results: ") as stage:
+        secrets = get_secrets()
+        database = connect(secrets)
+        user_id = resolve_user_id(database, args.user_id)
+        creds = user_credentials(database, secrets, user_id)
+        today = local_today(None, datetime.now(timezone.utc))  # Melbourne, as every command
+        stage.name = "Speediance read"
+        if args.backfill:
+            for line in save_strength_results(database, creds, user_id, today, dry_run=args.dry_run,
+                                              first_day=today - timedelta(days=BACKFILL_DAYS - 1)):
+                print(line)
+            return
+        days = _sent_days(database, user_id, args.date, args.date, needing_results=False)
+        sessions = get_workouts(creds, _list_days(today, args.date), timeout=MACHINE_READ_TIMEOUT_S) or [] \
+            if days else []
+        session = _matching_session(days[0], sessions) if days else None
+        if session is None:
+            print("no sent session found on the GM2 for that day")
+            return
+        detail = SpeedianceSession(creds, timeout=READ_TIMEOUT_S).get(
+            DETAIL_PATH.format(training_id=session.get("training_id")))
+        for line in describe_session(days[0], session, detail):
+            print(line)
+
+
+if __name__ == "__main__":
+    main()
