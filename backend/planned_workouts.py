@@ -200,13 +200,14 @@ def read_skipped_workouts(database: Database, user_id: str, first_day: str, last
 # change's adjustment. Each helper returns one (sql, params) for `database.batch`; replace old rows before
 # inserting new ones, or the one-live-workout-per-day index refuses a new row on a still-planned day.
 
-# What a copy of a workout keeps: everything but its date, status, results and COROS name.
+# What a copy of a workout keeps: everything but its date, status, results, COROS name and `ease_reasons` (only the
+# save that eases or holds a run passes those on: a run moved or copied by the coach loses them).
 COPY_COLUMNS = ("type", "title", "steps_json", "planned_duration_seconds", "planned_distance_km", "session_type",
                 "why_today")
 _INSERT_INTO = (
-    "INSERT INTO workouts (id, user_id, plan_id, adjustment_id, scheduled_date, {columns}, status, created_at)"
+    "INSERT INTO workouts (id, user_id, plan_id, adjustment_id, scheduled_date, {columns}, ease_reasons, status, created_at)"
 ).format(columns=", ".join(COPY_COLUMNS))
-_INSERT_VALUES = "?, ?, ?, ?, ?, {marks}, 'planned', ?".format(marks=", ".join("?" * len(COPY_COLUMNS)))
+_INSERT_VALUES = "?, ?, ?, ?, ?, {marks}, ?, 'planned', ?".format(marks=", ".join("?" * len(COPY_COLUMNS)))
 _INSERT_SQL = f"{_INSERT_INTO} VALUES ({_INSERT_VALUES})"
 # The same insert, run only while its adjustment row exists (see `replace_all_or_fail`).
 _GUARDED_INSERT_SQL = f"{_INSERT_INTO} SELECT {_INSERT_VALUES} WHERE EXISTS (SELECT 1 FROM adjustments WHERE id = ?)"
@@ -220,10 +221,11 @@ def read_workout_for_copy(database: Database, user_id: str, workout_id: str) -> 
 
 
 def copied_workout_insert(row: dict, user_id: str, plan_id: str, adjustment_id: str | None, day: str,
-                          why_today: str | None, now: str) -> tuple[str, tuple]:
-    """A new planned copy of `row` (its COPY_COLUMNS) on `day`, with `why_today` as its WHY TODAY line."""
+                          why_today: str | None, now: str, ease_reasons: str | None = None) -> tuple[str, tuple]:
+    """A new planned copy of `row` (its COPY_COLUMNS) on `day`, with `why_today` as its WHY TODAY line and an eased
+    run's `ease_reasons`."""
     values = tuple(why_today if column == "why_today" else row[column] for column in COPY_COLUMNS)
-    return _INSERT_SQL, (str(uuid.uuid4()), user_id, plan_id, adjustment_id, day, *values, now)
+    return _INSERT_SQL, (str(uuid.uuid4()), user_id, plan_id, adjustment_id, day, *values, ease_reasons, now)
 
 
 def planner_workout_insert(workout: dict, user_id: str, plan_id: str, adjustment_id: str | None,
@@ -584,9 +586,9 @@ def replace_all_or_fail(workout_ids: list[str], adjustment_id: str, user_id: str
 
 
 def guarded_copy_insert(row: dict, user_id: str, plan_id: str, adjustment_id: str, day: str,
-                        why_today: str | None, now: str) -> tuple[str, tuple]:
+                        why_today: str | None, now: str, ease_reasons: str | None = None) -> tuple[str, tuple]:
     """`copied_workout_insert`, inserted only while the adjustment `adjustment_id` exists."""
-    _, params = copied_workout_insert(row, user_id, plan_id, adjustment_id, day, why_today, now)
+    _, params = copied_workout_insert(row, user_id, plan_id, adjustment_id, day, why_today, now, ease_reasons)
     return _GUARDED_INSERT_SQL, (*params, adjustment_id)
 
 
@@ -640,10 +642,7 @@ def save_replaced_rows(database: Database, rows: list[dict], user_id: str, plan_
         *guards,
         *replace_all_or_fail(list(days), adjustment_id, user_id, plan_id, kind, reason, created_at, source=source),
         *[guarded_copy_insert(row, user_id, plan_id, adjustment_id, row["scheduled_date"], row["why_today"],
-                              created_at) for row in rows],
-        *[("UPDATE workouts SET ease_reasons = ? WHERE adjustment_id = ? AND scheduled_date = ? AND user_id = ?"
-           " AND type = 'run' AND status = 'planned'", (row["ease_reasons"], adjustment_id, row["scheduled_date"],
-                                                         user_id)) for row in rows if row.get("ease_reasons")],
+                              created_at, row.get("ease_reasons")) for row in rows],
     ]
     return save_app_change(database, statements, adjustment_id, days)
 

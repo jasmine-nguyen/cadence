@@ -54,11 +54,11 @@ def test_each_reason_eases_only_its_sessions_in_the_next_3_days(recovery, cycle,
 
 def test_an_eased_run_saves_every_reason_that_eased_it_cycle_first_with_her_old_session_type():
     # Thu 3 Dec: poor recovery, her cycle (expected in 2 days), an injury skip and pain to Sat 5 Dec all ease
-    # tomorrow's intervals; the reasons come in a fixed order whatever order the windows are in.
+    # tomorrow's intervals; the reasons come in the windows' order, her cycle first.
     windows = ease_windows(TODAY, POOR_RECOVERY, LUTEAL_CYCLE, ["injury"], date(2026, 12, 5))
     row = _run("intervals", intervals_steps(), day="2026-12-04")
 
-    reasons = ease_reasons(row, TODAY, dict(reversed(windows.items())))
+    reasons = ease_reasons(row, TODAY, windows)
     eased = eased_run(row, [], None, *ease_rule(row, TODAY, windows), reasons)
 
     assert json.loads(eased["ease_reasons"]) == {"from": "intervals", "shortened_only": False, "reasons": [

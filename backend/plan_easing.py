@@ -47,19 +47,20 @@ _EASY_RUN_TYPES = EASY_SESSION_TYPES
 
 def ease_windows(today: date, recovery: dict | None, cycle: dict | None, skip_reasons: list[str | None],
                  pain_until: date | None = None) -> dict:
-    """The reasons to ease tonight, by name ("recovery", "cycle", "skip", "pain"): each {last_day, session_types};
+    """The reasons to ease tonight, by name ("cycle", "recovery", "skip", "pain"), in the order the app gives them (a
+    long break's, `break_window`, is added last): each {last_day, session_types};
     the cycle's also `expected_on` (her next period's expected day) and `on_period` (she's on it).
     `recovery` and `cycle` are the coach's summaries; `skip_reasons` the reasons of today's skipped plan runs;
     `pain_until` the last day to keep easy after she said something hurts (`read_pain_ease_until`)."""
     windows = {}
-    if recovery and recovery["poor"]:
-        windows["recovery"] = {"last_day": today + timedelta(days=recovery["easy_days"]),
-                               "session_types": RECOVERY_EASED_SESSION_TYPES}
     if cycle and "easy_days" in cycle:
         windows["cycle"] = {"last_day": today + timedelta(days=cycle["easy_days"]),
                             "session_types": HARD_EASED_SESSION_TYPES,
                             "expected_on": today + timedelta(days=cycle["period_expected_in_days"]),
                             "on_period": cycle["phase"] == "period"}
+    if recovery and recovery["poor"]:
+        windows["recovery"] = {"last_day": today + timedelta(days=recovery["easy_days"]),
+                               "session_types": RECOVERY_EASED_SESSION_TYPES}
     if any(reason in SKIP_EASE_REASONS for reason in skip_reasons):
         windows["skip"] = {"last_day": today + timedelta(days=SKIP_EASE_DAYS),
                            "session_types": HARD_EASED_SESSION_TYPES}
@@ -81,44 +82,45 @@ def _kind(row: dict) -> str | None:
     return row.get("session_type")
 
 
-# The order the app gives the reasons in.
-_REASON_ORDER = ("cycle", "recovery", "skip", "pain", "break")
+def _window_eases(row: dict, window: dict) -> bool:
+    """Whether a window eases a run on one of its days: a session it eases, or longer than its `cap`."""
+    if _kind(row) in window["session_types"]:
+        return True
+    if "cap" not in window:
+        return False
+    minutes, cap = whole_minutes(row), window["cap"]
+    return minutes.total > cap.total or minutes.running > cap.running
 
 
-def _on(row: dict, today: date, windows: dict) -> dict:
-    """The windows a still-planned run's day falls in after `today`, by name ({} when it isn't still planned)."""
+def _easing_windows(row: dict, today: date, windows: dict) -> dict:
+    """The windows that ease a run, by name: {} when it isn't still planned or none does on its day after `today`."""
     if row["status"] != "planned":
         return {}
     day = date.fromisoformat(row["scheduled_date"])
-    return {name: window for name, window in windows.items() if today < day <= window["last_day"]}
-
-
-def _over(minutes: WholeMinutes, cap: WholeMinutes) -> bool:
-    return minutes.total > cap.total or minutes.running > cap.running
+    return {name: window for name, window in windows.items()
+            if today < day <= window["last_day"] and _window_eases(row, window)}
 
 
 def ease_rule(row: dict, today: date, windows: dict) -> tuple[bool, WholeMinutes | None] | None:
     """How `windows` ease a run: None when it isn't eased (not still planned, in no window after `today`, or neither
     a session a window eases nor longer than a window's `cap`), else (made an easy run, the tightest cap or None)."""
-    on = _on(row, today, windows).values()
-    caps = [window["cap"] for window in on if "cap" in window]
+    easing = _easing_windows(row, today, windows).values()
+    if not easing:
+        return None
+    caps = [window["cap"] for window in easing if "cap" in window]
     cap = WholeMinutes(min(c.total for c in caps), min(c.running for c in caps)) if caps else None
-    convert = any(_kind(row) in window["session_types"] for window in on)
-    if convert or (cap and _over(whole_minutes(row), cap)):
-        return convert, cap
-    return None
+    return any(_kind(row) in window["session_types"] for window in easing), cap
 
 
 def ease_reasons(row: dict, today: date, windows: dict) -> list[dict]:
-    """The windows that ease a run (`ease_rule`'s), in `_REASON_ORDER`: each {reason, until (ISO)}, the cycle's
+    """The windows that ease a run (`ease_rule`'s), in their order: each {reason, until (ISO)}, the cycle's
     also `expected_on` and `on_period`. [] when none does. Health data: for the app only, never printed."""
     reasons = []
-    for name, window in sorted(_on(row, today, windows).items(), key=lambda item: _REASON_ORDER.index(item[0])):
-        if _kind(row) in window["session_types"] or ("cap" in window and _over(whole_minutes(row), window["cap"])):
-            reason = {"reason": name, "until": window["last_day"].isoformat()}
-            if name == "cycle":
-                reason |= {"expected_on": window["expected_on"].isoformat(), "on_period": window["on_period"]}
-            reasons.append(reason)
+    for name, window in _easing_windows(row, today, windows).items():
+        reason = {"reason": name, "until": window["last_day"].isoformat()}
+        if name == "cycle":
+            reason |= {"expected_on": window["expected_on"].isoformat(), "on_period": window["on_period"]}
+        reasons.append(reason)
     return reasons
 
 

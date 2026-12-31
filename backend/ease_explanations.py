@@ -53,6 +53,8 @@ def ease_explanation(ease_reasons: str | None) -> str | None:
     return " ".join(sentences) or None
 
 
-def eased_why(row: dict) -> str | None:
-    """A run row's `ease_explanation` while it's still planned or done (its `status` and `ease_reasons`), else None."""
-    return ease_explanation(row["ease_reasons"]) if row["status"] in (PLANNED_STATUS, DONE_STATUS) else None
+def run_why(row: dict) -> str | None:
+    """A run row's WHY TODAY for the app: why the nightly check eased it (`ease_explanation`, while it's still planned
+    or done), else its saved line."""
+    eased = ease_explanation(row["ease_reasons"]) if row["status"] in (PLANNED_STATUS, DONE_STATUS) else None
+    return eased or row["why_today"]

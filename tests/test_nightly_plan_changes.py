@@ -10,6 +10,7 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from backend.coros_client import MELBOURNE
+from backend.ease_explanations import ease_explanation
 from backend.nightly_plan_changes import apply_nightly_plan_changes
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from tests.support.core_rows import (
@@ -17,7 +18,7 @@ from tests.support.core_rows import (
 )
 from tests.support.health_summaries import LUTEAL_CYCLE, POOR_RECOVERY
 from tests.support.fake_coros_api import (
-    INTERVALS_30, melbourne_day, melbourne_today, timed_run, unplanned_run, walk_then_run_steps,
+    EASY_30, INTERVALS_30, melbourne_day, melbourne_today, timed_run, unplanned_run, walk_then_run_steps,
 )
 
 
@@ -297,7 +298,6 @@ def test_an_unplanned_run_is_weighed_by_the_weeks_planned_running_minutes_never_
 def _week_with_an_unplanned_run(database):
     """The plan week from 2 days ago (the plan started 9 days ago): a 30-min run missed, today's 30 done, and two
     30-min runs still to come (+2 and +4 days): a level of 120 running minutes. Returns (user_id, plan_id)."""
-    from tests.support.fake_coros_api import EASY_30
 
     return seed_user_with_plan(
         database, dict(EASY_30, day=melbourne_day(-2), status="missed"),
@@ -373,39 +373,10 @@ def test_an_unplanned_run_past_the_whole_weeks_level_keeps_every_run_ahead_at_it
     assert [row["ease_reasons"] for row in live] == [None, None]
 
 
-def test_an_eased_night_saves_each_eased_runs_reasons_for_the_app_and_none_on_runs_it_left_alone(backend_db):
-    # Wed 18 Nov 2026, 22:00: poor recovery and her cycle (period expected in 2 days, Fri 20 Nov) both ease
-    # tomorrow's intervals, to Sat 21 Nov. The eased copy keeps both reasons, her cycle first; the easy run in the
-    # window isn't eased, so it has none. WHY TODAY stays neutral.
-    from backend.ease_explanations import ease_explanation
-
-    database, backend_name, _, _ = backend_db
-    night, now = date(2026, 11, 18), datetime(2026, 11, 18, 22, tzinfo=MELBOURNE)
-    user_id, plan_id = seed_user_with_plan(
-        database, dict(INTERVALS_30, day="2026-11-19", workout_id="intervals"),
-        dict(timed_run("Easy run", "easy_run", 30), day="2026-11-20", workout_id="easy"), start_date="2026-11-16")
-
-    outcome = apply_nightly_plan_changes(database, user_id, night, DayComparison([], []), [], POOR_RECOVERY,
-                                         LUTEAL_CYCLE, now, missed_run=False)
-
-    assert outcome.changes == 1, (backend_name, outcome.lines)
-    rows = {row["scheduled_date"]: row for row in database.execute(
-        "SELECT scheduled_date, session_type, why_today, ease_reasons FROM workouts"
-        " WHERE plan_id = ? AND status = 'planned'", (plan_id,))}
-    eased = rows["2026-11-19"]
-    assert (eased["session_type"], eased["why_today"]) == ("easy_run", "Eased to an easy run tonight.")
-    assert ease_explanation(eased["ease_reasons"]) == (
-        "Your period is expected around 20 Nov, so hard runs are easy until 21 Nov."
-        " Your recovery has been low, so hard and long runs are easy until 21 Nov.")
-    assert rows["2026-11-20"]["ease_reasons"] is None
-    assert ease_explanation(None) is None
-
-
 def test_a_night_that_eases_two_runs_for_different_reasons_saves_each_its_own(backend_db):
     # [A1] Wed 18 Nov 2026, 22:00: poor recovery and her cycle (expected Fri 20 Nov) to Sat 21 Nov. Thursday's
-    # intervals are eased by both; Saturday's long run only by poor recovery (her cycle never eases a long run).
-    from backend.ease_explanations import ease_explanation
-
+    # intervals are eased by both, her cycle first; Saturday's long run only by poor recovery (her cycle never eases a
+    # long run); Friday's easy run isn't eased, so it has none. WHY TODAY stays neutral.
     database, backend_name, _, _ = backend_db
     user_id, plan_id = seed_user_with_plan(
         database, dict(INTERVALS_30, day="2026-11-19", workout_id="intervals"),
@@ -418,9 +389,12 @@ def test_a_night_that_eases_two_runs_for_different_reasons_saves_each_its_own(ba
                                          missed_run=False)
 
     assert outcome.changes == 2, (backend_name, outcome.lines)
-    why = {row["scheduled_date"]: ease_explanation(row["ease_reasons"]) for row in database.execute(
-        "SELECT scheduled_date, ease_reasons FROM workouts WHERE plan_id = ? AND status = 'planned'", (plan_id,))}
-    assert why == {
+    rows = {row["scheduled_date"]: row for row in database.execute(
+        "SELECT scheduled_date, session_type, why_today, ease_reasons FROM workouts"
+        " WHERE plan_id = ? AND status = 'planned'", (plan_id,))}
+    eased = rows["2026-11-19"]
+    assert (eased["session_type"], eased["why_today"]) == ("easy_run", "Eased to an easy run tonight.")
+    assert {day: ease_explanation(row["ease_reasons"]) for day, row in rows.items()} == {
         "2026-11-19": "Your period is expected around 20 Nov, so hard runs are easy until 21 Nov."
                       " Your recovery has been low, so hard and long runs are easy until 21 Nov.",
         "2026-11-20": None,
@@ -431,9 +405,6 @@ def test_a_night_that_eases_two_runs_for_different_reasons_saves_each_its_own(ba
 def test_a_run_eased_and_held_the_same_night_keeps_its_reason_and_a_run_only_held_gets_none(backend_db):
     # [A2] Poor recovery eases the intervals in 2 days, and an unplanned 40 min run takes the week over its level, so
     # both runs ahead are held too: the eased one keeps its reason, the one only held has none and a neutral line.
-    from backend.ease_explanations import ease_explanation
-    from tests.support.fake_coros_api import EASY_30
-
     database, backend_name, _, _ = backend_db
     user_id, plan_id = seed_user_with_plan(
         database, dict(EASY_30, day=melbourne_day(-2), status="missed"),

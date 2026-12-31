@@ -935,7 +935,7 @@ def test_an_eased_run_says_why_on_today_and_its_run_page_and_an_older_eased_run_
     assert _workout(database, sub, "eased-before").body["why"] == "Eased to an easy run tonight."
 
     # [A4] Once she skips the eased run, its page no longer gives the reason: only the neutral line.
-    database.execute("UPDATE workouts SET status = 'skipped', skip_reason = 'too-busy' WHERE id = ?", (workout["id"],))
+    assert _skip(database, workout["id"], {"reason": "too-busy"}, _claims(sub)).status == 200
     assert _workout(database, sub, workout["id"]).body["why"] == "Eased to an easy run tonight."
 
 

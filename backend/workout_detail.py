@@ -9,7 +9,7 @@ COROS and Claude.
 from datetime import date, datetime
 
 from backend.db import Database
-from backend.ease_explanations import eased_why
+from backend.ease_explanations import run_why
 from backend.plan_pause import still_on_watch
 from backend.plan_overview import pause_day, plan_week_and_count, strength_status
 from backend.planned_workouts import (
@@ -81,7 +81,7 @@ def build_workout(database: Database, user_id: str, workout_id: str, today: date
         "onWatchToday": _stays_on_watch(row, today, now),
         "blocks": display_blocks(steps),
         "easySession": row["session_type"] in EASY_SESSION_TYPES,
-        "why": eased_why(row) or row["why_today"],
+        "why": run_why(row),
     }
 
 

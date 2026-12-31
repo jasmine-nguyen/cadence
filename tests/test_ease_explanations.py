@@ -40,7 +40,4 @@ CASES = {
 
 @pytest.mark.parametrize("saved, expected", CASES.values(), ids=CASES)
 def test_each_saved_reason_reads_as_its_own_sentence_and_unreadable_ones_give_none(saved, expected):
-    text = ease_explanation(saved)
-
-    assert text == expected
-    assert "/" not in (text or "")
+    assert ease_explanation(saved) == expected
