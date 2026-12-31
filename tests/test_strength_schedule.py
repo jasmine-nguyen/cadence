@@ -632,3 +632,30 @@ def test_changing_only_the_strength_goal_keeps_every_strength_day_and_rewrites_o
             strength_schedule.change_strength_goal(database, user_id, goal, MONDAY_10AM, limits_exempt=False)
         assert refused.value.code == code
         assert (_strength_days_as_saved(database, plan_id), _plan_strength_settings(database, plan_id)) == after, code
+
+
+def test_a_strength_goal_change_at_her_limit_or_after_a_pause_meanwhile_saves_nothing(backend_db, monkeypatch):
+    # [A1] Her 5th coach job in 30 days: a goal change that needs the coach is refused by the limit and neither the
+    # goal nor any day changes. [A2] A pause landing between the change's read and its save: refused as paused, and
+    # nothing saved, no place taken.
+    database = backend_db[0]
+    user_id, plan_id = _seed_with_workouts(database)
+    database.execute("UPDATE workouts SET strength_goal = 'running' WHERE type = 'strength' AND plan_id = ?",
+                     (plan_id,))
+    database.execute(*strength_workout_row(user_id, plan_id, day="2026-12-09", focus="upper_core", title=UPPER,
+                                           steps_json="upper upcoming", strength_goal="running"))
+    before = (_strength_days_as_saved(database, plan_id), _plan_strength_settings(database, plan_id))
+
+    take_places(database, user_id, ("check_in", "pace_change", "check_in", "pace_change"), MONDAY_10AM)
+    with refused_at_limit("coach_job_limit", "2027-01-02"):
+        strength_schedule.change_strength_goal(database, user_id, "tone", MONDAY_10AM, limits_exempt=False)
+    assert (_strength_days_as_saved(database, plan_id), _plan_strength_settings(database, plan_id)) == before
+    assert len(usage_kinds(database, user_id)) == 4
+
+    read_before_the_pause = strength_schedule.read_plan_state(database, user_id, MONDAY_10AM)
+    database.execute("UPDATE plans SET status = 'paused', paused_on = '2026-12-07' WHERE id = ?", (plan_id,))
+    monkeypatch.setattr(strength_schedule, "read_plan_state", lambda *_: read_before_the_pause)
+    with pytest.raises(StrengthDaysError) as refused:
+        strength_schedule.change_strength_goal(database, user_id, "tone", MONDAY_10AM, limits_exempt=True)
+    assert refused.value.code == "no_active_plan"
+    assert (_strength_days_as_saved(database, plan_id), _plan_strength_settings(database, plan_id)) == before
