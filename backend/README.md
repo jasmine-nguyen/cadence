@@ -255,7 +255,8 @@ the goal it was written for (`workouts.strength_goal`, migration 0043; NULL coun
 they match the length. `POST /plan/strength-goal` (`strength_schedule.change_strength_goal`, plain code) changes only
 the goal on a plan with strength days: never a day's count, date or length. Upcoming unsent planned days (from the
 earliest change day an hour from now) copy a workout of the new goal when the plan has one, else the fill job
-(`plan_generation.fill_strength_days`) asks the coach once per focus, under a `strength_fill` place. The workout is named
+(`plan_generation.fill_strength_days`) asks the coach once per focus, under a `strength_fill` place. A rewrite overwrites the upcoming days, so switching back
+is free only while a sent, past or done day still holds a workout for that goal and length. The workout is named
 `Cadence · <title>`. A new plan asks it once per focus its strength days use and stores the workout
 on those days (the strength day's `workouts.steps_json`, see plan generation); the nightly check sends it to
 the machine the night before (see "Nightly push to the GM2"). Print a sample to review (one paid Claude call, two on a retry):

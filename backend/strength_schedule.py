@@ -228,7 +228,6 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, n
             "claimId": claim_id}
 
 
-
 def change_strength_goal(database: Database, user_id: str, strength_goal: str, now: datetime, *,
                          limits_exempt: bool) -> dict:
     """Set her active plan's strength goal only: no strength day is added, removed or moved and the session length
