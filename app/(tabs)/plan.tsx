@@ -34,6 +34,7 @@ import { reloadFailed, serverLoadState } from '@/api/serverLoadState';
 import { AddRunSheet } from '@/features/plan/AddRunSheet';
 import { DayRow } from '@/features/plan/DayRow';
 import { MultiWeek } from '@/features/plan/MultiWeek';
+import { StrengthGoalSheet } from '@/features/plan/StrengthGoalSheet';
 import { StrengthSheet } from '@/features/plan/StrengthSheet';
 import type { EaseAction } from '@/features/plan/easeAction';
 import { PlanPaceSheet } from '@/features/plan/PlanPaceSheet';
@@ -41,6 +42,7 @@ import { useHoldWeek } from '@/features/plan/useHoldWeek';
 import { usePaceChange } from '@/features/plan/usePaceChange';
 import { useRunMove } from '@/features/plan/useRunMove';
 import { useStrengthDays } from '@/features/plan/useStrengthDays';
+import { useStrengthGoal } from '@/features/plan/useStrengthGoal';
 import { dayTap, DayTap, openDayTap } from '@/features/plan/dayTap';
 import { DragEvent, DragOutcome, DragSession, isDragging, stepDrag } from '@/features/plan/dragSession';
 import { draggable, dropMove, onHoldDays, PlanView, toPlanView, weekTabIndex } from '@/features/plan/planView';
@@ -78,6 +80,7 @@ export default function Plan() {
   // One note for the header's changes: the newest one's note wins.
   const [headerNote, setHeaderNote] = useTransientNote();
   const strengthDays = useStrengthDays(result.reload, setHeaderNote);
+  const strengthGoal = useStrengthGoal(result.reload, setHeaderNote);
   const holdWeek = useHoldWeek(result.reload, setHeaderNote);
   const pace = usePaceChange(result.reload, setHeaderNote);
   // The week list sets it: ends a drag left showing.
@@ -88,6 +91,7 @@ export default function Plan() {
   const [pauseOpen, setPauseOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [strengthOpen, setStrengthOpen] = useState(false);
+  const [goalOpen, setGoalOpen] = useState(false);
   const [paceOpen, setPaceOpen] = useState(false);
   const router = useRouter();
 
@@ -238,14 +242,21 @@ export default function Plan() {
                   disabled={pace.busy || holdWeek.busy}
                   onPress={() => setPaceOpen(true)}
                 />
-                {/* Strength is chosen when the plan is built: only a plan without any offers it here. */}
+                {/* Strength days are chosen when the plan is built: only a plan without any offers them here; one
+                    with them can change only its goal. */}
                 {plan.strengthDaysPerWeek === 0 ? (
                   <HeaderPill
                     label="Add strength"
                     disabled={strengthDays.busy}
                     onPress={() => setStrengthOpen(true)}
                   />
-                ) : null}
+                ) : (
+                  <HeaderPill
+                    label="Strength goal"
+                    disabled={strengthGoal.busy}
+                    onPress={() => setGoalOpen(true)}
+                  />
+                )}
               </>
             ) : null}
             {view ? (
@@ -318,6 +329,13 @@ export default function Plan() {
             onDismiss={() => setStrengthOpen(false)}
             onSave={(count, minutes, goal) => void strengthDays.change(count, minutes, goal)}
           />
+          <StrengthGoalSheet
+            visible={goalOpen}
+            runDays={plan.runDaysPerWeek}
+            goal={plan.strengthGoal}
+            onDismiss={() => setGoalOpen(false)}
+            onSave={(goal) => void strengthGoal.change(goal)}
+          />
           <PlanPaceSheet
             visible={paceOpen}
             progression={plan.progression}
@@ -343,7 +361,7 @@ export default function Plan() {
 }
 
 /**
- * A pill in the Plan header (Pause, Intensity, Add strength, New plan): all gold outlines, so they read as one set.
+ * A pill in the Plan header (Pause, Intensity, Add strength or Strength goal, New plan): all gold outlines, so they read as one set.
  * Filled while `on` (Paused).
  */
 function HeaderPill({

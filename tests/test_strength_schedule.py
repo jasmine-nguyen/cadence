@@ -12,6 +12,7 @@ from backend.strength_schedule import StrengthDaysError, change_strength_days
 from tests.support.account_logins import STORED_SPEEDIANCE, store_login
 from tests.support.core_rows import (WEEK_2_MONDAY_10AM, busy_plan_refusals, new_id, new_user, plan_row,
                                      running_check_in_row, saved_strength_workout_rows, seed_user_with_plan,
+                                     strength_push_rows,
                                      set_timezone, strength_workout_row, watch_walk_row, workout_row)
 from tests.support.coach_usage import refused_at_limit, take_places, usage_kinds
 from tests.support.database import CountingDatabase
@@ -309,13 +310,24 @@ def _added(database, plan_id):
             and row["scheduled_date"] >= FIRST_DAY]
 
 
-@pytest.mark.parametrize("upper_core, expected, fill_needed", [
-    (True, {"legs": "legs saved", "upper_core": "upper newer"}, False),
-], ids=["every_focus_has_a_workout"])
+# A plan on tone whose only tone workout is the older upper/core one: the leg day waits for the coach rather than
+# copying a workout written for running, and the upper/core day copies the tone one.
+_TONE_PLAN = [("UPDATE plans SET strength_goal = 'tone'", ()),
+              ("UPDATE workouts SET strength_goal = 'running' WHERE type = 'strength'", ()),
+              ("UPDATE workouts SET strength_goal = 'tone' WHERE steps_json = 'upper older'", ())]
+
+
+@pytest.mark.parametrize("upper_core, goal_rows, expected, fill_needed", [
+    (True, [], {"legs": "legs saved", "upper_core": "upper newer"}, False),
+    (True, _TONE_PLAN, {"legs": None, "upper_core": "upper older"}, True),
+], ids=["every_focus_has_a_workout", "only_a_workout_for_the_plans_goal_is_copied"])
 def test_new_strength_days_copy_the_plans_newest_live_workout_of_their_focus_in_the_same_save(
-        backend_db, upper_core, expected, fill_needed):
+        backend_db, upper_core, goal_rows, expected, fill_needed):
     database = backend_db[0]
     user_id, plan_id = _seed_with_workouts(database, upper_core)
+    if goal_rows:
+        database.batch(goal_rows)
+    goal = _plan_strength_settings(database, plan_id)["strength_goal"]
 
     change = change_strength_days(database, user_id, 2, MONDAY_10AM, limits_exempt=True)
 
@@ -324,6 +336,9 @@ def test_new_strength_days_copy_the_plans_newest_live_workout_of_their_focus_in_
     assert {row["session_type"] for row in added} == {"legs", "upper_core"}, added
     assert {row["session_type"]: row["steps_json"] for row in added} == expected
     assert change["fillNeeded"] is fill_needed
+    assert {row["strength_goal"] for row in database.execute(
+        "SELECT strength_goal FROM workouts WHERE type = 'strength' AND plan_id = ? AND status = 'planned'"
+        " AND scheduled_date >= ?", (plan_id, FIRST_DAY))} == {goal}  # each new day is tagged with the plan's goal
 
 
 def test_new_strength_days_never_copy_a_workout_from_her_other_plans(backend_db):
@@ -541,3 +556,79 @@ def test_a_strength_change_claims_a_place_only_when_it_needs_the_coach_and_at_he
     assert database.execute("SELECT strength_session_minutes FROM plans WHERE id = ?", (plan_id,)) == [
         {"strength_session_minutes": 20}]
     assert len(usage_kinds(database, user_id)) == 4
+
+
+def _strength_days_as_saved(database, plan_id):
+    """Every strength day of the plan with what a goal change may and may not touch."""
+    return [dict(row) for row in database.execute(
+        "SELECT id, scheduled_date, session_type, status, planned_duration_seconds, steps_json, strength_goal"
+        " FROM workouts WHERE type = 'strength' AND plan_id = ? ORDER BY scheduled_date, status", (plan_id,))]
+
+
+def _plan_strength_settings(database, plan_id):
+    return database.execute("SELECT strength_goal, strength_days_per_week, strength_session_minutes FROM plans"
+                            " WHERE id = ?", (plan_id,))[0]
+
+
+def test_changing_only_the_strength_goal_keeps_every_strength_day_and_rewrites_only_upcoming_unsent_days(backend_db):
+    # Monday 7 Dec, 10:00 Melbourne: the earliest change day is Tue 8. Done days before it (`saved_strength_workout_rows`),
+    # today's day (Mon 7), a day already sent to the GM2 (Thu 10) and two upcoming days (Wed 9, Sun 13), all written
+    # for `running`.
+    database = backend_db[0]
+    user_id, plan_id = _seed_with_workouts(database)
+    database.batch([
+        ("UPDATE plans SET strength_days_per_week = 2 WHERE id = ?", (plan_id,)),
+        strength_workout_row(user_id, plan_id, day="2026-12-07", focus="upper_core", title=UPPER,
+                             steps_json="upper today"),
+        strength_workout_row(user_id, plan_id, day="2026-12-09", focus="upper_core", title=UPPER,
+                             steps_json="upper upcoming"),
+        strength_workout_row(user_id, plan_id, day="2026-12-10", steps_json="legs sent", strength_id=(sent := new_id())),
+        strength_workout_row(user_id, plan_id, day="2026-12-13", steps_json="legs upcoming"),
+        *strength_push_rows(user_id, sent, "2026-12-10"),
+        ("UPDATE workouts SET strength_goal = 'running' WHERE type = 'strength' AND steps_json IS NOT NULL", ()),
+    ])
+    before = _strength_days_as_saved(database, plan_id)
+
+    # No workout for tone anywhere: each day keeps its exercises until the fill job writes new ones, and the change
+    # takes one place for that job.
+    tone = strength_schedule.change_strength_goal(database, user_id, "tone", MONDAY_10AM, limits_exempt=False)
+
+    assert (tone["changed"], tone["firstDay"], tone["fillNeeded"]) == (True, "2026-12-08", True)
+    assert usage_kinds(database, user_id) == [("strength_fill", tone["claimId"])]
+    assert _strength_days_as_saved(database, plan_id) == before
+    assert _plan_strength_settings(database, plan_id) == {
+        "strength_goal": "tone", "strength_days_per_week": 2, "strength_session_minutes": 30}
+
+    # The same goal again (a second tap): nothing written, no place.
+    same = strength_schedule.change_strength_goal(database, user_id, "tone", MONDAY_10AM, limits_exempt=False)
+    assert (same["changed"], same["fillNeeded"]) == (False, False)
+    assert len(usage_kinds(database, user_id)) == 1
+    assert _strength_days_as_saved(database, plan_id) == before
+
+    # The fill job then wrote tone workouts on the upcoming days; switching back reuses the plan's newest running
+    # workout of each focus (today's upper/core, the sent leg day), free: no place, no job. Today's, done and sent
+    # days never change.
+    database.execute("UPDATE workouts SET steps_json = session_type || ' tone', strength_goal = 'tone'"
+                     " WHERE type = 'strength' AND plan_id = ? AND status = 'planned'"
+                     " AND scheduled_date IN ('2026-12-09', '2026-12-13')",
+                     (plan_id,))
+    back = strength_schedule.change_strength_goal(database, user_id, "running", MONDAY_10AM, limits_exempt=False)
+
+    assert (back["changed"], back["fillNeeded"]) == (True, False)
+    assert len(usage_kinds(database, user_id)) == 1
+    copied = {"2026-12-09": ("upper today", "running"), "2026-12-13": ("legs sent", "running")}
+    assert _strength_days_as_saved(database, plan_id) == [
+        {**row, "steps_json": copied[row["scheduled_date"]][0], "strength_goal": copied[row["scheduled_date"]][1]}
+        if row["scheduled_date"] in copied and row["status"] == "planned" else row for row in before]
+    assert _plan_strength_settings(database, plan_id)["strength_goal"] == "running"
+
+    # Refusals save nothing.
+    after = (_strength_days_as_saved(database, plan_id), _plan_strength_settings(database, plan_id))
+    refusals = [("bad_goal", lambda: None, "bulk")]
+    refusals += [(code, set_up, "tone") for code, set_up in busy_plan_refusals(database, user_id, plan_id, MONDAY_10AM)]
+    for code, set_up, goal in refusals:
+        set_up()
+        with pytest.raises(StrengthDaysError) as refused:
+            strength_schedule.change_strength_goal(database, user_id, goal, MONDAY_10AM, limits_exempt=False)
+        assert refused.value.code == code
+        assert (_strength_days_as_saved(database, plan_id), _plan_strength_settings(database, plan_id)) == after, code

@@ -250,7 +250,12 @@ three-quarters of it unless eased. Each strength day records the length its work
 (`workouts.planned_duration_seconds` on the strength day), and a new day copies only a workout of the plan's length. Her
 strength goal (`plans.strength_goal`: `running` or `tone`, migration 0036; older plans `running`) shapes the session:
 `tone` asks for 10–15 reps over several muscles and holds each muscle to 4 sets a session (`TONE_SETS_PER_MUSCLE`,
-checked). The plan coach gets it too and fits a weekly leg day when the week's rules leave room. The workout is named
+checked). The plan coach gets it too and fits a weekly leg day when the week's rules leave room. Each workout records
+the goal it was written for (`workouts.strength_goal`, migration 0043; NULL counts as the plan's), and copies match it as
+they match the length. `POST /plan/strength-goal` (`strength_schedule.change_strength_goal`, plain code) changes only
+the goal on a plan with strength days: never a day's count, date or length. Upcoming unsent planned days (from the
+earliest change day an hour from now) copy a workout of the new goal when the plan has one, else the fill job
+(`plan_generation.fill_strength_days`) asks the coach once per focus, under a `strength_fill` place. The workout is named
 `Cadence · <title>`. A new plan asks it once per focus its strength days use and stores the workout
 on those days (the strength day's `workouts.steps_json`, see plan generation); the nightly check sends it to
 the machine the night before (see "Nightly push to the GM2"). Print a sample to review (one paid Claude call, two on a retry):

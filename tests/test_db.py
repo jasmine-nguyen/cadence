@@ -796,9 +796,9 @@ def test_moving_sessions_puts_every_run_walk_and_strength_day_in_one_workouts_ta
     assert db.apply_migrations(database)[0] == migration_file(MOVE_MIGRATION)
 
     # One table with exactly the agreed columns, every session in it under its old id, mapped by the move's rules.
-    # (Later migrations add the effort rating and the ease reasons at the end.)
+    # (Later migrations add the effort rating, the ease reasons and the strength goal at the end.)
     assert [row["name"] for row in database.execute("PRAGMA table_info(workouts)")] == SESSION_COLUMNS + [
-        "effort_rating", "ease_reasons"]
+        "effort_rating", "ease_reasons", "strength_goal"]
     checked = list(next(iter(expected.values())))
     moved = {row["id"]: {column: row[column] for column in checked}
              for row in database.execute(f"SELECT id, {', '.join(checked)} FROM workouts")}
@@ -925,3 +925,25 @@ def test_turso_refusing_the_foreign_keys_pragma_raises_instead_of_writing_unchec
     monkeypatch.setattr(server, "_run_stmt", refuse_pragma)
     with pytest.raises(db.TursoError):
         database.execute(*_workout(_new_id(), None))
+
+
+def test_adding_the_strength_goal_to_workouts_tags_each_saved_strength_workout_with_its_plans_goal(backend_db, tmp_path):
+    database = backend_db[0]
+    _apply_migrations_before(database, tmp_path, "add_strength_goal_to_workouts")
+    user_id, tone_plan, running_plan = _new_id(), _new_id(), _new_id()
+    rows = {name: _new_id() for name in ("tone", "running", "no_exercises", "run")}
+    database.batch([
+        _user(user_id), _plan(tone_plan, user_id, strength_goal="tone"),
+        _plan(running_plan, user_id, status="finished", strength_goal="running"),
+        _workout(user_id, tone_plan, workout_id=rows["tone"], type="strength", steps_json="{}"),
+        _workout(user_id, running_plan, day="2026-11-19", workout_id=rows["running"], type="strength",
+                 steps_json="{}"),
+        _workout(user_id, tone_plan, day="2026-11-21", workout_id=rows["no_exercises"], type="strength"),
+        _workout(user_id, tone_plan, day="2026-11-22", workout_id=rows["run"], steps_json="[]"),
+    ])
+
+    assert db.apply_migrations(database)[0] == migration_file("add_strength_goal_to_workouts")
+
+    saved = {row["id"]: row["strength_goal"] for row in database.execute("SELECT id, strength_goal FROM workouts")}
+    assert {name: saved[workout_id] for name, workout_id in rows.items()} == {
+        "tone": "tone", "running": "running", "no_exercises": None, "run": None}

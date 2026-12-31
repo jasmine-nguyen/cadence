@@ -16,8 +16,9 @@ from backend.planned_workouts import (
 )
 
 # Strength days are `workouts` rows of type 'strength': `session_type` is the focus (legs or upper_core),
-# `steps_json` the GM2 workout (speediance-cli's plan format, NULL until the coach has written it) and
-# `planned_duration_seconds` the session length it was written for.
+# `steps_json` the GM2 workout (speediance-cli's plan format, NULL until the coach has written it),
+# `planned_duration_seconds` the session length and `strength_goal` the plan's strength goal it was written for (NULL
+# counts as the plan's goal).
 def strength_sql(alias: str = "") -> str:
     """The WHERE condition that picks strength days out of `workouts`; `alias`: the workouts alias, if any."""
     return f"{alias}.type = 'strength'" if alias else "type = 'strength'"
@@ -51,28 +52,40 @@ def plan_session_seconds_sql(plan_sql: str) -> str:
     return f"(SELECT strength_session_minutes * 60 FROM plans WHERE id = {plan_sql})"
 
 
+def plan_goal_sql(plan_sql: str) -> str:
+    """The plan's strength goal (`plans.strength_goal`), as a subquery."""
+    return f"(SELECT strength_goal FROM plans WHERE id = {plan_sql})"
+
+
+def _written_for_plan_sql(alias: str, plan_sql: str) -> str:
+    """The condition that the strength day `alias` holds a workout written for the plan's session length and goal
+    (a NULL goal counts as the plan's). `plan_sql` is used twice."""
+    return (f"{alias}.planned_duration_seconds = {plan_session_seconds_sql(plan_sql)}"
+            f" AND ({alias}.strength_goal IS NULL OR {alias}.strength_goal = {plan_goal_sql(plan_sql)})")
+
+
 def newest_focus_workout_sql(plan_sql: str, focus_sql: str) -> str:
     """The GM2 workout (`steps_json`) of the plan's newest live strength day of a focus with exercises written for the
-    plan's session length (NULL with none): a replaced day's workout, or one for another length, is never reused.
-    `plan_sql` is used twice, so a `?` there takes the plan id twice."""
+    plan's session length and goal (NULL with none): a replaced day's workout, or one for another length or goal, is
+    never reused. `plan_sql` is used three times, so a `?` there takes the plan id three times."""
     return ("(SELECT newest.steps_json FROM workouts newest"
             f" WHERE {strength_sql('newest')} AND newest.plan_id = {plan_sql} AND newest.session_type = {focus_sql}"
             " AND newest.steps_json IS NOT NULL AND newest.status != 'replaced'"
-            f" AND newest.planned_duration_seconds = {plan_session_seconds_sql(plan_sql)}"
+            f" AND {_written_for_plan_sql('newest', plan_sql)}"
             " ORDER BY newest.created_at DESC, newest.scheduled_date DESC LIMIT 1)")
 
 
 def strength_day_insert(user_id: str, plan_id: str, day: str, focus: str, title: str, why_today: str,
                         created_at: str, status_sql: str = "'planned'", status_args: tuple = ()) -> tuple[str, tuple]:
     """One new strength day's INSERT, with a copy of the plan's newest live workout of its focus at the plan's session
-    length (none yet: no exercises, as on a new plan's days). `status_sql` (with `status_args`) may be a guard
-    expression that is NULL, failing its batch, when the day can't be saved."""
+    length and goal (none yet: no exercises, as on a new plan's days), tagged with the plan's goal. `status_sql` (with
+    `status_args`) may be a guard expression that is NULL, failing its batch, when the day can't be saved."""
     return (
         "INSERT INTO workouts (id, user_id, plan_id, type, scheduled_date, session_type, title, why_today, status,"
-        f" created_at, planned_duration_seconds, steps_json) VALUES (?, ?, ?, 'strength', ?, ?, ?, ?, {status_sql}, ?,"
-        f" {plan_session_seconds_sql('?')}, {newest_focus_workout_sql('?', '?')})",
+        " created_at, planned_duration_seconds, strength_goal, steps_json) VALUES (?, ?, ?, 'strength', ?, ?, ?, ?,"
+        f" {status_sql}, ?, {plan_session_seconds_sql('?')}, {plan_goal_sql('?')}, {newest_focus_workout_sql('?', '?')})",
         (str(uuid.uuid4()), user_id, plan_id, day, focus, title, why_today, *status_args, created_at, plan_id,
-         plan_id, focus, plan_id),
+         plan_id, plan_id, focus, plan_id, plan_id),
     )
 
 
@@ -94,22 +107,23 @@ def strength_clash_where(user_id: str, plan_id: str, run_days: list[str], seen: 
 
 def needs_workout_where(plan_id: str, rewrite_from: str) -> tuple[str, tuple]:
     """A WHERE condition over `workouts` matching the plan's planned strength days that need a GM2 workout: no
-    exercises yet, or, from `rewrite_from` (ISO), exercises written for another session length than the plan's, on a
-    date nothing was sent to the GM2 for yet. Until a workout is stored a day keeps its old one. Done, past and sent
-    days are never rewritten."""
+    exercises yet, or, from `rewrite_from` (ISO), exercises written for another session length or goal than the plan's,
+    on a date nothing was sent to the GM2 for yet. Until a workout is stored a day keeps its old one. Done, past and
+    sent days are never rewritten."""
     return (f"{STRENGTH_SQL} AND plan_id = ? AND status = 'planned' AND (steps_json IS NULL"
-            f" OR (planned_duration_seconds != {plan_session_seconds_sql('workouts.plan_id')} AND scheduled_date >= ?"
+            f" OR (NOT ({_written_for_plan_sql('workouts', 'workouts.plan_id')}) AND scheduled_date >= ?"
             " AND NOT EXISTS (SELECT 1 FROM strength_push_history sent WHERE sent.user_id = workouts.user_id"
             " AND sent.scheduled_date = workouts.scheduled_date)))", (plan_id, rewrite_from))
 
 
 def copy_workouts_statement(plan_id: str, rewrite_from: str) -> tuple[str, tuple]:
     """An UPDATE giving each day `needs_workout_where` matches a copy of the plan's newest live workout of its focus at
-    the plan's session length, when there is one (no paid call); a day with no copy keeps what it has."""
+    the plan's session length and goal, when there is one (no paid call); a day with no copy keeps what it has."""
     needs_sql, needs_args = needs_workout_where(plan_id, rewrite_from)
     copy_sql = newest_focus_workout_sql("workouts.plan_id", "workouts.session_type")
     return ("UPDATE workouts SET"
-            f" planned_duration_seconds = {plan_session_seconds_sql('workouts.plan_id')}, steps_json = {copy_sql}"
+            f" planned_duration_seconds = {plan_session_seconds_sql('workouts.plan_id')},"
+            f" strength_goal = {plan_goal_sql('workouts.plan_id')}, steps_json = {copy_sql}"
             f" WHERE {needs_sql} AND {copy_sql} IS NOT NULL", needs_args)
 
 

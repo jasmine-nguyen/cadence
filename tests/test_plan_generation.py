@@ -1107,10 +1107,12 @@ def _seed_shortlist(database, user_id):
     refresh_exercise_catalog(database, user_id, LIBRARY, OWNED, datetime.now(timezone.utc))
 
 
-def _strength_lengths(database, plan_id):
-    """The plan's live strength days by date: (steps_json, the session length in minutes it was written for)."""
-    return {row["scheduled_date"]: (row["steps_json"], row["minutes"]) for row in database.execute(
-        "SELECT scheduled_date, steps_json, planned_duration_seconds / 60 AS minutes FROM workouts"
+def _strength_lengths(database, plan_id, with_goal=False):
+    """The plan's live strength days by date: (steps_json, the session length in minutes it was written for), and,
+    `with_goal`, the strength goal it was written for too."""
+    return {row["scheduled_date"]: (row["steps_json"], row["minutes"], *([row["strength_goal"]] if with_goal else []))
+            for row in database.execute(
+        "SELECT scheduled_date, steps_json, planned_duration_seconds / 60 AS minutes, strength_goal FROM workouts"
         " WHERE type = 'strength' AND plan_id = ?"
         " AND status != 'replaced'", (plan_id,))}
 
@@ -1286,44 +1288,50 @@ def test_a_plan_keeps_her_session_length_and_a_new_strength_day_gets_a_workout_w
     assert rows["2026-11-28"][1] == 20
 
 
-# After she changes the session length in the app, the fill job rewrites only her upcoming planned days written for
-# another length, from the earliest change day on (11:00 Tue 24 Nov Melbourne: Wed 25), and never one already sent
-# to the GM2; today's, done and sent days keep their workout, and a failed coach call leaves the old one in place.
-@pytest.mark.parametrize("texts, rewritten", [
-    ([json.dumps(sample_strength_reply(sets_per_exercise=2))], True),  # about 17 min: fits 20
-    (["{not json", "{not json"], False),
-], ids=["coach_writes_the_new_length", "coach_fails_old_workout_kept"])
-def test_fill_strength_days_rewrites_upcoming_unsent_days_written_for_another_length(
-        backend_db, monkeypatch, texts, rewritten):
+# After she changes the session length or strength goal in the app, the fill job rewrites only her upcoming planned
+# days written for another length or goal, from the earliest change day on (11:00 Tue 24 Nov Melbourne: Wed 25), and
+# never one already sent to the GM2; today's, done and sent days keep their workout, and a failed coach call leaves
+# the old one in place.
+# 2 sets an exercise: about 17 min, so it fits 20, and within tone's sets a muscle.
+@pytest.mark.parametrize("texts, old_minutes, plan, written_for", [
+    ([json.dumps(sample_strength_reply(sets_per_exercise=2))], 30, {"strength_session_minutes": 20}, (20, "running")),
+    (["{not json", "{not json"], 30, {"strength_session_minutes": 20}, None),
+    ([json.dumps(sample_strength_reply(sets_per_exercise=2))], 20,
+     {"strength_session_minutes": 20, "strength_goal": "tone"}, (20, "tone")),
+], ids=["coach_writes_the_new_length", "coach_fails_old_workout_kept", "coach_writes_the_new_goal"])
+def test_fill_strength_days_rewrites_upcoming_unsent_days_written_for_another_length_or_goal(
+        backend_db, monkeypatch, texts, old_minutes, plan, written_for):
     database, backend_name, _, _ = backend_db
     monkeypatch.setattr(plan_generation, "datetime", frozen_datetime(datetime(2026, 11, 24, 0, 0, tzinfo=timezone.utc)))
     user_id, plan_id = _seed_user(database), new_id()
     _seed_shortlist(database, user_id)
-    old = LEG_WORKOUT  # written for 30 min (the default)
+    old = LEG_WORKOUT  # written for old_minutes, for running
     sent_id = new_id()
     database.batch([
-        plan_row(plan_id, user_id, strength_session_minutes=20),
-        strength_workout_row(user_id, plan_id, day="2026-11-24", steps_json=old),  # today
-        strength_workout_row(user_id, plan_id, day="2026-11-26", steps_json=old, strength_id=sent_id),
-        strength_workout_row(user_id, plan_id, day="2026-11-27", steps_json=old, status="completed"),
-        strength_workout_row(user_id, plan_id, day="2026-11-28", steps_json=old),
+        plan_row(plan_id, user_id, **plan),
+        *[strength_workout_row(user_id, plan_id, day=day, steps_json=old, session_minutes=old_minutes,
+                               strength_goal="running", **columns)
+          for day, columns in [("2026-11-24", {}),  # today
+                               ("2026-11-26", {"strength_id": sent_id}),
+                               ("2026-11-27", {"status": "completed"}),
+                               ("2026-11-28", {})]],
         *strength_push_rows(user_id, sent_id, "2026-11-26"),
     ])
     client = FakeClient(texts=texts)
 
     plan_generation.fill_strength_days(database, CREDS, plan_id, date(2026, 11, 24), client)
 
-    assert len(client.calls) == len(texts), backend_name
-    assert sent_strength_request(client.calls[0])[
-        "session_minutes"] == 20
-    rows = _strength_lengths(database, plan_id)
+    assert len(client.calls) == len(texts), backend_name  # one call for the one focus
+    sent = sent_strength_request(client.calls[0])
+    assert (sent["session_minutes"], sent["strength_goal"]) == (20, plan.get("strength_goal", "running"))
+    rows = _strength_lengths(database, plan_id, with_goal=True)
     for kept in ("2026-11-24", "2026-11-26", "2026-11-27"):
-        assert rows[kept] == (old, 30), kept
-    if rewritten:
+        assert rows[kept] == (old, old_minutes, "running"), kept
+    if written_for:
         assert len(json.loads(rows["2026-11-28"][0])["exercises"][1]["sets"]) == 2
-        assert rows["2026-11-28"][1] == 20
+        assert rows["2026-11-28"][1:] == written_for
     else:
-        assert rows["2026-11-28"] == (old, 30)
+        assert rows["2026-11-28"] == (old, old_minutes, "running")
 
 
 # [A1] The fill job's first day is worked out when it runs: from 21:00 Melbourne tomorrow's day may already be on its
@@ -1363,26 +1371,31 @@ def test_fill_strength_days_rewrites_from_the_day_a_change_can_still_reach_and_n
     assert all(rows[day] == (old, 30) for day in rows.keys() - rewritten)
 
 
-# [A3] She changes the length again while the coach writes the first one: its late reply (for 20 min) is dropped,
-# and her days keep their old workout for the next job to rewrite at the newest length.
-def test_fill_strength_days_drops_a_reply_for_a_length_she_changed_while_the_coach_answered(backend_db, monkeypatch):
+# [A3] She changes the length or goal again while the coach writes the first one: its late reply (for 20 min, or for
+# tone) is dropped, and her days keep their old workout for the next job to rewrite at the newest length and goal.
+@pytest.mark.parametrize("plan, changed_meanwhile", [
+    ({"strength_session_minutes": 20}, "strength_session_minutes = 45"),
+    ({"strength_goal": "tone", "strength_session_minutes": 20}, "strength_goal = 'running'"),
+], ids=["length", "goal"])
+def test_fill_strength_days_drops_a_reply_for_a_length_or_goal_she_changed_while_the_coach_answered(
+        backend_db, monkeypatch, plan, changed_meanwhile):
     database = backend_db[0]
     monkeypatch.setattr(plan_generation, "datetime", frozen_datetime(datetime(2026, 11, 24, 0, 0, tzinfo=timezone.utc)))
     user_id, plan_id = _seed_user(database), new_id()
     _seed_shortlist(database, user_id)
-    old = LEG_WORKOUT  # written for 30 min
-    database.batch([plan_row(plan_id, user_id, strength_session_minutes=20),
-                    strength_workout_row(user_id, plan_id, day="2026-11-28", steps_json=old)])
+    old = LEG_WORKOUT  # written for 30 min, for running
+    database.batch([plan_row(plan_id, user_id, **plan),
+                    strength_workout_row(user_id, plan_id, day="2026-11-28", steps_json=old, strength_goal="running")])
 
-    def change_length_from_the_app():
-        database.execute("UPDATE plans SET strength_session_minutes = 45 WHERE id = ?", (plan_id,))
+    def change_from_the_app():
+        database.execute(f"UPDATE plans SET {changed_meanwhile} WHERE id = ?", (plan_id,))
 
-    client = RunsDuringCall(change_length_from_the_app, json.dumps(sample_strength_reply(sets_per_exercise=2)))
+    client = RunsDuringCall(change_from_the_app, json.dumps(sample_strength_reply(sets_per_exercise=2)))
 
     plan_generation.fill_strength_days(database, CREDS, plan_id, date(2026, 11, 24), client)
 
     assert len(client.calls) == 1
-    assert _strength_lengths(database, plan_id)["2026-11-28"] == (old, 30)
+    assert _strength_lengths(database, plan_id, with_goal=True)["2026-11-28"] == (old, 30, "running")
 
 
 # [A7] A plan paused (or ended) before the fill job ran: nothing is asked or written.
