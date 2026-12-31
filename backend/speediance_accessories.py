@@ -88,6 +88,12 @@ def accessory_names(rows: Any) -> dict[str, str]:
             if isinstance(row, dict) and row.get("id") is not None and row.get("name")}
 
 
+def yes_no_fields(row: dict) -> str:
+    """The row's yes-or-no fields (true, false, 0 or 1), e.g. ` (owned=1)`: one may say whether she has it."""
+    flags = [f"{key}={int(value)}" for key, value in sorted(row.items()) if value in (0, 1) and isinstance(value, int)]
+    return f" ({', '.join(flags)})" if flags else ""
+
+
 def accessory_ids(exercise: dict) -> list[str]:
     """The exercise's `accessories`: comma-separated accessory ids."""
     return [part.strip() for part in str(exercise.get("accessories") or "").split(",") if part.strip()]
@@ -105,7 +111,8 @@ def read_exercises(session: SpeedianceSession, exercise_ids: list[int]) -> list[
     return exercises
 
 
-def _print_accessory_list(session: SpeedianceSession, label: str, path: str, params=None) -> dict[str, str]:
+def _print_accessory_list(session: SpeedianceSession, label: str, path: str, params=None,
+                          show_flags: bool = False) -> dict[str, str]:
     try:
         data = session.get(path, params)
     except SpeedianceReadError as error:
@@ -113,8 +120,12 @@ def _print_accessory_list(session: SpeedianceSession, label: str, path: str, par
         return {}
     names = accessory_names(data)
     print(f"\n{label}: {len(names)}")
+    flags = {str(row["id"]): yes_no_fields(row) for row in data if isinstance(row, dict) and "id" in row} \
+        if show_flags and names else {}
     for accessory_id, name in names.items():
-        print(f"  {accessory_id}: {name}")
+        print(f"  {accessory_id}: {name}{flags.get(accessory_id, '')}")
+    if flags:
+        print(f"  fields: {', '.join(sorted({key for row in data if isinstance(row, dict) for key in row}))}")
     if not names and data:  # another shape: its field names say how to read it
         row = data[0] if isinstance(data, list) else data
         print(f"  other shape, fields: {', '.join(sorted(row)) if isinstance(row, dict) else type(row).__name__}")
@@ -167,7 +178,7 @@ def main(argv: list[str] | None = None) -> None:
         # Guessed parameter: the exercise and course routes take it under this name.
         _print_accessory_list(session, f"accessories for device type {session.device_type}",
                               "app/accessories/listByDeviceTypes", [("deviceTypes", session.device_type)])
-        _print_accessory_list(session, "accessories on her account", "mobile/accessories/user/list")
+        _print_accessory_list(session, "accessories on her account", "mobile/accessories/user/list", show_flags=True)
         _print_exercise_equipment(library, read_exercises(session, [row["id"] for row in library]), names)
 
 

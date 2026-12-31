@@ -99,6 +99,18 @@ def test_check_prints_accessories_and_each_exercises_equipment_without_the_sessi
     assert api.requests[-1].full_url.endswith("?ids=1&ids=2&ids=3")
 
 
+def test_the_account_list_shows_each_items_yes_no_fields_and_no_other_values(run_check, capsys):
+    rows = [{"id": 51, "name": "Flat Bench", "appUserId": USER_ID, "owned": 1, "hidden": False, "sort": 7},
+            {"id": 52, "name": "AeroRow", "appUserId": USER_ID, "owned": 0, "hidden": False, "sort": 8}]
+    code, _ = run_check({**REPLIES, "mobile/accessories/user/list": {"code": 0, "data": rows}})
+
+    output = capsys.readouterr().out
+    assert code == 0
+    assert "  51: Flat Bench (hidden=0, owned=1)\n  52: AeroRow (hidden=0, owned=0)\n" in output
+    assert "  fields: appUserId, hidden, id, name, owned, sort\n" in output
+    assert USER_ID not in output
+
+
 def test_exercises_are_read_in_chunks(monkeypatch):
     monkeypatch.setattr(speediance_accessories.time, "sleep", lambda _: None)
     chunks = []
