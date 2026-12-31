@@ -5,7 +5,8 @@ injured, something hurting (said with a run's feedback), and on a night before h
 first week back held to the longest run of the plan week before the break), and the hold after an unplanned run
 that takes the plan week's running over its planned level (`_held_runs`: the rest of the week held back to it) are
 saved as one 'nightly' adjustment with no AI (`used_ai` 0), all or nothing: kind 'period' when her cycle is the only
-reason, else 'fatigue'. Its reason and the changed runs' WHY TODAY are neutral, never the reason. A run done only
+reason, else 'fatigue'. Its reason and the changed runs' WHY TODAY are neutral, never the reason; each eased run's
+reasons are saved beside it for the app only (`workouts.ease_reasons`, `plan_easing.ease_reasons`). A run done only
 partly changes nothing. Then today's missed or skipped plan session (`handle_missed_run`): the week shifted back a
 day up to the next rest day, or let go, as it always is on a night that eases or holds runs or while something hurts,
 so a shift never shares a night with another change (the move's kind, 'missed' or 'skip', is how a week's level spots
@@ -23,7 +24,9 @@ from backend.db import Database
 from backend.missed_run_moves import MissedRunOutcome, handle_missed_run
 from backend.plan_adjustment import nightly_adjusted_tonight, nightly_not_adjusted_guard
 from backend.hold_week import hold_caps, hold_to_level
-from backend.plan_easing import EASED_WHY_TODAY, SHORTENED_WHY_TODAY, break_window, ease_rule, ease_windows, eased_run
+from backend.plan_easing import (
+    EASED_WHY_TODAY, SHORTENED_WHY_TODAY, break_window, ease_reasons, ease_rule, ease_windows, eased_run,
+)
 from backend.plan_pause import mark_break_eased, read_return_from_break
 from backend.planned_workouts import (
     DONE_STATUS, PLANNED_STATUS, parse_steps, plan_week_start, read_active_plan, read_ad_hoc_workouts,
@@ -122,7 +125,7 @@ def _eases(database: Database, user_id: str, plan: dict, today: date, windows: d
         week_start = plan_week_start(start, date.fromisoformat(row["scheduled_date"]))
         week = (week_start.isoformat(), (week_start + timedelta(days=6)).isoformat())
         eased = eased_run(row, [other for other in rows if week[0] <= other["scheduled_date"] <= week[1]], bands,
-                          convert, cap)
+                          convert, cap, ease_reasons(row, today, windows))
         if eased is not None:
             eases.append(eased)
     return eases
@@ -147,7 +150,8 @@ def _held_runs(database: Database, user_id: str, plan: dict, today: date, compar
     if so_far + sum(whole_minutes(row).running for row in ahead) <= level:
         return []
     shortened = hold_to_level(ahead, {row["id"] for row in ahead}, level - so_far, cap_run, keep_closest=True)
-    return [{**with_steps(row, steps), "why_today": row["why_today"] if row["id"] in eased else SHORTENED_WHY_TODAY}
+    return [{**with_steps(row, steps), **({} if row["id"] in eased  # held only: a neutral line and no reasons
+                                          else {"why_today": SHORTENED_WHY_TODAY, "ease_reasons": None})}
             for row in ahead if (steps := shortened.get(row["id"])) is not None]
 
 

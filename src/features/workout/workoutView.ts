@@ -24,6 +24,8 @@ export const WALK_WATCH_NOTE = 'COROS will show this as a run.';
 /** What Workout Detail shows, from the server's reply or from the seed (dev preview). */
 export interface WorkoutView extends WorkoutHeader {
   canSkip: boolean;
+  /** Its WHY TODAY line, e.g. why the nightly check eased it; null without one. */
+  why: string | null;
   /** "Start this on your watch": only for a run still planned. */
   watchHint: boolean;
   /** Under the watch hint: a walk she added shows on COROS as a run. */
@@ -69,6 +71,7 @@ export function workoutViewFromReply(reply: WorkoutDetailReply, units: Units): W
       .filter(Boolean)
       .join(' · '),
     canSkip: reply.canSkip,
+    why: reply.why ?? null,
     statusNote:
       reply.status === 'skipped' ? `Skipped${reason ? ` · ${reason.label}` : ''}` : reply.status === 'missed' ? 'Missed' : null,
     watchHint: reply.status === 'planned',
@@ -89,6 +92,7 @@ export function workoutViewFromSeed(): WorkoutView {
     title: w.title,
     meta: `${w.title} · ${w.distanceLabel} · ${w.durationLabel}`,
     canSkip: true,
+    why: null,
     statusNote: null,
     watchHint: true,
     watchNote: null,

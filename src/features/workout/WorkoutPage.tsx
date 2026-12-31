@@ -3,6 +3,7 @@ import { View, StyleSheet } from 'react-native';
 import type { LucideIcon } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
+  BriefingPanel,
   Text,
   BackButton,
   ScreenScroll,
@@ -13,6 +14,7 @@ import {
   useHeaderTopPadding,
   useTopRightClearance,
 } from '@/components';
+import { Lightbulb } from '@/components/icons';
 import { ServerError } from '@/api/server';
 import { centredColumn, colors, contentWidth, screenPadding } from '@/theme';
 
@@ -94,6 +96,15 @@ export function WorkoutPage({ view, onReloadFailed, children, sheet }: WorkoutPa
   );
 }
 
+/** The page's WHY line ("Why today", "Why this day") in a card, or nothing without one. */
+export function WorkoutWhy({ label, why }: { label: string; why: string | null }) {
+  return why ? (
+    <BriefingPanel icon={Lightbulb} label={label} surface="card" style={styles.why}>
+      <Text variant="bodySmall">{why}</Text>
+    </BriefingPanel>
+  ) : null;
+}
+
 /** The divider and heading ("Steps", "Exercises") above a page's list. */
 export function WorkoutListHeading({ icon: Icon, label }: { icon: LucideIcon; label: string }) {
   return (
@@ -138,6 +149,7 @@ export function WorkoutPageLoading({
 }
 
 const styles = StyleSheet.create({
+  why: { marginHorizontal: screenPadding.content, marginTop: 18 },
   root: { flex: 1, backgroundColor: colors.bg },
   // The page's content: full width on a phone, a centred column on the Duo's inner screen (the shading stays full width).
   column: centredColumn(contentWidth.page),

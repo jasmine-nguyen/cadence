@@ -796,9 +796,9 @@ def test_moving_sessions_puts_every_run_walk_and_strength_day_in_one_workouts_ta
     assert db.apply_migrations(database)[0] == migration_file(MOVE_MIGRATION)
 
     # One table with exactly the agreed columns, every session in it under its old id, mapped by the move's rules.
-    # (A later migration adds the effort rating at the end.)
+    # (Later migrations add the effort rating and the ease reasons at the end.)
     assert [row["name"] for row in database.execute("PRAGMA table_info(workouts)")] == SESSION_COLUMNS + [
-        "effort_rating"]
+        "effort_rating", "ease_reasons"]
     checked = list(next(iter(expected.values())))
     moved = {row["id"]: {column: row[column] for column in checked}
              for row in database.execute(f"SELECT id, {', '.join(checked)} FROM workouts")}

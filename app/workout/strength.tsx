@@ -1,8 +1,8 @@
 import React, { useMemo } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { BriefingPanel, Text } from '@/components';
-import { Dumbbell, Lightbulb } from '@/components/icons';
+import { Text } from '@/components';
+import { Dumbbell } from '@/components/icons';
 import { fetchStrengthDay } from '@/api/server';
 import { reloadFailed } from '@/api/serverLoadState';
 import { useServerData } from '@/api/useServerData';
@@ -10,7 +10,7 @@ import { ActionRow } from '@/features/workout/ActionRow';
 import { SkipSheet } from '@/features/workout/SkipSheet';
 import { NO_EXERCISES_YET, strengthViewFromReply } from '@/features/workout/strengthView';
 import { useStrengthActions } from '@/features/workout/useStrengthActions';
-import { isGone, WorkoutListHeading, WorkoutPage, WorkoutPageLoading } from '@/features/workout/WorkoutPage';
+import { isGone, WorkoutListHeading, WorkoutPage, WorkoutPageLoading, WorkoutWhy } from '@/features/workout/WorkoutPage';
 import { NumberedCard } from '@/features/workout/WorkoutSteps';
 import { screenPadding } from '@/theme';
 
@@ -34,11 +34,7 @@ export default function StrengthDetail() {
       onReloadFailed={reloadFailed(result) ? reload : undefined}
       sheet={<SkipSheet skip={skip} />}
     >
-      {view.why ? (
-        <BriefingPanel icon={Lightbulb} label="Why this day" surface="card" style={styles.why}>
-          <Text variant="bodySmall">{view.why}</Text>
-        </BriefingPanel>
-      ) : null}
+      <WorkoutWhy label="Why this day" why={view.why} />
 
       {view.canSkip || view.canMarkDone ? (
         <ActionRow
@@ -81,7 +77,6 @@ export default function StrengthDetail() {
 }
 
 const styles = StyleSheet.create({
-  why: { marginHorizontal: screenPadding.content, marginTop: 18 },
   exercises: { paddingHorizontal: screenPadding.content, marginTop: 10, gap: 10 },
   setRow: { flexDirection: 'row', gap: 10, marginTop: 3 },
   load: { flex: 1 },

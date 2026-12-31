@@ -9,6 +9,7 @@ COROS and Claude.
 from datetime import date, datetime
 
 from backend.db import Database
+from backend.ease_explanations import run_why
 from backend.plan_pause import still_on_watch
 from backend.plan_overview import pause_day, plan_week_and_count, strength_status
 from backend.planned_workouts import (
@@ -33,7 +34,8 @@ from backend.strength_days import (
 
 _WORKOUT_SQL = (
     "SELECT w.id, w.plan_id, w.type, w.title, w.scheduled_date, w.session_type, w.status, w.skip_reason,"
-    " w.steps_json, w.planned_duration_seconds, w.planned_distance_km, w.coros_name, p.start_date, p.weeks_total,"
+    " w.steps_json, w.planned_duration_seconds, w.planned_distance_km, w.coros_name, w.why_today, w.ease_reasons,"
+    " p.start_date, p.weeks_total,"
     " p.status AS plan_status FROM workouts w LEFT JOIN plans p ON p.id = w.plan_id"
     " WHERE w.id = ? AND w.user_id = ? AND w.status IN ('planned', 'completed', 'missed', 'skipped')"
     f" AND (w.type = 'run' OR ({ADDED_WALK_WHERE}))"  # her runs and the walks she added
@@ -79,6 +81,7 @@ def build_workout(database: Database, user_id: str, workout_id: str, today: date
         "onWatchToday": _stays_on_watch(row, today, now),
         "blocks": display_blocks(steps),
         "easySession": row["session_type"] in EASY_SESSION_TYPES,
+        "why": run_why(row),
     }
 
 

@@ -13,8 +13,13 @@ its run steps that fits, else fewer rounds of its repeats (then trimmed too), el
 break window holds only by its cap (an easy or long run too long) keeps its session type and is only shortened, its
 title made plain ("Walk-run" or "Easy run") as the old one may name its rounds. Never removed, moved or added. A benchmark comes back two weeks
 later as usual. Pure: rows in, steps out.
+
+WHY TODAY stays neutral (`EASED_WHY_TODAY`, `SHORTENED_WHY_TODAY`), so the coach, logs and pushes never see the
+reason; the windows that eased each run are saved beside it for the app (`ease_reasons`, worded by
+`backend/ease_explanations.py`).
 """
 
+import json
 from collections.abc import Iterator
 from datetime import date, timedelta
 
@@ -42,16 +47,20 @@ _EASY_RUN_TYPES = EASY_SESSION_TYPES
 
 def ease_windows(today: date, recovery: dict | None, cycle: dict | None, skip_reasons: list[str | None],
                  pain_until: date | None = None) -> dict:
-    """The reasons to ease tonight, by name ("recovery", "cycle", "skip", "pain"): each {last_day, session_types}.
+    """The reasons to ease tonight, by name ("cycle", "recovery", "skip", "pain"), in the order the app gives them (a
+    long break's, `break_window`, is added last): each {last_day, session_types};
+    the cycle's also `expected_on` (her next period's expected day) and `on_period` (she's on it).
     `recovery` and `cycle` are the coach's summaries; `skip_reasons` the reasons of today's skipped plan runs;
     `pain_until` the last day to keep easy after she said something hurts (`read_pain_ease_until`)."""
     windows = {}
+    if cycle and "easy_days" in cycle:
+        windows["cycle"] = {"last_day": today + timedelta(days=cycle["easy_days"]),
+                            "session_types": HARD_EASED_SESSION_TYPES,
+                            "expected_on": today + timedelta(days=cycle["period_expected_in_days"]),
+                            "on_period": cycle["phase"] == "period"}
     if recovery and recovery["poor"]:
         windows["recovery"] = {"last_day": today + timedelta(days=recovery["easy_days"]),
                                "session_types": RECOVERY_EASED_SESSION_TYPES}
-    if cycle and "easy_days" in cycle:
-        windows["cycle"] = {"last_day": today + timedelta(days=cycle["easy_days"]),
-                            "session_types": HARD_EASED_SESSION_TYPES}
     if any(reason in SKIP_EASE_REASONS for reason in skip_reasons):
         windows["skip"] = {"last_day": today + timedelta(days=SKIP_EASE_DAYS),
                            "session_types": HARD_EASED_SESSION_TYPES}
@@ -73,20 +82,46 @@ def _kind(row: dict) -> str | None:
     return row.get("session_type")
 
 
+def _window_eases(row: dict, window: dict) -> bool:
+    """Whether a window eases a run on one of its days: a session it eases, or longer than its `cap`."""
+    if _kind(row) in window["session_types"]:
+        return True
+    if "cap" not in window:
+        return False
+    minutes, cap = whole_minutes(row), window["cap"]
+    return minutes.total > cap.total or minutes.running > cap.running
+
+
+def _easing_windows(row: dict, today: date, windows: dict) -> dict:
+    """The windows that ease a run, by name: {} when it isn't still planned or none does on its day after `today`."""
+    if row["status"] != "planned":
+        return {}
+    day = date.fromisoformat(row["scheduled_date"])
+    return {name: window for name, window in windows.items()
+            if today < day <= window["last_day"] and _window_eases(row, window)}
+
+
 def ease_rule(row: dict, today: date, windows: dict) -> tuple[bool, WholeMinutes | None] | None:
     """How `windows` ease a run: None when it isn't eased (not still planned, in no window after `today`, or neither
     a session a window eases nor longer than a window's `cap`), else (made an easy run, the tightest cap or None)."""
-    if row["status"] != "planned":
+    easing = _easing_windows(row, today, windows).values()
+    if not easing:
         return None
-    day = date.fromisoformat(row["scheduled_date"])
-    on = [window for window in windows.values() if today < day <= window["last_day"]]
-    caps = [window["cap"] for window in on if "cap" in window]
+    caps = [window["cap"] for window in easing if "cap" in window]
     cap = WholeMinutes(min(c.total for c in caps), min(c.running for c in caps)) if caps else None
-    convert = any(_kind(row) in window["session_types"] for window in on)
-    minutes = whole_minutes(row)
-    if convert or (cap and (minutes.total > cap.total or minutes.running > cap.running)):
-        return convert, cap
-    return None
+    return any(_kind(row) in window["session_types"] for window in easing), cap
+
+
+def ease_reasons(row: dict, today: date, windows: dict) -> list[dict]:
+    """The windows that ease a run (`ease_rule`'s), in their order: each {reason, until (ISO)}, the cycle's
+    also `expected_on` and `on_period`. [] when none does. Health data: for the app only, never printed."""
+    reasons = []
+    for name, window in _easing_windows(row, today, windows).items():
+        reason = {"reason": name, "until": window["last_day"].isoformat()}
+        if name == "cycle":
+            reason |= {"expected_on": window["expected_on"].isoformat(), "on_period": window["on_period"]}
+        reasons.append(reason)
+    return reasons
 
 
 def _seconds(row: dict, parsed=None) -> tuple[int, int]:
@@ -97,11 +132,12 @@ def _seconds(row: dict, parsed=None) -> tuple[int, int]:
 
 
 def eased_run(row: dict, week_rows: list[dict], bands: dict | None, convert: bool = True,
-              cap: WholeMinutes | None = None) -> dict | None:
+              cap: WholeMinutes | None = None, reasons: list[dict] | None = None) -> dict | None:
     """`row` as an easy run (module docstring): the row with its new type, title, session type, steps, planned
     seconds and WHY TODAY, or None when its steps can't be read. `week_rows`: its plan week's runs (any status), whose
     planned easy runs cap it; `bands`: `heart_rate_bands`. `convert` False: only shortened to `cap` (both from `ease_rule`),
-    its session type and step names kept."""
+    its session type and step names kept. `reasons` (`ease_reasons`): saved as `ease_reasons` JSON
+    ({from: its old session type, shortened_only, reasons})."""
     parsed = parse_steps(row.get("steps_json"))
     if parsed is None:
         return None
@@ -123,6 +159,8 @@ def eased_run(row: dict, week_rows: list[dict], bands: dict | None, convert: boo
     changed = ({"why_today": EASED_WHY_TODAY, "title": EASED_TITLE, "session_type": EASED_SESSION_TYPE}
                if convert else  # trimmed only: a plain title, as the old one may name its rounds
                {"why_today": SHORTENED_WHY_TODAY, "title": "Walk-run" if _kind(row) == "walk_run" else EASED_TITLE})
+    if reasons:
+        changed["ease_reasons"] = json.dumps({"from": _kind(row), "shortened_only": not convert, "reasons": reasons})
     return {**with_steps(row, chosen), **changed}
 
 

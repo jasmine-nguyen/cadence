@@ -10,7 +10,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from backend.plan_easing import break_window, ease_rule, ease_windows, eased_run
+from backend.plan_easing import break_window, ease_reasons, ease_rule, ease_windows, eased_run
 from tests.support.core_rows import JAS_HEART_RATE
 from tests.support.fake_coros_api import easy_run_steps, intervals_steps
 from tests.support.health_summaries import CALM_RECOVERY, LUTEAL_CYCLE, POOR_RECOVERY
@@ -46,7 +46,28 @@ def test_each_reason_eases_only_its_sessions_in_the_next_3_days(recovery, cycle,
     row = {"scheduled_date": (TODAY + timedelta(days=days_ahead)).isoformat(), "session_type": session_type,
            "status": status}
 
-    assert (ease_rule(row, TODAY, ease_windows(TODAY, recovery, cycle, skip_reasons)) is not None) is eased
+    windows = ease_windows(TODAY, recovery, cycle, skip_reasons)
+
+    assert (ease_rule(row, TODAY, windows) is not None) is eased
+    assert bool(ease_reasons(row, TODAY, windows)) is eased
+
+
+def test_an_eased_run_saves_every_reason_that_eased_it_cycle_first_with_her_old_session_type():
+    # Thu 3 Dec: poor recovery, her cycle (expected in 2 days), an injury skip and pain to Sat 5 Dec all ease
+    # tomorrow's intervals; the reasons come in the windows' order, her cycle first.
+    windows = ease_windows(TODAY, POOR_RECOVERY, LUTEAL_CYCLE, ["injury"], date(2026, 12, 5))
+    row = _run("intervals", intervals_steps(), day="2026-12-04")
+
+    reasons = ease_reasons(row, TODAY, windows)
+    eased = eased_run(row, [], None, *ease_rule(row, TODAY, windows), reasons)
+
+    assert json.loads(eased["ease_reasons"]) == {"from": "intervals", "shortened_only": False, "reasons": [
+        {"reason": "cycle", "until": "2026-12-06", "expected_on": "2026-12-05", "on_period": False},
+        {"reason": "recovery", "until": "2026-12-06"},
+        {"reason": "skip", "until": "2026-12-06"},
+        {"reason": "pain", "until": "2026-12-05"},
+    ]}
+    assert "ease_reasons" not in eased_run(row, [], None)
 
 
 @pytest.mark.parametrize("days_ahead, session_type, eased", [
@@ -142,7 +163,9 @@ def test_the_first_week_back_is_made_easy_and_held_to_the_longest_run_of_the_wee
 
     if expected is None:
         assert ease_rule(row, TODAY, windows) is None
+        assert ease_reasons(row, TODAY, windows) == []
         return
+    assert ease_reasons(row, TODAY, windows) == [{"reason": "break", "until": "2026-12-10"}]
     assert ease_rule(row, TODAY, windows) is not None
     eased = eased_run(row, [], None, *ease_rule(row, TODAY, windows))
     assert (eased["session_type"], eased["title"], eased["planned_duration_seconds"], eased["why_today"]) == expected
@@ -161,3 +184,11 @@ def test_a_walk_run_in_the_first_week_back_is_never_left_longer_than_the_week_be
     eased = eased_run(row, [], None, *ease_rule(row, TODAY, windows))
 
     assert eased["planned_duration_seconds"] <= 25 * 60
+
+
+def test_a_run_eased_on_her_period_saves_that_she_is_on_it_and_her_next_expected_day():
+    # [A3] Thu 3 Dec, day 1 of her period (next expected in 27 days): tomorrow's intervals are eased to Sun 6 Dec.
+    windows = ease_windows(TODAY, None, {"phase": "period", "period_expected_in_days": 27, "easy_days": 3}, [])
+
+    assert ease_reasons(_run("intervals", intervals_steps(), day="2026-12-04"), TODAY, windows) == [
+        {"reason": "cycle", "until": "2026-12-06", "expected_on": "2026-12-30", "on_period": True}]
