@@ -222,6 +222,13 @@ On the Mac, from the main checkout, with the pinned `speediance-cli` on PATH and
 2. [ ] **Review what was left out.** Each `no equipment word` line (and any other tab) is something you might be able to do: add its equipment word to `NAME_WORD_ACCESSORY`, or a misleading exercise's id to `EXCLUDED_IDS`, in `backend/exercise_catalog.py`, and run the dry run again until the list looks right.
 3. [ ] **Save it.** Run it without `--dry-run` (keep `--user-id <her user id>`): it prints `database: turso` and `saved <n> exercises`.
 
+## Speediance's own equipment data
+
+On the Mac, with the pinned `speediance-cli` on PATH. Read-only and free: about 20 reads, nothing saved.
+
+1. [ ] **Run it.** `.venv/bin/python -m backend.speediance_accessories --user-id <her user id>`. It prints accessory names, counts and exercise names only, so the output is safe to paste.
+2. [ ] **Is it good enough to replace equipment words in names?** `all accessories` has flat bench, incline bench, belt and ankle straps apart; nearly every `Training` exercise has equipment listed; the `Incline` ones name the incline bench and the flat presses don't.
+
 ## Known gaps (not bugs, so don't fail a check on these)
 
 - If a run is saved as a one-off and is linked to its calendar entry only later the same day, the planned workout stays missed. The one-off keeps the run.
