@@ -331,7 +331,6 @@ export default function Plan() {
           />
           <StrengthGoalSheet
             visible={goalOpen}
-            runDays={plan.runDaysPerWeek}
             goal={plan.strengthGoal}
             onDismiss={() => setGoalOpen(false)}
             onSave={(goal) => void strengthGoal.change(goal)}

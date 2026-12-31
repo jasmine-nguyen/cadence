@@ -1,6 +1,6 @@
 /**
- * What she wants from strength (onboarding's strength step and Plan's Add strength). The backend checks the same values
- * (`STRENGTH_GOALS` in `backend/weekly_split.py`); change both together.
+ * What she wants from strength (onboarding's strength step, Plan's Add strength and Strength goal sheets). The backend
+ * checks the same values (`STRENGTH_GOALS` in `backend/weekly_split.py`); change both together.
  */
 export type StrengthGoal = 'running' | 'tone';
 

@@ -62,7 +62,7 @@ from backend.planned_workouts import (
 )
 from backend.secrets import fill_from_env, get_secrets
 from backend.strength_days import (
-    STRENGTH_SQL, copy_workouts_statement, needs_workout_where, plan_goal_sql, plan_session_seconds_sql,
+    STRENGTH_SQL, copy_workouts_statement, needs_workout_where, store_workout_statement,
     strength_day_insert, strength_sql,
 )
 from backend.weekly_split import (
@@ -424,7 +424,7 @@ def write_strength_workouts(database: Database, secrets: dict, user_id: str, pla
     every such day.
     A day keeps its old workout until a replacement is stored, and a reply for a length or goal the plan no longer has
     is dropped. Every call shares `budget_s`; none starts with under MIN_RETRY_S left. Prints each call's time.
-    Never raises: a failed focus leaves its days as they were (without exercises, or at the old length). Returns
+    Never raises: a failed focus leaves its days as they were (without exercises, or with their old workout). Returns
     whether every focus got its workout. Prints fixed text only."""
     # Imported here: strength_generation → exercise_catalog reads this module's settings file at import.
     from backend.strength_generation import build_strength_request, generate_strength_workout, to_speediance_plan
@@ -466,12 +466,9 @@ def write_strength_workouts(database: Database, secrets: dict, user_id: str, pla
                     if not result["ok"]:
                         failed[focus] = f"planner {result['status']}"
                         continue
-                    database.execute(  # only while the plan still has the length and goal asked for
-                        "UPDATE workouts SET steps_json = ?, planned_duration_seconds = ?, strength_goal = ?"
-                        f" WHERE {needs_sql} AND session_type = ? AND {plan_session_seconds_sql('workouts.plan_id')} = ?"
-                        f" AND {plan_goal_sql('workouts.plan_id')} = ?",
-                        (json.dumps(to_speediance_plan(result["workout"])), session_minutes * 60, strength_goal,
-                         *needs_args, focus, session_minutes * 60, strength_goal))
+                    database.execute(*store_workout_statement(
+                        plan_id, rewrite_from, focus, json.dumps(to_speediance_plan(result["workout"])),
+                        session_minutes, strength_goal))
                 except Exception as error:  # the type only: a message could quote her data
                     failed[focus] = type(error).__name__
     for focus, reason in sorted(failed.items()):

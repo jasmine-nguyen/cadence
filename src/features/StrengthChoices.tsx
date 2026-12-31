@@ -13,25 +13,17 @@ interface StrengthChoicesProps {
 }
 
 interface StrengthGoalChoiceProps {
-  runDays: number;
   goal: StrengthGoal;
   onGoal: (goal: StrengthGoal) => void;
-  /** The note that 4+ run days rarely leave room for a leg day (off on a plan whose days are already placed). */
-  showLegDayNote?: boolean;
 }
 
 /** Her strength goal's cards: onboarding, Add strength and Plan's Strength goal sheet. */
-export function StrengthGoalChoice({ runDays, goal, onGoal, showLegDayNote = true }: StrengthGoalChoiceProps) {
+export function StrengthGoalChoice({ goal, onGoal }: StrengthGoalChoiceProps) {
   return (
-    <View>
+    <>
       <FieldLabel label="What do you want from strength?" />
       <OptionCards options={STRENGTH_GOAL_CHOICES} value={goal} onChange={onGoal} />
-      {showLegDayNote && noRoomForLegDay(runDays) ? (
-        <Text variant="meta" weight="500" color="textSecondary" style={styles.note}>
-          {`With ${runDays} run days there's rarely room for a leg day, as legs rest the day before and after a run. Strength will be mostly upper body and core. For leg days, choose ${MAX_RUN_DAYS_WITH_LEGS} run days or fewer.`}
-        </Text>
-      ) : null}
-    </View>
+    </>
   );
 }
 
@@ -39,7 +31,14 @@ export function StrengthGoalChoice({ runDays, goal, onGoal, showLegDayNote = tru
 export function StrengthChoices({ runDays, goal, onGoal, sessionMinutes, onSessionMinutes }: StrengthChoicesProps) {
   return (
     <View style={styles.fields}>
-      <StrengthGoalChoice runDays={runDays} goal={goal} onGoal={onGoal} />
+      <View>
+        <StrengthGoalChoice goal={goal} onGoal={onGoal} />
+        {noRoomForLegDay(runDays) ? (
+          <Text variant="meta" weight="500" color="textSecondary" style={styles.note}>
+            {`With ${runDays} run days there's rarely room for a leg day, as legs rest the day before and after a run. Strength will be mostly upper body and core. For leg days, choose ${MAX_RUN_DAYS_WITH_LEGS} run days or fewer.`}
+          </Text>
+        ) : null}
+      </View>
       <View>
         <FieldLabel label="Session length" />
         <SegmentedControl

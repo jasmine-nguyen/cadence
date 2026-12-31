@@ -142,12 +142,12 @@ def _first_change_day(plan: dict, now: datetime) -> date:
 
 
 def _save_and_claim_fill(database: Database, user_id: str, plan_id: str, statements: list, first_day: date,
-                         now: datetime, limits_exempt: bool) -> tuple[dict, str]:
+                         now: datetime, limits_exempt: bool) -> tuple[bool, str]:
     """Save `statements` with, after them, every day that needs a workout copying one of the plan's length and goal
     when there is one (switching back to a length or goal needs no coach call), in one transaction (a failure saves
     nothing). Then whether any planned day of the plan (past ones too) still has no exercises, or an unsent one from
     first_day on was written for another length or goal: only then is a `strength_fill` place claimed, as only those
-    start the fill job. Returns ({needed}, the claim's id)."""
+    start the fill job. Returns (whether the job is needed, the claim's id)."""
     statements = [*statements, copy_workouts_statement(plan_id, first_day.isoformat())]
     needs_sql, needs_args = needs_workout_where(plan_id, first_day.isoformat())
     needed_sql = f"EXISTS (SELECT 1 FROM workouts WHERE {needs_sql})"
@@ -155,7 +155,7 @@ def _save_and_claim_fill(database: Database, user_id: str, plan_id: str, stateme
     [saved] = coach_limits.save_with_claim(
         database, statements, claim_id, user_id, "strength_fill", now, limits_exempt=limits_exempt,
         read=(f"SELECT {needed_sql} AS needed", needs_args), when_sql=needed_sql, when_args=needs_args)
-    return saved, claim_id
+    return bool(saved["needed"]), claim_id
 
 
 def change_strength_days(database: Database, user_id: str, strength_days: int, now: datetime,
@@ -169,11 +169,11 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, n
     `STRENGTH_GOALS`), `gym_not_connected` (strength days without a Speediance login; 0 is always allowed),
     `plan_building`, `check_in_running`, `pace_change_running`, or `plan_changed` (a run landed on a new day meanwhile).
     The app sets a goal here only with the plan's first strength days; a later one goes through `change_strength_goal`.
-    New days copy the plan's newest live workout of their focus at the plan's (new) length. Three database calls: the
-    plan with her time zone and its refusals, its runs and strength days, and the save (which also reads
+    New days copy the plan's newest live workout of their focus at the plan's (new) length and goal. Three database calls:
+    the plan with her time zone and its refusals, its runs and strength days, and the save (which also reads
     `fillNeeded`). Returns {planId, added, removed, weeksShort, firstDay, fillNeeded, sessionMinutes, lengthChanged}:
     `fillNeeded` while any planned day still has no exercises (a focus the plan has none for), or a day from firstDay
-    on not yet sent to the GM2 holds a workout for another length (it keeps it until
+    on not yet sent to the GM2 holds a workout for another length or goal (it keeps it until
     `plan_generation.fill_strength_days` rewrites it), and `claimId`: the place a change that needs the fill claims in
     the same batch unless she's exempt (`coach_limits`; release it if the fill can't start). Raises
     `coach_limits.LimitReached` (nothing saved) when a limit stops a change that needs the fill.
@@ -209,7 +209,7 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, n
     change = plan_strength_change(first_week, strength_days, first_day, last_day, runs, strength_rows, week_caps)
 
     created_at = utc_stamp(now)
-    # First, so the new days below copy only a workout written for the new length.
+    # First, so the new days below copy only a workout written for the new length and goal.
     saved_minutes = plan["strength_session_minutes"] if session_minutes is None else session_minutes
     statements = [("UPDATE plans SET strength_days_per_week = ?, strength_session_minutes = ?,"
                    " strength_goal = COALESCE(?, strength_goal) WHERE id = ?",
@@ -219,11 +219,12 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, n
     statements += [_strength_insert(user_id, plan["id"], item["date"], item["focus"], created_at)
                    for item in change["inserts"]]
     try:
-        saved, claim_id = _save_and_claim_fill(database, user_id, plan["id"], statements, first_day, now, limits_exempt)
+        fill_needed, claim_id = _save_and_claim_fill(database, user_id, plan["id"], statements, first_day, now,
+                                                     limits_exempt)
     except (sqlite3.IntegrityError, TursoSqlError):
         raise StrengthDaysError("plan_changed") from None
     return {"planId": plan["id"], "added": len(change["inserts"]), "removed": len(change["replaced_ids"]),
-            "weeksShort": change["weeks_short"], "firstDay": first_day.isoformat(), "fillNeeded": bool(saved["needed"]),
+            "weeksShort": change["weeks_short"], "firstDay": first_day.isoformat(), "fillNeeded": fill_needed,
             "sessionMinutes": saved_minutes, "lengthChanged": saved_minutes != plan["strength_session_minutes"],
             "claimId": claim_id}
 
@@ -243,8 +244,6 @@ def change_strength_goal(database: Database, user_id: str, strength_goal: str, n
     if strength_goal not in STRENGTH_GOALS:
         raise StrengthDaysError("bad_goal")
     plan = read_plan_state(database, user_id, now)
-    if plan is None:
-        raise StrengthDaysError("no_active_plan")
     if code := busy_plan_refusal(plan):
         raise StrengthDaysError(code)
     first_day = _first_change_day(plan, now)
@@ -252,14 +251,14 @@ def change_strength_goal(database: Database, user_id: str, strength_goal: str, n
     if strength_goal == plan["strength_goal"]:
         return {**reply, "changed": False, "fillNeeded": False, "claimId": None}
     statements = [
-        ("UPDATE plans SET strength_goal = ? WHERE id = ? AND user_id = ? AND status = 'active'",
-         (strength_goal, plan["id"], user_id)),
+        ("UPDATE plans SET strength_goal = ? WHERE id = ?", (strength_goal, plan["id"])),
         # Paused since the read: nothing is saved.
         fail_batch_unless_exists(user_id, plan["id"], "SELECT 1 FROM plans WHERE id = ? AND status = 'active'",
                                  (plan["id"],)),
     ]
     try:
-        saved, claim_id = _save_and_claim_fill(database, user_id, plan["id"], statements, first_day, now, limits_exempt)
+        fill_needed, claim_id = _save_and_claim_fill(database, user_id, plan["id"], statements, first_day, now,
+                                                     limits_exempt)
     except (sqlite3.IntegrityError, TursoSqlError):
         raise StrengthDaysError("no_active_plan") from None
-    return {**reply, "changed": True, "fillNeeded": bool(saved["needed"]), "claimId": claim_id}
+    return {**reply, "changed": True, "fillNeeded": fill_needed, "claimId": claim_id}

@@ -1107,14 +1107,12 @@ def _seed_shortlist(database, user_id):
     refresh_exercise_catalog(database, user_id, LIBRARY, OWNED, datetime.now(timezone.utc))
 
 
-def _strength_lengths(database, plan_id, with_goal=False):
-    """The plan's live strength days by date: (steps_json, the session length in minutes it was written for), and,
-    `with_goal`, the strength goal it was written for too."""
-    return {row["scheduled_date"]: (row["steps_json"], row["minutes"], *([row["strength_goal"]] if with_goal else []))
-            for row in database.execute(
+def _strength_written_for(database, plan_id):
+    """The plan's live strength days by date: (steps_json, and the session length in minutes and strength goal it was
+    written for)."""
+    return {row["scheduled_date"]: (row["steps_json"], row["minutes"], row["strength_goal"]) for row in database.execute(
         "SELECT scheduled_date, steps_json, planned_duration_seconds / 60 AS minutes, strength_goal FROM workouts"
-        " WHERE type = 'strength' AND plan_id = ?"
-        " AND status != 'replaced'", (plan_id,))}
+        " WHERE type = 'strength' AND plan_id = ? AND status != 'replaced'", (plan_id,))}
 
 
 def _strength_rows(database, user_id):
@@ -1282,8 +1280,8 @@ def test_a_plan_keeps_her_session_length_and_a_new_strength_day_gets_a_workout_w
     sent = sent_strength_request(call)
     assert sent["session_minutes"] == 20
     assert (sent["strength_goal"], sent["max_sets_per_muscle"]) == ("tone", 4), "her goal reaches the strength coach"
-    rows = _strength_lengths(database, plan_id)
-    assert rows["2026-11-24"] == (thirty_min_workout, 30)
+    rows = _strength_written_for(database, plan_id)
+    assert rows["2026-11-24"][:2] == (thirty_min_workout, 30)
     assert len(json.loads(rows["2026-11-28"][0])["exercises"][1]["sets"]) == 2
     assert rows["2026-11-28"][1] == 20
 
@@ -1324,7 +1322,7 @@ def test_fill_strength_days_rewrites_upcoming_unsent_days_written_for_another_le
     assert len(client.calls) == len(texts), backend_name  # one call for the one focus
     sent = sent_strength_request(client.calls[0])
     assert (sent["session_minutes"], sent["strength_goal"]) == (20, plan.get("strength_goal", "running"))
-    rows = _strength_lengths(database, plan_id, with_goal=True)
+    rows = _strength_written_for(database, plan_id)
     for kept in ("2026-11-24", "2026-11-26", "2026-11-27"):
         assert rows[kept] == (old, old_minutes, "running"), kept
     if written_for:
@@ -1366,9 +1364,9 @@ def test_fill_strength_days_rewrites_from_the_day_a_change_can_still_reach_and_n
 
     plan_generation.fill_strength_days(database, CREDS, plan_id, date(2026, 11, 24), client)
 
-    rows = _strength_lengths(database, plan_id)
-    assert {day for day, (_, minutes) in rows.items() if minutes == 20} == rewritten, backend_name
-    assert all(rows[day] == (old, 30) for day in rows.keys() - rewritten)
+    rows = _strength_written_for(database, plan_id)
+    assert {day for day, (_, minutes, _) in rows.items() if minutes == 20} == rewritten, backend_name
+    assert all(rows[day][:2] == (old, 30) for day in rows.keys() - rewritten)
 
 
 # [A3] She changes the length or goal again while the coach writes the first one: its late reply (for 20 min, or for
@@ -1395,7 +1393,7 @@ def test_fill_strength_days_drops_a_reply_for_a_length_or_goal_she_changed_while
     plan_generation.fill_strength_days(database, CREDS, plan_id, date(2026, 11, 24), client)
 
     assert len(client.calls) == 1
-    assert _strength_lengths(database, plan_id, with_goal=True)["2026-11-28"] == (old, 30, "running")
+    assert _strength_written_for(database, plan_id)["2026-11-28"] == (old, 30, "running")
 
 
 # [A7] A plan paused (or ended) before the fill job ran: nothing is asked or written.
@@ -1629,8 +1627,8 @@ def test_main_strength_only_rewrites_upcoming_days_written_for_another_length(
     assert plan_generation.main(["--strength-only"]) == 0, backend_name
 
     assert len(client.calls) == 1
-    rows = _strength_lengths(database, plan_id)
-    assert rows["2026-11-24"] == (old, 30)
+    rows = _strength_written_for(database, plan_id)
+    assert rows["2026-11-24"][:2] == (old, 30)
     assert rows["2026-11-28"][1] == 20 and rows["2026-11-28"][0] != old
 
 

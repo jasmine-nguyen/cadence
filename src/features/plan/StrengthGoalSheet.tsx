@@ -9,7 +9,6 @@ import { alpha, colors } from '@/theme';
 
 interface StrengthGoalSheetProps {
   visible: boolean;
-  runDays: number;
   /** Her plan's saved goal. */
   goal: StrengthGoal;
   onDismiss: () => void;
@@ -18,7 +17,7 @@ interface StrengthGoalSheetProps {
 }
 
 /** Plan's Strength goal sheet, for a plan with strength days: shows her goal and changes only that. */
-export function StrengthGoalSheet({ visible, runDays, goal, onDismiss, onSave }: StrengthGoalSheetProps) {
+export function StrengthGoalSheet({ visible, goal, onDismiss, onSave }: StrengthGoalSheetProps) {
   const [picked, setPicked] = useState(goal);
 
   useEffect(() => {
@@ -40,7 +39,7 @@ export function StrengthGoalSheet({ visible, runDays, goal, onDismiss, onSave }:
       />
       <Text variant="body" weight="600" style={styles.now}>{`Now: ${strengthGoalTitle(goal)}`}</Text>
       <View style={styles.field}>
-        <StrengthGoalChoice runDays={runDays} goal={picked} onGoal={setPicked} showLegDayNote={false} />
+        <StrengthGoalChoice goal={picked} onGoal={setPicked} />
       </View>
       <Button label="Save goal" onPress={save} disabled={picked === goal} full />
       <SheetDismiss onPress={onDismiss} />

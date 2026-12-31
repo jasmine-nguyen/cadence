@@ -32,7 +32,6 @@ from backend.plan_pause import PlanPauseError, earliest_change_day, nightly_chec
 from backend.plan_validation import PROGRESSIONS, valid_run_cap
 from backend.today_summary import build_today
 from backend.user_time_zone import local_today
-from backend.weekly_split import STRENGTH_GOALS
 from backend.workout_detail import build_strength_detail, build_workout, mark_workout_done, skip_workout
 from backend.workout_steps import valid_heart_rate_pair
 
@@ -399,9 +398,9 @@ def post_plan_strength_days(database: Database, request: Request) -> Response:
     `strengthDaysPerWeek`, `strengthSessionMinutes` and `strengthChange` {added, removed, weeksShort, firstDay,
     lengthChanged, exercisesPending}.
 
-    New days copy the plan's workout of their kind at its length; a kind the plan has none for, and upcoming unsent
-    days written for another length, get their exercises from the plan-build Lambda (`exercisesPending`; until then a
-    day keeps its old workout); if it can't start, `--strength-only` writes them. Refused with 409 and a `code`
+    New days copy the plan's workout of their kind at its length and goal; a kind the plan has none for, and upcoming
+    unsent days written for another length or goal, get their exercises from the plan-build Lambda (`exercisesPending`;
+    until then a day keeps its old workout); if it can't start, `--strength-only` writes them. Refused with 409 and a `code`
     (nothing saved; `gym_not_connected`: strength days without a Speediance login); errors never echo the input.
     """
     body = request.body
@@ -446,12 +445,12 @@ def post_plan_strength_goal(database: Database, request: Request) -> Response:
     (they keep their workouts; `--strength-only` writes them). Refused with 409 and a `code` (nothing saved); errors
     never echo the input."""
     goal = request.body.get("strengthGoal") if isinstance(request.body, dict) else None
-    if goal not in STRENGTH_GOALS:
-        return Response(400, {"error": "bad strength goal"})
     try:
         change = strength_schedule.change_strength_goal(database, request.user_id, goal, datetime.now(timezone.utc),
                                                         limits_exempt=request.limits_exempt)
     except strength_schedule.StrengthDaysError as error:
+        if error.code == "bad_goal":
+            return Response(400, {"error": "bad strength goal"})
         return Response(409, {"error": "can't change strength goal", "code": error.code})
     needed = change["fillNeeded"]
     pending = needed and _start_strength_fill_or_release(database, request, change["planId"], change["claimId"])
