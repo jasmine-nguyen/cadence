@@ -12,7 +12,7 @@ import { RunFeelGuidance } from '@/features/workout/RunFeelGuidance';
 import { SkipSheet } from '@/features/workout/SkipSheet';
 import { useSkip } from '@/features/workout/useSkip';
 import { WatchGuidance } from '@/features/workout/WatchGuidance';
-import { isGone, WorkoutListHeading, WorkoutPage, WorkoutPageLoading } from '@/features/workout/WorkoutPage';
+import { isGone, WorkoutListHeading, WorkoutPage, WorkoutPageLoading, WorkoutWhy } from '@/features/workout/WorkoutPage';
 import { WorkoutView, workoutViewFromReply, workoutViewFromSeed } from '@/features/workout/workoutView';
 import { useWeather } from '@/features/useWeather';
 import { useStore } from '@/state/store';
@@ -74,6 +74,8 @@ function WorkoutScreen({
       onReloadFailed={onReloadFailed}
       sheet={<SkipSheet skip={skip} watchNote={view.skipWatchNote} />}
     >
+      <WorkoutWhy label="Why today" why={view.why} />
+
       {view.weather ? (
         <View style={styles.weatherCard}>
           <View style={styles.weatherTile}>

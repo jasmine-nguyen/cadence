@@ -548,6 +548,16 @@ and the night still reports the earlier one.
   `run_nightly: eased N run(s) to easy runs` (`would ease` in a practice run). Today's missed or skipped run is then
   let go (a move never shares a night with an ease or hold, nor happens while something hurts). The Sunday coach still
   sees the eased week; after a skip, pain or a long break's ease it gets `eased_until` and its reply must keep those days easy.
+- **Why a run was eased (the app only):** each eased copy also saves the reasons that eased it in
+  `workouts.ease_reasons` (migration 0041, in the same save): JSON `{from, shortened_only, reasons}`, `from` its old
+  session type, each reason `{reason, until}` in the order `cycle` (plus `expected_on`, `on_period`), `recovery`,
+  `skip`, `pain`, `break`. `GET /today`'s workout `why` and `GET /workouts/{id}`'s `why` word them
+  (`backend/ease_explanations.py`, one sentence each, all of them, while the run is planned or done), e.g. `Your
+  period is expected around 20 Nov, so hard runs are easy until 21 Nov.`, `Your recovery has been low, so hard and
+  long runs are easy until 27 Nov.`, `You skipped a run as not up to it or injured, …`, `You said something hurts,
+  …`, `You're back after a long break, so this first week back is gentler.` A run eased before this, a run held
+  only (no reasons), or an eased run later moved or copied by the coach keeps its WHY TODAY line. Health data: only
+  to her own login, never printed, logged, sent to the coach or put in a push.
 - **Off-plan runs (plain code, no Claude):** a plan run done only partly changes nothing. After an unplanned run,
   the night weighs the plan week's running (whole running minutes, walks left out): its planned level is
   `week_level`'s running total (every plan run at its planned length, missed and skipped ones too, a moved run
@@ -1036,7 +1046,8 @@ week: {number, total} (null for an added run), canSkip, blocks}`; a replaced, un
 stray run's done one-off, is 404. `blocks` are rebuilt from
 `steps_json`, the steps sent to COROS (`step_blocks` in `workout_steps.py`): one per top-level step or repeat
 group, an opening and closing single walk as `warmup` / `cooldown`. `canSkip` = planned, today or later, active
-plan (or an added run). A strength day's id replies with that day instead: the strength day as on `GET /plan`, plus
+plan (or an added run). `why` is its WHY TODAY line, or why the nightly check eased it (**Why a run was eased**).
+A strength day's id replies with that day instead: the strength day as on `GET /plan`, plus
 `{date, week, minutes, why, canSkip, canMarkDone}` (`minutes` the session's length, `why` its WHY TODAY line,
 `canMarkDone` today and the last 7 days).
 

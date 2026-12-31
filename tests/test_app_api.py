@@ -17,8 +17,11 @@ import pytest
 
 from backend import app_api, coach_limits, db, plan_generation_runs, workout_detail
 from backend.account_logins import user_credentials
+from backend.coros_client import MELBOURNE
+from backend.nightly_plan_changes import apply_nightly_plan_changes
 from backend.app_api import Response, handle_request
 from backend.user_time_zone import utc_stamp
+from backend.workout_comparison import DayComparison
 from backend.workout_steps import coros_steps, easy_distance_steps, read_heart_rate
 from tests.support.account_logins import KEY_SECRETS, STORED_COROS, STORED_SPEEDIANCE, TEST_CREDS_KEY, store_login
 from tests.support.account_logins import STORED_LOGIN_KEYS, store_logins_from
@@ -29,7 +32,9 @@ from tests.support.core_rows import planned_dates, save_adjustment, seed_user_wi
 from tests.support.core_rows import JAS_BANDS, set_heart_rate, set_timezone, user_row, watch_walk_row, workout_row
 from tests.support.database import CountingDatabase
 from tests.support.fake_open_meteo import open_meteo_hours
+from tests.support.fake_coros_api import INTERVALS_30, timed_run
 from tests.support.frozen_clock import frozen_datetime
+from tests.support.health_summaries import POOR_RECOVERY
 from tests.support.login_claims import login_claims
 from tests.support.plan_goals import ONBOARDING_BODY, ONBOARDING_BODY_WITH_STRENGTH, onboarding_body
 from tests.support.strength_replies import sample_strength_workout
@@ -904,6 +909,32 @@ def _workout(database, sub, workout_id):
     return handle_request(database, "GET", f"/workouts/{workout_id}", _claims(sub), None, INVITED)
 
 
+def test_an_eased_run_says_why_on_today_and_its_run_page_and_an_older_eased_run_keeps_its_line(
+    backend_db, monkeypatch
+):
+    # The night of Tue 24 Nov eases Wed 25 Nov's intervals on poor recovery (to Fri 27 Nov). On Wed morning Today and
+    # the run page give the reason in plain words; a run eased before reasons were saved keeps its neutral line.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 20, 0, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([
+        plan_row(plan_id, sub),
+        workout_row(sub, plan_id, **dict(INTERVALS_30, day="2026-11-25", workout_id="intervals")),
+        workout_row(sub, plan_id, **dict(timed_run("Easy run", "easy_run", 30), day="2026-12-02",
+                                         workout_id="eased-before", why_today="Eased to an easy run tonight.")),
+    ])
+    outcome = apply_nightly_plan_changes(database, sub, date(2026, 11, 24), DayComparison([], []), [],
+                                         POOR_RECOVERY, None, datetime(2026, 11, 24, 22, tzinfo=MELBOURNE),
+                                         missed_run=False)
+    assert outcome.changes == 1, outcome.lines
+    reason = "Your recovery has been low, so hard and long runs are easy until 27 Nov."
+
+    workout = _today(database, sub)["workout"]
+    assert (workout["date"], workout["sessionType"], workout["why"]) == ("2026-11-25", "easy_run", reason)
+    assert _workout(database, sub, workout["id"]).body["why"] == reason
+    assert _workout(database, sub, "eased-before").body["why"] == "Eased to an easy run tonight."
+
+
 def test_a_planned_run_opens_with_its_plan_week_date_minutes_and_the_watchs_own_steps_as_blocks(
     backend_db, monkeypatch
 ):
@@ -946,6 +977,7 @@ def test_a_planned_run_opens_with_its_plan_week_date_minutes_and_the_watchs_own_
         "onWatchToday": False,
         "blocks": _WALK_RUN_DISPLAY,
         "easySession": True,
+        "why": None,
     })
 
     for workout_id, status, skip_reason in [

@@ -365,7 +365,7 @@ _MOVED_COPY_SQL = (
 _SCREEN_ROWS_SQL = (
     "SELECT w.id, w.scheduled_date, w.type, w.title, w.steps_json, w.planned_duration_seconds, w.planned_distance_km,"
     " w.status, w.session_type, w.why_today, a.reason AS adjustment_reason, w.actual_duration_seconds, w.actual_distance_km,"
-    " w.effort_rating{moved_copy}"
+    " w.effort_rating, w.ease_reasons{moved_copy}"
     " FROM {table} w LEFT JOIN adjustments a ON a.id = w.adjustment_id"
     " WHERE w.user_id = ? AND {owner} AND w.scheduled_date BETWEEN ? AND ? AND w.status IN ({statuses})"
     " ORDER BY w.scheduled_date, w.created_at, w.id"
@@ -633,7 +633,7 @@ def save_replaced_rows(database: Database, rows: list[dict], user_id: str, plan_
                        guards: tuple[tuple[str, tuple], ...] = ()) -> bool:
     """Replace each planned run in `rows` by its changed row (same id, same day, its own `why_today`) under one new
     adjustment, all or nothing (`replace_all_or_fail`, `save_app_change`): whether it saved. `guards` run first in
-    the batch (e.g. `nightly_not_adjusted_guard`)."""
+    the batch (e.g. `nightly_not_adjusted_guard`). A row's `ease_reasons` (an eased run's) is saved on its copy."""
     adjustment_id = str(uuid.uuid4())
     days = {row["id"]: row["scheduled_date"] for row in rows}
     statements = [
@@ -641,6 +641,9 @@ def save_replaced_rows(database: Database, rows: list[dict], user_id: str, plan_
         *replace_all_or_fail(list(days), adjustment_id, user_id, plan_id, kind, reason, created_at, source=source),
         *[guarded_copy_insert(row, user_id, plan_id, adjustment_id, row["scheduled_date"], row["why_today"],
                               created_at) for row in rows],
+        *[("UPDATE workouts SET ease_reasons = ? WHERE adjustment_id = ? AND scheduled_date = ? AND user_id = ?"
+           " AND type = 'run' AND status = 'planned'", (row["ease_reasons"], adjustment_id, row["scheduled_date"],
+                                                         user_id)) for row in rows if row.get("ease_reasons")],
     ]
     return save_app_change(database, statements, adjustment_id, days)
 

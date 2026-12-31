@@ -367,3 +367,31 @@ def test_an_unplanned_run_past_the_whole_weeks_level_keeps_every_run_ahead_at_it
                             " WHERE plan_id = ? AND status = 'planned' ORDER BY scheduled_date", (plan_id,))
     assert [row["scheduled_date"] for row in live] == [melbourne_day(2), melbourne_day(4)]
     assert all(0 < whole_minutes(row).running < 30 for row in live)
+
+
+def test_an_eased_night_saves_each_eased_runs_reasons_for_the_app_and_none_on_runs_it_left_alone(backend_db):
+    # Wed 18 Nov 2026, 22:00: poor recovery and her cycle (period expected in 2 days, Fri 20 Nov) both ease
+    # tomorrow's intervals, to Sat 21 Nov. The eased copy keeps both reasons, her cycle first; the easy run in the
+    # window isn't eased, so it has none. WHY TODAY stays neutral.
+    from backend.ease_explanations import ease_explanation
+
+    database, backend_name, _, _ = backend_db
+    night, now = date(2026, 11, 18), datetime(2026, 11, 18, 22, tzinfo=MELBOURNE)
+    user_id, plan_id = seed_user_with_plan(
+        database, dict(INTERVALS_30, day="2026-11-19", workout_id="intervals"),
+        dict(timed_run("Easy run", "easy_run", 30), day="2026-11-20", workout_id="easy"), start_date="2026-11-16")
+
+    outcome = apply_nightly_plan_changes(database, user_id, night, DayComparison([], []), [], POOR_RECOVERY,
+                                         LUTEAL_CYCLE, now, missed_run=False)
+
+    assert outcome.changes == 1, (backend_name, outcome.lines)
+    rows = {row["scheduled_date"]: row for row in database.execute(
+        "SELECT scheduled_date, session_type, why_today, ease_reasons FROM workouts"
+        " WHERE plan_id = ? AND status = 'planned'", (plan_id,))}
+    eased = rows["2026-11-19"]
+    assert (eased["session_type"], eased["why_today"]) == ("easy_run", "Eased to an easy run tonight.")
+    assert ease_explanation(eased["ease_reasons"]) == (
+        "Your period is expected around 20 Nov, so hard runs are easy until 21 Nov."
+        " Your recovery has been low, so hard and long runs are easy until 21 Nov.")
+    assert rows["2026-11-20"]["ease_reasons"] is None
+    assert ease_explanation(None) is None

@@ -10,6 +10,7 @@ from datetime import date, datetime, timedelta
 
 from backend.check_in import check_in_state
 from backend.db import Database
+from backend.ease_explanations import eased_why
 from backend.ease_offer import ease_offer_due
 from backend.planned_workouts import (
     DONE_STATUS,
@@ -58,12 +59,17 @@ def _workout(rows: list[dict], ad_hoc_rows: list[dict], steps: dict) -> dict | N
         "date": row["scheduled_date"],
         "minutes": _minutes(planned_minutes(row, steps[row["id"]])),
         "distanceKm": row["planned_distance_km"],
-        "why": row["why_today"] or row["adjustment_reason"],
+        "why": _why(row),
         "status": reply_status(row["status"]),
         "blocks": display_blocks(steps[row["id"]]) if row["status"] == PLANNED_STATUS else [],
         "easySession": row["session_type"] in EASY_SESSION_TYPES,
     }
     return {**workout, "adHoc": True} if ad_hoc else workout
+
+
+def _why(row: dict) -> str | None:
+    """Its WHY TODAY: why the nightly check eased it (`eased_why`), else its saved line, else its adjustment's reason."""
+    return eased_why(row) or row["why_today"] or row["adjustment_reason"]
 
 
 def _result(row: dict) -> dict:

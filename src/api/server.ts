@@ -421,6 +421,8 @@ export interface WorkoutDetailReply {
   blocks: WorkoutStepBlock[];
   /** Run easy all through (easy, walk-run, long easy): it gets the how-it-should-feel tips. Missing on older servers. */
   easySession?: boolean;
+  /** Its WHY TODAY line: why the nightly check eased it, else its saved line. Missing on older servers. */
+  why?: string | null;
 }
 
 export function fetchWorkout(id: string): Promise<WorkoutDetailReply> {
