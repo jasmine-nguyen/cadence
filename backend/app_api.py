@@ -26,6 +26,7 @@ from backend.ad_hoc_runs import add_ad_hoc_run
 from backend.db import Database, TursoSqlError
 from backend.distance_units import read_units
 from backend.insights_summary import build_insights
+from backend.strength_progress import read_exercise_history
 from backend.iso_dates import parse_iso_date
 from backend.plan_overview import build_plan_overview, read_coach_state
 from backend.plan_pause import PlanPauseError, earliest_change_day, nightly_check_done, pause_plan, resume_plan
@@ -248,6 +249,15 @@ def get_activity(database: Database, request: Request) -> Response:
         database, request.user_id, request.path_params["id"], read_units(database, request.user_id)
     )
     return Response(200, activity) if activity else Response(404, {"error": "not found"})
+
+
+def get_strength_exercise(database: Database, request: Request) -> Response:
+    """One exercise's history for its page, from her own saved GM2 sets only. An id that isn't a positive whole
+    number, or an exercise she has never done (another person's included), is 404, never echoed."""
+    raw = request.path_params["id"]
+    exercise_id = int(raw) if raw.isascii() and raw.isdigit() else 0
+    history = read_exercise_history(database, request.user_id, exercise_id) if exercise_id > 0 else None
+    return Response(200, history) if history else Response(404, {"error": "not found"})
 
 
 def _user_today(database: Database, user_id: str) -> date:
@@ -932,6 +942,7 @@ ROUTES: dict[str, Handler] = {
     "GET /activities/{id}": get_activity,
     "GET /today": get_today,
     "GET /insights": get_insights,
+    "GET /strength/exercises/{id}": get_strength_exercise,
     "POST /workouts": post_workout,
     "GET /workouts/{id}": get_workout,
     "GET /weather/{date}": get_weather,

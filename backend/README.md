@@ -1135,6 +1135,11 @@ A gain compares an exercise's first session with her best set since (`strength_r
 more reps), same exercise id only, once it has 3 sessions with counted reps; `sessionsNeeded` is how many more the
 closest exercise needs. Top 3 by weight rise share, then reps rise share (bodyweight: reps only).
 
+**`GET /strength/exercises/{id}`** (`strength_progress.read_exercise_history`, read-only): one exercise's history
+from her own saved sets, `{id, title, best, points, recent, sessionsNeeded}` (each counted session's best oldest
+first; her last 5 sessions newest first, `reps` null when not counted), in kg. An id that isn't a positive whole
+number, or one she has never done, is 404 `not found`, never echoed.
+
 **`GET /plan`** (`backend/plan_overview.py`) reads only, for today in her time zone like `GET /today`.
 
 - No active or paused plan: `{"state": "none"}`.

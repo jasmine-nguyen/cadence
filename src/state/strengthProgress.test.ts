@@ -1,4 +1,4 @@
-import { chartBars, gainLine, needsLine, noGainLine, strengthHeadline } from '@/state/strengthProgress';
+import { chartBars, gainLine, historyBars, needsLine, noGainLine, strengthHeadline } from '@/state/strengthProgress';
 
 describe('strength progress text', () => {
   it('writes a gain as a weight rise, a reps rise at the same weight, or a bodyweight reps rise, in kg', () => {
@@ -50,5 +50,15 @@ describe('strength progress text', () => {
 
     const empty = chartBars([{ month: '2026-12', volumeKg: 0, sessions: 0 }], 'months');
     expect(empty.map((bar) => bar.height)).toEqual([0]);
+  });
+
+  it("charts an exercise's latest 8 sessions by weight, or by reps when it's bodyweight", () => {
+    const weighted = Array.from({ length: 9 }, (_, i) => ({ date: `2026-11-${10 + i}`, weightKg: i + 1, reps: 10 }));
+    const bars = historyBars(weighted);
+    expect(bars.map((bar) => bar.height)).toEqual([2, 3, 4, 5, 6, 7, 8, 9].map((kg) => kg / 9));
+    expect([bars[0].label, bars[0].caption, bars[7].caption]).toEqual(['11 Nov', '2 kg × 10', '9 kg × 10']);
+
+    const plank = historyBars([{ date: '2026-11-02', weightKg: 0, reps: 10 }, { date: '2026-11-09', weightKg: 0, reps: 1 }]);
+    expect(plank.map((bar) => [bar.height, bar.caption])).toEqual([[1, '10 reps'], [0.1, '1 rep']]);
   });
 });

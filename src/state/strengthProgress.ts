@@ -51,6 +51,30 @@ const PERIOD_LABELS: Record<'weeks' | 'months', (period: ChartPeriod) => string>
   months: (period) => ('month' in period ? MONTHS[Number(period.month.slice(5, 7)) - 1] : ''),
 };
 
+/** "Best set: 6 kg × 10"; bodyweight: "Best set: 14 reps". */
+export function bestSetLine(best: { weightKg: number; reps: number }): string {
+  return `Best set: ${best.weightKg ? `${best.weightKg} kg × ${best.reps}` : `${best.reps} reps`}`;
+}
+
+/** The exercise page's chart shows this many of her latest sessions. */
+export const HISTORY_BARS = 8;
+
+/**
+ * The exercise page's chart: each of her latest sessions' best set, oldest first, as a bar of its weight (of the
+ * heaviest shown) with the date and the set under it; a bodyweight exercise's bars are its reps.
+ */
+export function historyBars(points: { date: string; weightKg: number; reps: number }[]): ChartBar[] {
+  const shown = points.slice(-HISTORY_BARS);
+  const byWeight = shown.some((point) => point.weightKg > 0);
+  const value = (point: (typeof shown)[number]) => (byWeight ? point.weightKg : point.reps);
+  const max = Math.max(0, ...shown.map(value));
+  return shown.map((point) => ({
+    height: max > 0 ? value(point) / max : 0,
+    label: dayMonth(point.date),
+    caption: byWeight && point.weightKg ? `${point.weightKg} kg × ${point.reps}` : plural(point.reps, 'rep'),
+  }));
+}
+
 export function chartBars(periods: ChartPeriod[], kind: 'weeks' | 'months'): ChartBar[] {
   const max = Math.max(0, ...periods.map((period) => period.volumeKg));
   return periods.map((period) => ({

@@ -38,7 +38,7 @@ from tests.support.health_summaries import POOR_RECOVERY
 from tests.support.login_claims import login_claims
 from tests.support.plan_goals import ONBOARDING_BODY, ONBOARDING_BODY_WITH_STRENGTH, onboarding_body
 from tests.support.strength_replies import sample_strength_workout
-from tests.support.strength_sets import save_sets
+from tests.support.strength_sets import save_session, save_sets
 
 JAS_EMAIL = "jas@example.test"
 INVITED = frozenset({JAS_EMAIL})
@@ -2310,6 +2310,43 @@ def test_a_strength_day_opens_with_its_exercises_and_says_what_she_can_still_do(
     # Paused: the day is on hold and neither can be done.
     database.execute("UPDATE plans SET status = 'paused', paused_on = '2026-11-25' WHERE id = ?", (plan_id,))
     assert offers("today") == ("onhold", False, False)
+
+
+def test_an_exercises_page_shows_her_own_history_of_it_and_any_other_exercise_or_id_is_not_found(
+    backend_db, monkeypatch
+):
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 3, 1, 0, tzinfo=timezone.utc))
+    plan_id, stranger_plan = new_id(), new_id()
+    database.batch([plan_row(plan_id, sub, strength_days_per_week=2), user_row("someone-else"),
+                    plan_row(stranger_plan, "someone-else")])
+    # Her two Seated Row sessions (an uncounted warm-up set in the second), and someone else's heavier ones.
+    first = save_session(database, sub, plan_id, "2026-11-23", [(0, 0, 202, "Seated Row", 10, 10, 4, 40)], 40)
+    second = save_session(database, sub, plan_id, "2026-11-30", [
+        (0, 0, 202, "Seated Row", 10, None, 0, 0), (0, 1, 202, "Seated Row", 10, 12, 5, 60)], 60)
+    save_session(database, "someone-else", stranger_plan, "2026-11-30", [(0, 0, 202, "Seated Row", 10, 10, 30, 300)])
+    save_session(database, "someone-else", stranger_plan, "2026-11-29", [(0, 0, 777, "Cable Fly", 10, 10, 9, 90)])
+
+    def exercise(exercise_id):
+        return handle_request(database, "GET", f"/strength/exercises/{exercise_id}", _claims(sub), None, INVITED)
+
+    reply = exercise(202)
+    assert reply.status == 200
+    assert reply.body == {
+        "id": 202, "title": "Seated Row",
+        "best": {"weightKg": 5, "reps": 12, "date": "2026-11-30"},
+        "points": [{"date": "2026-11-23", "weightKg": 4, "reps": 10}, {"date": "2026-11-30", "weightKg": 5, "reps": 12}],
+        "recent": [
+            {"workoutId": second, "date": "2026-11-30",
+             "sets": [{"reps": None, "weightKg": 0}, {"reps": 12, "weightKg": 5}]},
+            {"workoutId": first, "date": "2026-11-23", "sets": [{"reps": 10, "weightKg": 4}]},
+        ],
+        "sessionsNeeded": 1,
+    }
+    # Someone else's exercise, one she's never done and ids that aren't a positive whole number: not found, unechoed.
+    for exercise_id in (777, 999, "abc", 0, -202, "2.5"):
+        missing = exercise(exercise_id)
+        assert (missing.status, missing.body) == (404, {"error": "not found"}), exercise_id
 
 
 def _mark_done(database, sub, workout_id):

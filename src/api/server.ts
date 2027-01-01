@@ -489,6 +489,25 @@ export function fetchStrengthDay(id: string): Promise<StrengthDetailReply> {
   return serverFetch<StrengthDetailReply>(`/workouts/${encodeURIComponent(id)}`);
 }
 
+/** `GET /strength/exercises/{id}`: one exercise's history from her saved GM2 sets, in kg (weight 0: bodyweight). */
+export interface ExerciseHistoryReply {
+  id: number;
+  title: string;
+  /** Her best set (heaviest, then most reps); null while no set has counted reps. */
+  best: { weightKg: number; reps: number; date: string } | null;
+  /** Each session's best set, oldest first (sessions with counted reps only). */
+  points: { date: string; weightKg: number; reps: number }[];
+  /** Her last few sessions, newest first; `reps` null: the machine didn't count them. */
+  recent: { workoutId: string; date: string; sets: { reps: number | null; weightKg: number }[] }[];
+  /** More sessions before a gain can show; 0 once she has enough. */
+  sessionsNeeded: number;
+}
+
+/** A 404 when she has never done it. */
+export function fetchExerciseHistory(id: string): Promise<ExerciseHistoryReply> {
+  return serverFetch<ExerciseHistoryReply>(`/strength/exercises/${encodeURIComponent(id)}`);
+}
+
 export type WeatherCondition = 'clear' | 'partly-cloudy' | 'cloudy' | 'fog' | 'drizzle' | 'rain' | 'snow' | 'storm';
 
 /** The Melbourne forecast at her planned run time (her reminder time, else 6pm). */
