@@ -162,9 +162,11 @@ export function isGone(error: unknown): boolean {
 export function WorkoutPageLoading({
   result: { error, reload },
   goneTitle,
+  goneMessage = 'Go back to see your plan.',
 }: {
   result: { error: Error | null; reload: () => void };
   goneTitle: string;
+  goneMessage?: string;
 }) {
   const paddingTop = useHeaderTopPadding(8);
   return (
@@ -175,7 +177,7 @@ export function WorkoutPageLoading({
       <ServerLoadState
         state={isGone(error) ? 'empty' : error ? 'error' : 'loading'}
         onRetry={reload}
-        empty={{ title: goneTitle, message: 'Go back to see your plan.', titleVariant: 'h2' }}
+        empty={{ title: goneTitle, message: goneMessage, titleVariant: 'h2' }}
       />
     </View>
   );

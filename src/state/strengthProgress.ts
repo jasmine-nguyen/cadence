@@ -20,7 +20,7 @@ export function gainLine(gain: StrengthGain): string {
 
 /** What the card still needs before a gain can show. */
 export function needsLine(sessionsNeeded: number): string {
-  return `Progress shows after ${sessionsNeeded} more ${sessionsNeeded === 1 ? 'session' : 'sessions'} of the same exercise`;
+  return `Progress shows after ${plural(sessionsNeeded, 'more session')} of the same exercise`;
 }
 
 /** Enough sessions, nothing above her first yet: never a failure. */

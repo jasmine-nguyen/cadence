@@ -26,11 +26,11 @@ from backend.ad_hoc_runs import add_ad_hoc_run
 from backend.db import Database, TursoSqlError
 from backend.distance_units import read_units
 from backend.insights_summary import build_insights
-from backend.strength_progress import read_exercise_history
 from backend.iso_dates import parse_iso_date
 from backend.plan_overview import build_plan_overview, read_coach_state
 from backend.plan_pause import PlanPauseError, earliest_change_day, nightly_check_done, pause_plan, resume_plan
 from backend.plan_validation import PROGRESSIONS, valid_run_cap
+from backend.strength_progress import read_exercise_history
 from backend.today_summary import build_today
 from backend.user_time_zone import local_today
 from backend.workout_detail import build_strength_detail, build_workout, mark_workout_done, skip_workout

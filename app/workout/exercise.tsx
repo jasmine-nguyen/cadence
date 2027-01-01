@@ -24,7 +24,13 @@ export default function ExerciseHistory() {
   const { data, error, reload } = result;
 
   if (!data || isGone(error)) {
-    return <WorkoutPageLoading result={result} goneTitle="No sessions of this exercise yet" />;
+    return (
+      <WorkoutPageLoading
+        result={result}
+        goneTitle="No sessions of this exercise yet"
+        goneMessage="Its history shows after your next session of it."
+      />
+    );
   }
 
   const bars = historyBars(data.points);
