@@ -154,12 +154,11 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
         for line in mark_done_from_machine(database, creds, user_id, today, dry_run=practice):
             print(line)  # counts only; reads the GM2 only after a sent workout for today or yesterday
         # Before tomorrow's GM2 send, so the next session can use them. Counts only; never fails the night.
-        saved_sessions: list[str] = []
-        for line in save_strength_results(database, creds, user_id, today, dry_run=practice,
-                                          saved_ids=saved_sessions):
+        strength = save_strength_results(database, creds, user_id, today, dry_run=practice)
+        for line in strength.lines:
             print(line)
         # Even with no session saved tonight: a hand-marked day can reach a milestone or a streak. Never raises.
-        for line in save_new_achievements(database, user_id, today, saved_sessions, dry_run=practice):
+        for line in save_new_achievements(database, user_id, today, strength.workout_ids, dry_run=practice):
             print(line)  # a count only
         missed = sum(o.status == "missed" for o in comparison.outcomes)
         runs, walks = len(comparison.unplanned_runs), len(comparison.walks)
