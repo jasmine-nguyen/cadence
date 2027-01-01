@@ -583,3 +583,15 @@ From the Mac, with AWS credentials. Never print a value.
 5. [ ] **That night.** The 22:00 night runs normally (`nightly run [xxxxxxxx]: ok · …`).
 6. [ ] **CloudTrail.** Event history for `GetParameters` shows each Lambda reading only its own `/cadence/prod/<KEY>` names.
 7. [ ] **Then.** File (or run) the follow-up card: delete `/cadence/prod` and remove `ReadCadenceParameter` from the release role.
+
+## Strength progress in Insights (CAD-182)
+
+In the Simulator or on her phone, with her real GM2 sessions saved.
+
+1. [ ] **Locked.** With no saved GM2 session, Insights shows Strength locked: "Shows after your first strength session on the Gym Monster".
+2. [ ] **Not enough yet.** With 1 or 2 sessions, the card shows this week's sessions and kg and "Progress shows after N more sessions of the same exercise".
+3. [ ] **Weeks and Months.** The switch changes the bars between 8 weeks and 6 months, each with its sessions under it ("—" with none).
+4. [ ] **A gain.** From 3 sessions of an exercise with a higher best, the gain reads like "Seated Row: 4 → 6 kg in 8 weeks"; a tap opens its page.
+5. [ ] **From the strength page.** A done strength day's exercise (with a chevron) opens its page; a planned day's exercises aren't tappable.
+6. [ ] **The exercise page.** Title, "Best set", "Weight and reps over time" bars with date and set under each, and the last sessions; uncounted reps read "Bodyweight · not counted", never 0. No "per hand", no body weight or size.
+7. [ ] **iPhone Duo.** Both the card and the exercise page fit the outer screen and sit in a centred column on the inner one.

@@ -30,6 +30,7 @@ from backend.iso_dates import parse_iso_date
 from backend.plan_overview import build_plan_overview, read_coach_state
 from backend.plan_pause import PlanPauseError, earliest_change_day, nightly_check_done, pause_plan, resume_plan
 from backend.plan_validation import PROGRESSIONS, valid_run_cap
+from backend.strength_progress import read_exercise_history
 from backend.today_summary import build_today
 from backend.user_time_zone import local_today
 from backend.workout_detail import build_strength_detail, build_workout, mark_workout_done, skip_workout
@@ -248,6 +249,16 @@ def get_activity(database: Database, request: Request) -> Response:
         database, request.user_id, request.path_params["id"], read_units(database, request.user_id)
     )
     return Response(200, activity) if activity else Response(404, {"error": "not found"})
+
+
+def get_strength_exercise(database: Database, request: Request) -> Response:
+    """One exercise's history for its page, from her own saved GM2 sets only. An id that isn't a positive whole
+    number, or an exercise she has never done (another person's included), is 404, never echoed."""
+    raw = request.path_params["id"]
+    exercise_id = int(raw) if raw.isascii() and raw.isdigit() else 0
+    in_range = 0 < exercise_id < 2**63  # past SQLite's integer limit the database refuses it: never saved, so not found
+    history = read_exercise_history(database, request.user_id, exercise_id) if in_range else None
+    return Response(200, history) if history else Response(404, {"error": "not found"})
 
 
 def _user_today(database: Database, user_id: str) -> date:
@@ -932,6 +943,7 @@ ROUTES: dict[str, Handler] = {
     "GET /activities/{id}": get_activity,
     "GET /today": get_today,
     "GET /insights": get_insights,
+    "GET /strength/exercises/{id}": get_strength_exercise,
     "POST /workouts": post_workout,
     "GET /workouts/{id}": get_workout,
     "GET /weather/{date}": get_weather,

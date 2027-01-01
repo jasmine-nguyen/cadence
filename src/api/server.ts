@@ -256,6 +256,31 @@ export interface InsightsReply {
   benchmark: Locked | { dataReady: true; metres: number; previousMetres: number | null };
   /** Her current shoes and their km (starting km + done runs from `startDate`); locked before she adds a pair. */
   shoe: Locked | { dataReady: true; name: string; km: number; startDate: string };
+  /** Her strength progress from saved GM2 sets, in kg; locked before her first saved session (an older server leaves it out). */
+  strength?: (Locked & { reason?: "no_sessions" }) | StrengthProgress;
+}
+
+/** Her first session of an exercise against her best set since (weight 0: bodyweight). */
+export interface StrengthGain {
+  exerciseId: number;
+  title: string;
+  from: { weightKg: number; reps: number };
+  to: { weightKg: number; reps: number };
+  weeks: number;
+}
+
+export interface StrengthProgress {
+  dataReady: true;
+  sessionsThisWeek: number;
+  volumeKgThisWeek: number;
+  /** Mon–Sun weeks (`start`: the Monday) and calendar months (`month`: YYYY-MM), oldest first. */
+  weeks: { start: string; volumeKg: number; sessions: number }[];
+  months: { month: string; volumeKg: number; sessions: number }[];
+  /** Biggest first; empty until an exercise has enough sessions and has gone up. */
+  gains: StrengthGain[];
+  /** More sessions of one exercise before a gain can show; 0 once one has enough. */
+  sessionsNeeded: number;
+  readyExercises: number;
 }
 
 export function fetchInsights(): Promise<InsightsReply> {
@@ -462,6 +487,25 @@ export interface StrengthResults {
 
 export function fetchStrengthDay(id: string): Promise<StrengthDetailReply> {
   return serverFetch<StrengthDetailReply>(`/workouts/${encodeURIComponent(id)}`);
+}
+
+/** `GET /strength/exercises/{id}`: one exercise's history from her saved GM2 sets, in kg (weight 0: bodyweight). */
+export interface ExerciseHistoryReply {
+  id: number;
+  title: string;
+  /** Her best set (heaviest, then most reps); null while no set has counted reps. */
+  best: { weightKg: number; reps: number; date: string } | null;
+  /** Each session's best set, oldest first (sessions with counted reps only). */
+  points: { date: string; weightKg: number; reps: number }[];
+  /** Her last few sessions, newest first; `reps` null: the machine didn't count them. */
+  recent: { workoutId: string; date: string; sets: { reps: number | null; weightKg: number }[] }[];
+  /** More sessions before a gain can show; 0 once she has enough. */
+  sessionsNeeded: number;
+}
+
+/** A 404 when she has never done it. */
+export function fetchExerciseHistory(id: string): Promise<ExerciseHistoryReply> {
+  return serverFetch<ExerciseHistoryReply>(`/strength/exercises/${encodeURIComponent(id)}`);
 }
 
 export type WeatherCondition = 'clear' | 'partly-cloudy' | 'cloudy' | 'fog' | 'drizzle' | 'rain' | 'snow' | 'storm';
