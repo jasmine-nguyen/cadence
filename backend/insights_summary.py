@@ -1,4 +1,5 @@
-"""The Insights screen's reply (GET /insights), read-only from saved runs.
+"""The Insights screen's reply (GET /insights), read-only from saved runs, and from saved GM2 sets for
+`strength` (`backend/strength_progress.py`).
 
 Weeks run Monday to Sunday around `today` (her local date). Each metric carries `dataReady`; a locked one is
 `{"dataReady": False}` and the app shows it as a locked card. Distances stay km: the app writes them in her units.
@@ -14,6 +15,7 @@ from backend.planned_workouts import (
 )
 from backend.recovery_signals import read_daily_signals, summarise_recovery
 from backend.running_shoes import read_current_shoe, shoe_km
+from backend.strength_progress import strength_insights
 from backend.workout_steps import heart_rate_bands, read_heart_rate
 
 RECOVERY_MIN_NIGHTS = 3  # saved days with resting HR or HRV before the recovery card unlocks
@@ -146,4 +148,5 @@ def build_insights(database: Database, user_id: str, today: date) -> dict:
         "recovery": _recovery(database, user_id, today),
         "benchmark": _benchmark(database, user_id, today),
         "shoe": _shoe(database, user_id),
+        "strength": strength_insights(database, user_id, today),
     }

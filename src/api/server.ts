@@ -256,6 +256,31 @@ export interface InsightsReply {
   benchmark: Locked | { dataReady: true; metres: number; previousMetres: number | null };
   /** Her current shoes and their km (starting km + done runs from `startDate`); locked before she adds a pair. */
   shoe: Locked | { dataReady: true; name: string; km: number; startDate: string };
+  /** Her strength progress from saved GM2 sets, in kg; locked before her first saved session (an older server leaves it out). */
+  strength?: (Locked & { reason?: "no_sessions" }) | StrengthProgress;
+}
+
+/** Her first session of an exercise against her best set since (weight 0: bodyweight). */
+export interface StrengthGain {
+  exerciseId: number;
+  title: string;
+  from: { weightKg: number; reps: number };
+  to: { weightKg: number; reps: number };
+  weeks: number;
+}
+
+export interface StrengthProgress {
+  dataReady: true;
+  sessionsThisWeek: number;
+  volumeKgThisWeek: number;
+  /** Mon–Sun weeks (`start`: the Monday) and calendar months (`month`: YYYY-MM), oldest first. */
+  weeks: { start: string; volumeKg: number; sessions: number }[];
+  months: { month: string; volumeKg: number; sessions: number }[];
+  /** Biggest first; empty until an exercise has enough sessions and has gone up. */
+  gains: StrengthGain[];
+  /** More sessions of one exercise before a gain can show; 0 once one has enough. */
+  sessionsNeeded: number;
+  readyExercises: number;
 }
 
 export function fetchInsights(): Promise<InsightsReply> {

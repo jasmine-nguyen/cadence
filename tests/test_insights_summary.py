@@ -10,7 +10,9 @@ import pytest
 
 from backend.insights_summary import build_insights
 from backend.recovery_signals import save_daily_signals
-from tests.support.core_rows import new_id, seed_user_with_plan, set_heart_rate, user_row, watch_walk_row, workout_row
+from tests.support.core_rows import new_id, seed_user_with_plan, set_heart_rate, strength_workout_row, user_row
+from tests.support.core_rows import plan_row, watch_walk_row, workout_row
+from tests.support.strength_sets import save_session, save_sets
 
 TODAY = date(2026, 12, 3)  # a Thursday: this week is Mon 30 Nov to Sun 6 Dec
 
@@ -312,3 +314,71 @@ def test_benchmark_shows_her_latest_saved_result_and_the_one_before_it_and_stays
     # A done benchmark with nothing saved keeps the card locked.
     none_yet, _ = seed_user_with_plan(database, dict(day="2026-12-01", status="completed", session_type="benchmark"))
     assert build_insights(database, none_yet, TODAY)["benchmark"] == {"dataReady": False}
+
+
+def test_strength_is_locked_before_her_first_saved_session_then_counts_sessions_needed_then_shows_kg_and_gains(
+    backend_db, monkeypatch,
+):
+    database, backend_name, _, _ = backend_db
+    # Speediance's unit is unconfirmed: every kg comes through the one factor, never a hard-coded kg.
+    monkeypatch.setattr("backend.strength_results.SPEEDIANCE_WEIGHT_TO_KG", 0.5)
+    user_id, plan_id = seed_user_with_plan(database)
+
+    # No saved session yet (a planned strength day doesn't count): locked, with the reason.
+    database.batch([strength_workout_row(user_id, plan_id, day="2026-12-05", strength_id=new_id())])
+    assert build_insights(database, user_id, TODAY)["strength"] == {"dataReady": False, "reason": "no_sessions"}, (
+        backend_name)
+
+    def session(day, volume_raw, sets):
+        save_session(database, user_id, plan_id, day, [
+            (0, 0, 201, "Jumping Jack", 20, None, 0, 0),  # bodyweight, reps not counted: never unlocks a gain
+            *sets,
+        ], volume_raw)
+
+    # Her first session: one of Seated Row. The card says how many more it needs, no gain yet.
+    session("2026-10-27", 160, [(1, 0, 202, "Seated Row", 10, 10, 8, 80), (1, 1, 202, "Seated Row", 10, 10, 8, 80)])
+    first = build_insights(database, user_id, TODAY)["strength"]
+    assert first["dataReady"] is True
+    assert (first["sessionsNeeded"], first["gains"]) == (2, [])
+
+    session("2026-11-01", 100, [(1, 0, 202, "Seated Row", 10, 10, 10, 100)])  # a Sunday: still the week of 26 Oct
+    session("2026-11-24", 216, [(1, 0, 202, "Seated Row", 10, 8, 12, 96), (1, 1, 202, "Seated Row", 10, 10, 12, 120)])
+    # This week, a lighter row (her best since stays the gain) and a first Goblet Squat (1 session: no gain).
+    session("2026-12-01", 296, [(1, 0, 202, "Seated Row", 12, 12, 8, 96),
+                                (2, 0, 203, "Goblet Squat", 10, 10, 20, 200)])
+    # Someone else's heavier rows never mix in.
+    stranger = new_id()
+    stranger_plan = new_id()
+    database.batch([user_row(stranger), plan_row(stranger_plan, stranger),
+                    strength_workout_row(stranger, stranger_plan, day="2026-11-25", strength_id="theirs",
+                                         status="completed", strength_volume_raw=999)])
+    save_sets(database, stranger, "theirs", "2026-11-25", [(0, 0, 202, "Seated Row", 10, 10, 60, 600)])
+
+    strength = build_insights(database, user_id, TODAY)["strength"]
+
+    assert strength["dataReady"] is True
+    assert (strength["sessionsThisWeek"], strength["volumeKgThisWeek"]) == (1, 148)
+    # Eight Mondays, oldest first: kg lifted and sessions in each Mon–Sun week.
+    assert strength["weeks"] == [
+        {"start": "2026-10-12", "volumeKg": 0, "sessions": 0},
+        {"start": "2026-10-19", "volumeKg": 0, "sessions": 0},
+        {"start": "2026-10-26", "volumeKg": 130, "sessions": 2},
+        {"start": "2026-11-02", "volumeKg": 0, "sessions": 0},
+        {"start": "2026-11-09", "volumeKg": 0, "sessions": 0},
+        {"start": "2026-11-16", "volumeKg": 0, "sessions": 0},
+        {"start": "2026-11-23", "volumeKg": 108, "sessions": 1},
+        {"start": "2026-11-30", "volumeKg": 148, "sessions": 1},
+    ]
+    # Six calendar months to this one: the 1 Nov Sunday counts in November.
+    assert strength["months"] == [
+        {"month": "2026-07", "volumeKg": 0, "sessions": 0},
+        {"month": "2026-08", "volumeKg": 0, "sessions": 0},
+        {"month": "2026-09", "volumeKg": 0, "sessions": 0},
+        {"month": "2026-10", "volumeKg": 80, "sessions": 1},
+        {"month": "2026-11", "volumeKg": 158, "sessions": 2},
+        {"month": "2026-12", "volumeKg": 148, "sessions": 1},
+    ]
+    # First session (4 kg × 10) against her best set since (6 kg × 10, first on 24 Nov: 4 weeks later).
+    assert strength["gains"] == [{"exerciseId": 202, "title": "Seated Row", "from": {"weightKg": 4, "reps": 10},
+                                  "to": {"weightKg": 6, "reps": 10}, "weeks": 4}]
+    assert strength["sessionsNeeded"] == 0

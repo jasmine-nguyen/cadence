@@ -1127,7 +1127,13 @@ the latest saved values (HRV is COROS sleep-HRV, rounded; no sleep figure, ADR-0
 yesterday. `benchmark` (needs a saved
 result): `{metres, previousMetres}`, her latest 5-min distance and the one before it (null with one); the app
 writes them in metres or yards. `shoe` (needs a current pair, see Shoes):
-`{name, km, startDate}`; the app compares `km` with her Settings limit (gold from 85%).
+`{name, km, startDate}`; the app compares `km` with her Settings limit (gold from 85%). `strength`
+(`backend/strength_progress.py`; needs a saved GM2 session, locked `"reason": "no_sessions"`): `{sessionsThisWeek,
+volumeKgThisWeek, weeks, months, gains, sessionsNeeded, readyExercises}`, kg through `SPEEDIANCE_WEIGHT_TO_KG` only
+(never her Units). `weeks` (8 Mon–Sun) and `months` (6) carry `volumeKg` and `sessions` of days with saved sets.
+A gain compares an exercise's first session with her best set since (`strength_results.best_set`: heavier, then
+more reps), same exercise id only, once it has 3 sessions with counted reps; `sessionsNeeded` is how many more the
+closest exercise needs. Top 3 by weight rise share, then reps rise share (bodyweight: reps only).
 
 **`GET /plan`** (`backend/plan_overview.py`) reads only, for today in her time zone like `GET /today`.
 

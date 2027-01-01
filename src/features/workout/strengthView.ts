@@ -1,5 +1,6 @@
 import type { StrengthDetailReply, StrengthExercise, StrengthResults } from '@/api/server';
 import { dayLabels } from '@/state/dates';
+import { kgLifted } from '@/state/strengthProgress';
 import type { WorkoutHeader } from './WorkoutPage';
 
 /** Shown in place of a strength day's exercises until the coach has written them. */
@@ -74,7 +75,7 @@ const STATUS_NOTES: Partial<Record<StrengthDetailReply['status'], string>> = {
 function strengthMeta(reply: StrengthDetailReply): string {
   const results = reply.results;
   const minutes = results?.minutes == null ? `~${reply.minutes} min` : `${results.minutes} min`;
-  const volume = results?.volumeKg ? ` · ${Math.round(results.volumeKg).toLocaleString('en-AU')} kg lifted` : '';
+  const volume = results?.volumeKg ? ` · ${kgLifted(results.volumeKg)}` : '';
   return `Strength · ${minutes}${volume}`;
 }
 
