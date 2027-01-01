@@ -267,11 +267,11 @@ Needs a plan with a strength day tomorrow whose exercises are saved, and her Spe
 
 On the Mac, after a sent `Cadence · <date> · <focus>` session done on the GM2 in the last few days, with her Speediance login stored. Read-only and free.
 
-1. [ ] **Check how a session reads.** `PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.strength_results --check --date <that day> --user-id <her user id>`. It prints field names and counts only, so the output is safe to paste.
-2. [ ] **The unit.** `read weight against sent` should say `≈ same` (kg). `≈ ×2.2 (pounds)` means pounds: set `SPEEDIANCE_WEIGHT_TO_KG` in `backend/strength_results.py` to 0.4536 (rows are stored raw, so nothing saved needs changing). `≈ ×2` or `≈ ×4.4` on two-handle exercises means both hands are counted.
-3. [ ] **Per hand or total.** Compare one two-handle exercise's weight in the Speediance app with the plan: is `weights` per handle or both together? Note it in `backend/README.md` and the migration's comment.
-4. [ ] **The ids.** `ids matching a sent one` equals `exercises read`.
-5. [ ] **The length field.** `list row fields` includes `duration_secs` (the session's length). If not, the length is left empty: rename the key in `strength_results.py`.
+1. [x] **Check how a session reads.** Done on her 31 Dec 2026 session. `PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.strength_results --check --date <that day> --user-id <her user id>`. It prints field names and counts only, so the output is safe to paste.
+2. [x] **The unit.** kg (31 Dec 2026 session): first sets left at the planned weight read exactly as planned. `read weight against sent` said mostly `other`, as she raised the weight on most sets: that isn't a unit problem.
+3. [ ] **Per hand or total.** The weight is per hand (same session: `weights`, `leftWeights` and `rightWeights` were equal). Still to check: does a session's total kg lifted count both hands? Compare it with the Speediance app and note it in `backend/README.md`.
+4. [x] **The ids.** `ids matching a sent one` equals `exercises read`.
+5. [x] **The length field.** `list row fields` includes `duration_secs` (the session's length). If not, the length is left empty: rename the key in `strength_results.py`.
 6. [ ] **A skipped set and a stopped session.** Skip one set, and on another day stop a session early: `sets with fewer reps than the target` and `exercise N: sets sent …, read …` show how they read.
 7. [ ] **Fill in earlier sessions.** `.venv/bin/python -m backend.strength_results --backfill --dry-run --user-id <her user id>` prints `would read N strength session(s)`; then run it without `--dry-run`: `strength: results saved for N session(s)`. A done strength day's page then shows "What you lifted".
 

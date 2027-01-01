@@ -218,8 +218,9 @@ target reps, reps done, the weight most reps were done at, the lighter on a tie,
 session's length (`workouts.actual_duration_seconds`) and total volume (`workouts.strength_volume_raw`). Reps done
 is NULL on an exercise sent at weight 0 with none counted (bodyweight warm-ups); a weighted set with none is 0.
 Rope speed, power and per-rep lists are left out. Weights are stored as Speediance sends them and converted on read
-(`SPEEDIANCE_WEIGHT_TO_KG`, 1.0: assumed kg until the check below confirms it); on two-handle exercises the weight
-may be per hand while volume counts both (unconfirmed). Saving never marks a day done. A failed read prints
+(`SPEEDIANCE_WEIGHT_TO_KG`, 1.0: they read back in kg, confirmed on her 31 Dec 2026 session, which settles the
+"unconfirmed" in migrations 0042 and 0045); on two-handle exercises the weight is per hand (confirmed there too),
+while volume may count both (unconfirmed). Saving never marks a day done. A failed read prints
 `strength: results read failed …` (counts and error types only) and the next night tries again; the whole step
 gets 45 s (`RESULTS_BUDGET_S`, in the night's worst case in `coach_calls.py`) and stops at the first read Speediance
 doesn't answer, leaving the rest for a later night (`strength: results left for a later night: N`); a day with
