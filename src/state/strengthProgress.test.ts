@@ -27,10 +27,15 @@ describe('strength progress text', () => {
   });
 
   it('heads the card with this week’s sessions and kg lifted', () => {
-    const data = { sessionsThisWeek: 2, volumeKgThisWeek: 1240 };
-    expect(strengthHeadline(data as Parameters<typeof strengthHeadline>[0])).toBe(
-      '2 sessions this week · 1,240 kg lifted',
-    );
+    // [A6] none yet reads neutral; a day marked done by hand (no saved kg) never says "0 kg lifted".
+    const cases: [number, number, string][] = [
+      [2, 1240, '2 sessions this week · 1,240 kg lifted'],
+      [1, 0, '1 session this week'],
+      [0, 0, 'No strength sessions yet this week'],
+    ];
+    for (const [sessionsThisWeek, volumeKgThisWeek, line] of cases) {
+      expect(strengthHeadline({ sessionsThisWeek, volumeKgThisWeek })).toBe(line);
+    }
   });
 
   it('sizes each bar against the biggest period and captions it with its sessions, never "0 sessions"', () => {
