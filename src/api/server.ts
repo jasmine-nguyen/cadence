@@ -469,6 +469,8 @@ export interface StrengthDetailReply extends StrengthDay {
   canMarkDone: boolean;
   /** What she lifted, once the nightly check read it from the GM2; null before (older servers leave it out). */
   results?: StrengthResults | null;
+  /** Exercise id → why its weight or reps changed since last time, on a day not done yet; left out with none. */
+  progress?: Record<string, string>;
 }
 
 /** What she did in a strength session on the GM2, in kg, exercises and sets in order. */

@@ -24,7 +24,9 @@ fails the night after the sync (`StrengthPushError`), ranked below a sync or pla
 strength day (today or yesterday) is marked done when the GM2 has a session with its exact name
 (`mark_done_from_machine`; a failed read never fails the night), and what she lifted in each sent session of the
 last 7 days without results yet is saved, done or still planned (`save_strength_results`: a failed read is retried
-the next night, never fails it). A run that reaches COROS after the 22:00
+the next night, never fails it). Just before the send (after any earlier failure too), upcoming unsent strength days
+get their next weights from what she lifted (`apply_strength_progression`: a failure prints its type and never fails
+the night, so tomorrow's workout goes with its old weights). A run that reaches COROS after the 22:00
 check is saved missed, then done the next night (`late_results`: yesterday's missed runs only, checked before
 today's results are saved; its copy moved to today is dropped).
 
@@ -56,10 +58,11 @@ from backend.plan_adjustment import (
 from backend.plan_pause import read_pause_state, resume_due, resume_if_due
 from backend.planned_workouts import finish_past_plan, read_day_comparison_workouts, read_skipped_workouts
 from backend.recovery_signals import (
-    RECOVERY_WINDOW_DAYS, dated_days, read_daily_signals, save_daily_signals, summarise_recovery,
+    dated_days, read_daily_signals, recovery_window_start, save_daily_signals, summarise_recovery,
 )
 from backend.secrets import get_secrets
 from backend.strength_achievements import save_new_achievements
+from backend.strength_progression import apply_strength_progression, try_strength_progression
 from backend.strength_pushes import StrengthPushError, mark_done_from_machine, push_strength_workouts
 from backend.strength_results import save_strength_results
 from backend.weekly_split import WeeklySplit, WeeklySplitError, read_weekly_split
@@ -176,8 +179,7 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
         elif daily_signals is not None:
             save_daily_signals(database, user_id, daily_signals, datetime.now(MELBOURNE))
         if daily_signals is None:  # tonight's read failed: judge the days saved on earlier nights
-            daily_signals = read_daily_signals(database, user_id,
-                                               today - timedelta(days=RECOVERY_WINDOW_DAYS - 1), today)
+            daily_signals = read_daily_signals(database, user_id, recovery_window_start(today), today)
         recovery = summarise_recovery(daily_signals, today)  # never printed: health data
         cycle = summarise_cycle(read_period_starts(database, user_id), today)  # never printed: health data
 
@@ -234,6 +236,7 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
             report.add(*reason_for(error, "COROS sync"))
     failure = first_failure or sync_failure  # the first to fail is the one reported
     failed_stage = stage.name
+    _set_next_strength_weights(database, user_id, today, practice)  # before tomorrow's send, after any failure too
     stage.name = "strength push"
     try:
         push_failure = _push_strength(database, creds, user_id, today, practice)
@@ -252,6 +255,17 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
     if push_failure:
         raise push_failure
     return result
+
+
+def _set_next_strength_weights(database: Database, user_id: str, today: date, practice: bool) -> None:
+    """Upcoming unsent strength days' next weights from what she lifted (`apply_strength_progression`). A real night's
+    failure never fails the night: tomorrow's workout goes with its old weights. A practice run raises it."""
+    if practice:
+        lines = apply_strength_progression(database, user_id, today, dry_run=True)
+    else:
+        lines = try_strength_progression(database, user_id, today, "run_nightly")
+    for line in lines:
+        print(line)  # counts only
 
 
 def _push_strength(database: Database, creds: dict, user_id: str, today: date,
@@ -340,7 +354,7 @@ def _read_splits(coros: CorosSession, comparison: DayComparison) -> dict[str, li
 def _read_daily_signals(coros: CorosSession, today: date) -> list[dict] | None:
     """The last `RECOVERY_WINDOW_DAYS` days' recovery signals, or None when the read fails (printed by error type only)."""
     try:
-        return coros.list_daily_records(today - timedelta(days=RECOVERY_WINDOW_DAYS - 1), today)
+        return coros.list_daily_records(recovery_window_start(today), today)
     except Exception as error:  # never fails the night; COROS text and health data stay out of the logs
         print(f"daily signals: not available ({type(error).__name__})")
         return None

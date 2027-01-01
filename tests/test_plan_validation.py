@@ -1225,6 +1225,9 @@ STRENGTH_CASES = {
     "valid_leg_day": (lambda reply: None, strength_request(), True),
     "id_not_on_her_shortlist": (lambda reply: reply["exercises"][1].update(id=999), strength_request(), False),
     "heavier_than_the_attachments_starting_weight": (_set_value(1, "weight", 12), strength_request(), False),
+    # An exercise she has done: up to what she lifted plus one step, whatever the attachment's starting weight.
+    "at_her_own_ceiling": (_set_value(1, "weight", 13), strength_request(exercise_ceilings_kg={202: 13}), True),
+    "above_her_own_ceiling": (_set_value(1, "weight", 13.5), strength_request(exercise_ceilings_kg={202: 13}), False),
     "weighted_attachment_at_zero": (_set_value(1, "weight", 0), strength_request(), False),
     "bodyweight_with_a_weight": (_set_value(3, "weight", 2), strength_request(), False),
     "weight_not_a_number": (_set_value(1, "weight", True), strength_request(), False),

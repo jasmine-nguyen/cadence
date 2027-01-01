@@ -70,6 +70,11 @@ export default function StrengthDetail() {
                     ) : null}
                   </View>
                 ))}
+                {exercise.note ? (
+                  <Text variant="meta" color="textSecondary" style={styles.note}>
+                    {exercise.note}
+                  </Text>
+                ) : null}
               </NumberedCard>
             );
             // A done exercise opens its history; the plan's exercises stay plain.
@@ -101,4 +106,5 @@ const styles = StyleSheet.create({
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   setRow: { flexDirection: 'row', gap: 10, marginTop: 3 },
   load: { flex: 1 },
+  note: { marginTop: 6 },
 });

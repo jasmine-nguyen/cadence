@@ -106,35 +106,43 @@ def strength_clash_where(user_id: str, plan_id: str, run_days: list[str], seen: 
             (user_id, plan_id, *run_days, *near, *seen_keys))
 
 
+def unsent_sql(alias: str) -> str:
+    """The condition that nothing was sent to the GM2 yet for the strength day `alias`'s date (its push hashes the
+    workout, so a sent day is never rewritten)."""
+    return ("NOT EXISTS (SELECT 1 FROM strength_push_history sent"
+            f" WHERE sent.user_id = {alias}.user_id AND sent.scheduled_date = {alias}.scheduled_date)")
+
+
 def needs_workout_where(plan_id: str, rewrite_from: str) -> tuple[str, tuple]:
     """A WHERE condition over `workouts` matching the plan's planned strength days that need a GM2 workout: no
     exercises yet, or, from `rewrite_from` (ISO), exercises written for another session length or goal than the plan's,
     on a date nothing was sent to the GM2 for yet. Until a workout is stored a day keeps its old one. Done, past and
     sent days are never rewritten."""
     return (f"{STRENGTH_SQL} AND plan_id = ? AND status = 'planned' AND (steps_json IS NULL"
-            f" OR (NOT ({_written_for_plan_sql('workouts')}) AND scheduled_date >= ?"
-            " AND NOT EXISTS (SELECT 1 FROM strength_push_history sent WHERE sent.user_id = workouts.user_id"
-            " AND sent.scheduled_date = workouts.scheduled_date)))", (plan_id, rewrite_from))
+            f" OR (NOT ({_written_for_plan_sql('workouts')}) AND scheduled_date >= ? AND {unsent_sql('workouts')}))",
+            (plan_id, rewrite_from))
 
 
 def copy_workouts_statement(plan_id: str, rewrite_from: str) -> tuple[str, tuple]:
     """An UPDATE giving each day `needs_workout_where` matches a copy of the plan's newest live workout of its focus at
-    the plan's session length and goal, when there is one (no paid call); a day with no copy keeps what it has."""
+    the plan's session length and goal, when there is one (no paid call), clearing why the old weights were set; a day with no copy keeps what it has."""
     needs_sql, needs_args = needs_workout_where(plan_id, rewrite_from)
     copy_sql = newest_focus_workout_sql("workouts.plan_id", "workouts.session_type")
     return ("UPDATE workouts SET"
             f" planned_duration_seconds = {plan_session_seconds_sql('workouts.plan_id')},"
-            f" strength_goal = {plan_goal_sql('workouts.plan_id')}, steps_json = {copy_sql}"
+            f" strength_goal = {plan_goal_sql('workouts.plan_id')}, steps_json = {copy_sql},"
+            " strength_progress_json = NULL"
             f" WHERE {needs_sql} AND {copy_sql} IS NOT NULL", needs_args)
 
 
 def store_workout_statement(plan_id: str, rewrite_from: str, focus: str, steps_json: str, session_minutes: int,
                             strength_goal: str) -> tuple[str, tuple]:
     """An UPDATE storing the coach's workout on each day of the focus `needs_workout_where` matches, only while the
-    plan still has the session length and goal it was written for."""
+    plan still has the session length and goal it was written for. It clears why the old weights were set."""
     needs_sql, needs_args = needs_workout_where(plan_id, rewrite_from)
     seconds = session_minutes * 60
-    return ("UPDATE workouts SET steps_json = ?, planned_duration_seconds = ?, strength_goal = ?"
+    return ("UPDATE workouts SET steps_json = ?, planned_duration_seconds = ?, strength_goal = ?,"
+            " strength_progress_json = NULL"
             f" WHERE {needs_sql} AND session_type = ? AND {plan_session_seconds_sql('workouts.plan_id')} = ?"
             f" AND {plan_goal_sql('workouts.plan_id')} = ?",
             (steps_json, seconds, strength_goal, *needs_args, focus, seconds, strength_goal))
@@ -181,7 +189,7 @@ def read_her_strength_day(database: Database, user_id: str, strength_id: str) ->
     """Her live (not replaced) strength day with its plan's id, status, weeks and pause day, or None."""
     rows = database.execute(
         "SELECT s.id, s.plan_id, s.scheduled_date, s.title, s.why_today, s.steps_json, s.planned_duration_seconds,"
-        " s.status, p.status AS plan_status, p.start_date, p.weeks_total, p.paused_on"
+        " s.status, s.strength_progress_json, p.status AS plan_status, p.start_date, p.weeks_total, p.paused_on"
         " FROM workouts s JOIN plans p ON p.id = s.plan_id"
         f" WHERE s.id = ? AND s.user_id = ? AND {strength_sql('s')} AND s.status != 'replaced'",
         (strength_id, user_id))

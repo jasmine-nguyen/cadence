@@ -58,12 +58,29 @@ def save_daily_signals(database: Database, user_id: str, days: list[dict], now: 
         database.batch(statements)
 
 
+def daily_signals_statement(user_id: str, first_day: date, last_day: date) -> tuple[str, tuple]:
+    """The read behind `read_daily_signals`, for a caller batching reads (`daily_signals_from_rows` its rows)."""
+    return ("SELECT date, sleep_hrv, hrv_baseline, hrv_range_json, rhr, training_load, load_ratio FROM daily_signals"
+            " WHERE user_id = ? AND date BETWEEN ? AND ? ORDER BY date",
+            (user_id, first_day.isoformat(), last_day.isoformat()))
+
+
 def read_daily_signals(database: Database, user_id: str, first_day: date, last_day: date) -> list[dict]:
     """The saved days from first_day to last_day, oldest first, in `save_daily_signals`'s shape."""
-    rows = database.execute(
-        "SELECT date, sleep_hrv, hrv_baseline, hrv_range_json, rhr, training_load, load_ratio FROM daily_signals"
-        " WHERE user_id = ? AND date BETWEEN ? AND ? ORDER BY date",
-        (user_id, first_day.isoformat(), last_day.isoformat()))
+    return daily_signals_from_rows(database.execute(*daily_signals_statement(user_id, first_day, last_day)))
+
+
+def recovery_window_start(today: date) -> date:
+    """The first of the `RECOVERY_WINDOW_DAYS` days a summary on `today` covers."""
+    return today - timedelta(days=RECOVERY_WINDOW_DAYS - 1)
+
+
+def read_recovery_summary(database: Database, user_id: str, today: date) -> dict:
+    """`summarise_recovery` from her saved days."""
+    return summarise_recovery(read_daily_signals(database, user_id, recovery_window_start(today), today), today)
+
+
+def daily_signals_from_rows(rows: list[dict]) -> list[dict]:
     return [{"date": row["date"], "sleep_hrv": row["sleep_hrv"], "hrv_baseline": row["hrv_baseline"],
              "hrv_range": None if row["hrv_range_json"] is None else json.loads(row["hrv_range_json"]),
              "rhr": row["rhr"], "training_load": row["training_load"], "load_ratio": row["load_ratio"]}
@@ -83,7 +100,7 @@ def summarise_recovery(days: list[dict], today: date) -> dict:
     """The last `RECOVERY_WINDOW_DAYS` days (to `today`) in plain code: whether recovery is poor (any one sign),
     the signs ("hrv_low", "rhr_up", "load_ratio_high"), the counts behind them and `easy_days`. Days with no ISO
     date, or outside the window, are left out; a missing value never counts as a sign."""
-    first = today - timedelta(days=RECOVERY_WINDOW_DAYS - 1)
+    first = recovery_window_start(today)
     by_day = {}
     for day in dated_days(days):
         when = date.fromisoformat(day["date"])

@@ -127,7 +127,7 @@ def build_pace_situation(database: Database, user_id: str, plan: dict, today: da
     planned runs it replaces (read now, so a run she skips or moves while the coach answers fails the save).
     Never her cycle, feedback notes or skip reasons."""
     from backend.plan_adjustment import workout_item
-    from backend.recovery_signals import RECOVERY_WINDOW_DAYS, read_daily_signals, summarise_recovery
+    from backend.recovery_signals import read_recovery_summary
     from backend.weekly_split import check_weekly_split
     from backend.workout_steps import read_heart_rate
 
@@ -166,8 +166,7 @@ def build_pace_situation(database: Database, user_id: str, plan: dict, today: da
             database, user_id, replan_from.isoformat(), _FAR_FUTURE)}),
         "runs_before_replan": [{"date": run["date"], "session_type": "run"} for run in baseline["runs_before"]],
         "heart_rate": read_heart_rate(database, user_id),
-        "recovery": summarise_recovery(read_daily_signals(
-            database, user_id, today - timedelta(days=RECOVERY_WINDOW_DAYS - 1), today), today),
+        "recovery": read_recovery_summary(database, user_id, today),
     }
     if estimate:  # a hint for goal_shift_days only, never checked
         situation["goal_date_estimate"] = {"fits": estimate["fits"], "weeks_late": estimate["weeks_late"]}

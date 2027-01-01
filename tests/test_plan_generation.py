@@ -31,7 +31,10 @@ from tests.support.plan_goals import onboarding_body, sample_goal
 from tests.support.plan_replies import (
     HABIT_RUN_MINUTES, TEN_PERCENT_IN_WEEK_2, plan_with_strength, plan_with_workout, sample_plan,
 )
-from tests.support.strength_replies import LIBRARY, OWNED, sample_strength_reply, sample_upper_core_reply
+from tests.support.strength_replies import (
+    LIBRARY, OWNED, planned_sets, sample_strength_reply, sample_strength_workout, sample_upper_core_reply,
+)
+from tests.support.strength_sets import save_sets, squat_sets
 
 CREDS = {"CLAUDE_API_KEY": "sk-test-not-real"}
 
@@ -1160,6 +1163,22 @@ def test_write_strength_workouts_stores_each_focus_workout_only_on_that_focus_da
         expected_names
     err = capsys.readouterr().err
     assert ("legs strength workout failed" in err) == (expected_names["2026-11-24"] is None)
+
+
+def test_write_strength_workouts_gives_the_coachs_workout_her_next_weights(backend_db):
+    """She hit every squat rep at 8 kg last time: the coach's leg day (8 kg) is stored one step up."""
+    database = backend_db[0]
+    user_id = _seed_user(database)
+    _seed_shortlist(database, user_id)
+    plan_id = _saved_plan_with_a_leg_and_an_upper_core_day(database, user_id)
+    database.execute(*strength_workout_row(user_id, None, day="2026-11-20", strength_id="last", status="completed",
+                                           steps_json=json.dumps(sample_strength_workout())))
+    save_sets(database, user_id, "last", "2026-11-20", squat_sets())
+
+    plan_generation.write_strength_workouts(database, CREDS, user_id, plan_id, date(2026, 11, 18), "build",
+                                            _FocusClient())
+
+    assert planned_sets(_strength_rows(database, user_id)["2026-11-24"]["steps_json"], 202) == [(9, 10)] * 3
 
 
 def _before_strength(monkeypatch, record):

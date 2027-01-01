@@ -22,7 +22,7 @@ TOP_GAINS = 3
 RECENT_SESSIONS = 5
 
 
-def _sessions_by_exercise(rows: list[dict]) -> dict[int, dict]:
+def sessions_by_exercise(rows: list[dict]) -> dict[int, dict]:
     """`read_exercise_sets` rows as exercise id → `{title, sessions}`, sessions oldest first:
     `{workout_id, date, sets, best}` (`best` None: no counted reps)."""
     exercises: dict[int, dict] = {}
@@ -116,7 +116,7 @@ def _her_exercise_ids(database: Database, user_id: str) -> list[int]:
 
 def strength_insights(database: Database, user_id: str, today: date) -> dict:
     """Insights' Strength card for `today` (her local date): locked (`no_sessions`) before her first saved session."""
-    exercises = _sessions_by_exercise(read_exercise_sets(database, user_id, _her_exercise_ids(database, user_id)))
+    exercises = sessions_by_exercise(read_exercise_sets(database, user_id, _her_exercise_ids(database, user_id)))
     if not exercises:
         return {"dataReady": False, "reason": "no_sessions"}
     monday = today - timedelta(days=today.weekday())
@@ -143,7 +143,7 @@ def read_exercise_history(database: Database, user_id: str, exercise_id: int) ->
     """One exercise's history for its page: `{id, title, best: {weightKg, reps, date} | None, points: [{date,
     weightKg, reps}] (each counted session's best, oldest first), recent: [{workoutId, date, sets: [{reps,
     weightKg}]}] (newest first, `reps` None: not counted), sessionsNeeded}`; None when she has no sets of it."""
-    exercise = _sessions_by_exercise(read_exercise_sets(database, user_id, [exercise_id])).get(exercise_id)
+    exercise = sessions_by_exercise(read_exercise_sets(database, user_id, [exercise_id])).get(exercise_id)
     if exercise is None:
         return None
     sessions = exercise["sessions"]

@@ -27,13 +27,15 @@ OVERDUE_DAYS = 5  # more days late than this, the prediction is too unsure: no s
 CYCLE_EASY_DAYS = 3  # inside the window, tomorrow and the next 2 days stay easy or rest
 
 
+def period_starts_statement(user_id: str) -> tuple[str, tuple]:
+    """The read behind `read_period_starts`, for a caller batching reads."""
+    return ("SELECT id, start_date AS date FROM period_starts WHERE user_id = ? ORDER BY start_date DESC LIMIT ?",
+            (user_id, LISTED_STARTS))
+
+
 def read_period_starts(database: Database, user_id: str) -> list[dict]:
     """Her newest logged starts as [{id, date}], newest first."""
-    rows = database.execute(
-        "SELECT id, start_date FROM period_starts WHERE user_id = ? ORDER BY start_date DESC LIMIT ?",
-        (user_id, LISTED_STARTS),
-    )
-    return [{"id": row["id"], "date": row["start_date"]} for row in rows]
+    return database.execute(*period_starts_statement(user_id))
 
 
 def add_period_start(database: Database, user_id: str, day: date, now: datetime) -> str:

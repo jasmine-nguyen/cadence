@@ -31,6 +31,7 @@ from backend.strength_days import (
     skip_strength_day,
     strength_reply,
 )
+from backend.strength_progression import progress_lines
 from backend.strength_results import read_strength_results
 
 _WORKOUT_SQL = (
@@ -88,11 +89,14 @@ def build_workout(database: Database, user_id: str, workout_id: str, today: date
 
 def build_strength_detail(database: Database, user_id: str, strength_id: str, today: date) -> dict | None:
     """Her strength day's reply: the day as Plan shows it (`strength_reply`) plus its date, week, session length,
-    WHY TODAY line and what she can still do. None for a replaced, unknown or other user's day."""
+    WHY TODAY line, what she can still do and, before any results, why each exercise's weight or reps changed
+    (`progress`, left out when there's nothing to say). None for a replaced, unknown or other user's day."""
     row = read_her_strength_day(database, user_id, strength_id)
     if row is None:
         return None
     paused_on = pause_day(row["plan_status"], row["paused_on"])
+    results = read_strength_results(database, strength_id)  # what she lifted, once the GM2 has it
+    progress = {} if results else progress_lines(row["strength_progress_json"])
     return {
         **strength_reply(row, strength_status(row, date.fromisoformat(row["scheduled_date"]), today, paused_on)),
         "date": row["scheduled_date"],
@@ -101,7 +105,8 @@ def build_strength_detail(database: Database, user_id: str, strength_id: str, to
         "why": row["why_today"],
         "canSkip": can_skip(row, today),
         "canMarkDone": can_mark_strength_done(row, row["plan_status"], today),
-        "results": read_strength_results(database, strength_id),  # what she lifted, once the GM2 has it
+        "results": results,
+        **({"progress": progress} if progress else {}),  # why each exercise's weight or reps changed, until done
     }
 
 

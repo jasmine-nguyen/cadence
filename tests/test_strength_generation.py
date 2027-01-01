@@ -21,6 +21,7 @@ from tests.support.commands import command_exit_code
 from tests.support.core_rows import new_user
 from tests.support.fake_claude_client import FakeClient, sent_strength_request, use_claude_client
 from tests.support.strength_replies import LIBRARY, OWNED, sample_strength_reply, strength_request
+from tests.support.strength_sets import save_session
 
 SECRET_USER_ID = "4242-secret-user-id"
 CREDS = {"CLAUDE_API_KEY": "sk-test", "SPEEDIANCE_EMAIL": "jas@example.com", "SPEEDIANCE_PASSWORD": "gm2-password"}
@@ -55,6 +56,9 @@ def test_command_prints_a_checked_leg_workout_eased_for_poor_recovery_and_passes
     now = datetime.now(timezone.utc)
     today = now.astimezone(ZoneInfo("Australia/Melbourne")).date()
     refresh_exercise_catalog(database, user_id, LIBRARY, OWNED, now)
+    # She has squatted 12 kg (a reading over the barbell's 40 kg cap is left out).
+    save_session(database, user_id, None, "2026-12-30", [(1, 0, 202, "Barbell Back Squat", 10, 10, 12, 120),
+                                                         (1, 1, 202, "Barbell Back Squat", 10, 10, 90, 900)])
     save_daily_signals(database, user_id, [{"date": (today - timedelta(days=back)).isoformat(), "rhr": 58,
                                             "load_ratio": 1.87} for back in range(-1, 7)], now)
     add_period_start(database, user_id, today - timedelta(days=1), now)
@@ -79,6 +83,7 @@ def test_command_prints_a_checked_leg_workout_eased_for_poor_recovery_and_passes
     assert sent["focus"] == "legs"
     assert "202 Barbell Back Squat" in sent["catalog"]
     assert sent["starting_weights_kg"]["barbell"] == 10 and sent["starting_weights_kg"]["bodyweight"] == 0
+    assert sent["exercise_ceilings_kg"] == {"202": 13}, "what she lifted plus one step"
     assert sent["recovery"]["poor"] is True
     assert sent["ease_off"] is True, "poor recovery (and period days 1-2) ease the session off"
     assert "exercises_by_id" not in sent, "code-only keys stay out of the prompt"
