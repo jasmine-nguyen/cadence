@@ -232,6 +232,27 @@ strength page shows "What you lifted". Never print or log the weights, session i
   session's field names, exercise and set counts, short or empty sets, and how the read weights compare with the
   kg Cadence sent (`≈ same`, `≈ ×2.2 (pounds)`, …), never the values.
 
+#### Strength achievements (`strength_achievements.py`)
+
+Right after the results, the night looks for achievements and saves each once in `strength_achievements`
+(migration 0045; one row per `achievement_key`, so a rerun adds nothing). Plain code, no Claude; the rules'
+numbers are in the constants block at the top of the file:
+
+- **best**: a session's best set (`strength_results.best_set`: the heaviest with reps done, then the most reps at
+  it) beats every earlier session's on that exercise, at a weight above 0. A first time is never a best.
+- **gain**: a session's best weight 50% (then 100%) over her first week's on that exercise, once that first week is
+  14 days older than the session.
+- **sessions**: her done strength days (hand-marked too) reach 1, 5, 10, 25, 50 or 100.
+- **streak**: every strength day done in each of the last 4 weeks (then 8, 12, …) that had one, up to the last
+  week fully past; a week with none neither continues nor breaks it, and a skip the night shifted and she then did
+  counts as done.
+
+Best and gain come only from sessions saved that night, so the backfill never earns one. Rows are ranked rarest
+first (`rank`) and weights stay raw (converted only when worded). Every row is saved `quiet`: nothing is sent or
+shown yet (CAD-187 sends them). It prints a count only (`strength: achievements saved N`); a failure prints
+`strength: achievements check failed (<type>)` and never fails the night. Plan removal keeps them (no foreign key
+on `workout_id`).
+
 A local `python -m backend.nightly --user-id <user id>` now runs the tool too, so her Speediance login must be stored on any
 night with a strength day tomorrow; without it the night fails after the sync.
 

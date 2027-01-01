@@ -935,6 +935,38 @@ def test_what_she_lifted_is_saved_before_tomorrows_strength_workout_is_sent(back
     assert calls == ["results", "push"]
 
 
+def test_achievements_are_looked_for_after_the_nights_results_with_the_sessions_saved_and_never_fail_it(
+    backend_db, monkeypatch, capsys
+):
+    database = backend_db[0]
+    user_id, _plan_id = _a_run_in_two_days(database)
+    FakeCorosCalendar().install(monkeypatch)
+    nightly = _install_cli(monkeypatch, database)
+    calls = []
+
+    def saved_results(*args, saved_ids=None, **kwargs):
+        calls.append("results")
+        if saved_ids is not None:  # the night collects the ids of the sessions it saved
+            saved_ids.append("tonights-session")
+        return []
+
+    def broken_achievements(database, user_id, today, workout_ids, dry_run=False):
+        calls.append(("achievements", list(workout_ids), dry_run))
+        raise ValueError("held her weights")
+
+    monkeypatch.setattr(nightly, "save_strength_results", saved_results)
+    monkeypatch.setattr(nightly, "save_new_achievements", broken_achievements, raising=False)
+    report = FailureReport()
+
+    nightly.main([], report=report)  # no SystemExit: the night ends well
+
+    out = capsys.readouterr().out
+    assert calls == ["results", ("achievements", ["tonights-session"], False)]
+    assert "strength: achievements check failed (ValueError)" in out.splitlines()
+    assert "held her weights" not in out
+    assert report.reasons == []
+
+
 @pytest.mark.parametrize("sync_fails, message", [
     (False, "run_nightly: strength push failed (ValueError)"),
     (True, "run_nightly: COROS sync failed (RuntimeError)"),

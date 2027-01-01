@@ -59,6 +59,25 @@ def majority_weight(weights: list[float]) -> float:
     return min(counts, key=lambda weight: (-counts[weight], weight), default=0)
 
 
+def best_set(sets) -> tuple[float, int] | None:
+    """The best of `{weight_raw, reps_done}` sets as (weight, reps): the heaviest, then the most reps at that weight.
+    Sets with no reps counted (NULL) or none done (0) are left out; None when none is left."""
+    done = [(row["weight_raw"], row["reps_done"]) for row in sets if row["reps_done"]]
+    return max(done, default=None)
+
+
+def read_exercise_sets(database: Database, user_id: str, exercise_ids) -> list[dict]:
+    """Her saved sets of these exercises, oldest first: `{workout_id, scheduled_date, exercise_id, exercise_name,
+    weight_raw, reps_done}`."""
+    ids = sorted(set(exercise_ids))
+    if not ids:
+        return []
+    return database.execute(
+        "SELECT workout_id, scheduled_date, exercise_id, exercise_name, weight_raw, reps_done FROM strength_sets"
+        f" WHERE user_id = ? AND exercise_id IN ({', '.join('?' * len(ids))})"
+        " ORDER BY scheduled_date, workout_id, exercise_index, set_index", (user_id, *ids))
+
+
 def _rep_weights(one_set: dict) -> list:
     detail = one_set.get("trainingInfoDetail")
     weights = detail.get("weights") if isinstance(detail, dict) else None
@@ -177,12 +196,13 @@ def _read_detail(api: SpeedianceSession, session: dict, timeout: float = READ_TI
 def save_strength_results(database: Database, creds: dict, user_id: str, today: date, dry_run: bool = False,
                           run: Runner = subprocess.run, opener=None, first_day: date | None = None,
                           budget_s: float = RESULTS_BUDGET_S, list_timeout_s: float = LIST_TIMEOUT_S,
-                          clock=time.monotonic) -> list[str]:
+                          clock=time.monotonic, saved_ids: list[str] | None = None) -> list[str]:
     """Save what she lifted in each sent strength session from `first_day` (default: 6 days ago) to today that has
     no results yet; the status lines (counts and error types only). Skips the Speediance login with no such day.
     `dry_run`: lists the sessions, reads no detail, writes nothing. `opener`: Speediance API's (tests). Never raises.
     `budget_s`: the whole step's seconds (`math.inf` for the backfill), `list_timeout_s` the session list's share;
     sessions it leaves unread, and every one after Speediance stops answering, wait for a later night.
+    `saved_ids`: when given, each saved session's workout id is appended to it (the night's achievements step).
     """
     first_day = first_day or today - timedelta(days=RESULTS_DAYS - 1)
     deadline = clock() + budget_s
@@ -211,6 +231,8 @@ def save_strength_results(database: Database, creds: dict, user_id: str, today: 
             if sets:  # nothing readable: left to retry
                 database.batch(_save_statements(user_id, day, session, sets, volume))
                 saved += 1
+                if saved_ids is not None:
+                    saved_ids.append(day["id"])
         except SpeedianceUnreachableError as error:  # the next read would wait as long: stop here
             failures[type(error).__name__] += 1
             left = len(matched) - index - 1

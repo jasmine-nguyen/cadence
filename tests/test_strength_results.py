@@ -15,7 +15,7 @@ import pytest
 
 from backend import speediance_api, strength_results
 from backend.strength_pushes import push_strength_workouts
-from backend.strength_results import read_strength_results, save_strength_results
+from backend.strength_results import best_set, read_strength_results, save_strength_results
 from tests.support.commands import command_exit_code
 from tests.support.core_rows import seed_user_with_plan, strength_push_rows, strength_workout_row
 from tests.support.fake_speediance_api import FakeSpeedianceApi, save_cli_session
@@ -112,10 +112,12 @@ def test_a_finished_sessions_sets_are_saved_once_whether_or_not_she_marked_the_d
     database = backend_db[0]
     user_id = _a_sent_leg_day(database, monkeypatch, tmp_path)
     database.execute("UPDATE workouts SET status = ? WHERE id = 'day'", (status,))
-    machine, api = _machine(), _api()
+    machine, api, saved_ids = _machine(), _api(), []
 
-    lines = save_strength_results(database, SPEEDIANCE_CREDS, user_id, TODAY, run=machine, opener=api)
+    lines = save_strength_results(database, SPEEDIANCE_CREDS, user_id, TODAY, run=machine, opener=api,
+                                  saved_ids=saved_ids)
     assert read_strength_results(database, "day") == WHAT_SHE_LIFTED
+    assert saved_ids == ["day"]  # the night's achievements step looks only at these
     [row] = database.execute("SELECT status FROM workouts WHERE id = 'day'")
     assert row["status"] == status  # results alone never mark a day done
 
@@ -352,3 +354,12 @@ def test_the_night_reads_sent_days_of_the_last_week_still_planned_or_done(
                           opener=_api())
 
     assert (read_strength_results(database, "day") is not None) == read
+
+
+@pytest.mark.parametrize("sets, expected", [
+    ([(10, 20), (8, 30), (12, 30)], (30, 12)),  # the heaviest, then the most reps at it
+    ([(0, 40), (None, 35), (6, 25)], (25, 6)),  # 0 reps (not done) and NULL (not counted) are left out
+    ([(None, 0), (0, 10)], None),
+], ids=["heaviest then reps", "uncounted left out", "none left"])
+def test_the_best_set_is_the_heaviest_done_then_the_most_reps_at_it(sets, expected):
+    assert best_set([{"reps_done": reps, "weight_raw": weight} for reps, weight in sets]) == expected

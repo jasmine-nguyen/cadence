@@ -9,7 +9,7 @@ import pytest
 from backend import plan_cleanup
 from tests.support.commands import command_exit_code
 from tests.support.core_rows import (
-    adjustment_row, new_id, new_user, plan_row, strength_workout_row, user_row, workout_row,
+    adjustment_row, new_id, new_user, plan_row, strength_set_row, strength_workout_row, user_row, workout_row,
 )
 from tests.support.plan_history import day_statuses, plan_with_history_rows, rows_of_plan
 
@@ -107,6 +107,25 @@ def test_removing_a_plan_clears_its_rows_from_the_safety_copy_of_the_old_session
     assert rows_of_plan(database, plan_id) == {}
     assert database.execute("SELECT id, adjustment_id FROM legacy_workouts") == [
         {"id": one_off, "adjustment_id": None}]
+
+
+# An achievement stays when the plan of the session that earned it is removed: it never blocks the removal.
+def test_removing_a_plan_keeps_an_achievement_earned_on_its_strength_day(backend_db):
+    database = backend_db[0]
+    user_id, plan_id, day_id = new_user(database), new_id(), new_id()
+    database.batch([
+        plan_row(plan_id, user_id),
+        strength_workout_row(user_id, plan_id, day="2026-11-20", strength_id=day_id),  # lifted, never marked done
+        strength_set_row(user_id, day_id, "2026-11-20", 0, 0, 301, "Seated Row", 8, 30),
+        ("INSERT INTO strength_achievements (id, user_id, kind, achievement_key, workout_id, achieved_on, found_on,"
+         " rank) VALUES (?, ?, 'best', ?, ?, '2026-11-20', '2026-11-20', 50)",
+         (new_id(), user_id, f"best:301:{day_id}", day_id)),
+    ])
+
+    database.batch(plan_cleanup.remove_plan_statements(plan_id))
+
+    assert rows_of_plan(database, plan_id) == {}
+    assert [row["workout_id"] for row in database.execute("SELECT workout_id FROM strength_achievements")] == [day_id]
 
 
 # Removing a plan deletes the rows of every table that points at a plan or at its workouts, strength days or
