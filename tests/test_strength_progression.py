@@ -63,6 +63,9 @@ MISSED = [(10, 5), (8, 5), (6, 5)]
     # Never above the rope's 25 kg cap, and never under one step; a step the limits undo isn't called a step.
     ("running", 10, [_session("2026-12-30", [(10, 25)] * 3, planned_weight=25)], False, False, 25, 10, "at_limit"),
     ("running", 10, [_session("2026-12-30", [(10, 0.5)] * 3, planned_weight=0.5)], False, True, 0.5, 10, "at_limit"),
+    # Tone at the cap with every set at the top: no heavier, so reps stay at 15 rather than dropping to 10.
+    ("tone", 15, [_session("2026-12-30", [(15, 25)] * 3, planned_weight=25, planned_reps=15, goal="tone")], False,
+     False, 25, 15, "at_limit"),
     ("running", 10, [_session("2026-12-30", [(10, 0.3)] * 3)], False, False, 0.5, 10, "lowered"),
     # A read within half a step of the planned weight (the machine's unit rounding) is the planned weight.
     ("running", 10, [_session("2026-12-30", [(10, 4.9)] * 3)], False, False, 5.5, 10, "step_weight"),
@@ -184,22 +187,30 @@ def test_a_break_or_pain_holds_her_next_weights_back(backend_db, last_session, h
         assert _sets_of(database, "soon", 202) == _sets_of(database, "later", 202) == squat_each_day
 
 
-def test_a_tone_rep_rise_that_no_longer_fits_the_session_steps_the_weight_instead_last_exercise_first(backend_db):
+@pytest.mark.parametrize("deadlift_kg, deadlift_next, deadlift_line", [
+    (3, {(3.5, 10)}, "Up to 3.5 kg: you hit every rep last time."),
+    # [A6] At the single handle's 15 kg cap the fit's weight step can't happen: no line claims one.
+    (15, {(15, 10)}, None),
+])
+def test_a_tone_rep_rise_that_no_longer_fits_the_session_steps_the_weight_instead_last_exercise_first(
+        backend_db, deadlift_kg, deadlift_next, deadlift_line):
     """A 17-min session (1020 s) holds the workout (1008 s) plus one exercise's rep rise (12 s), not two: the
     deadlift, last, goes up a weight step with its reps kept, and the squat gets its extra rep."""
     database = backend_db[0]
     user_id, plan_id = seed_user_with_plan(database, strength_goal="tone", strength_session_minutes=17)
     workout = _legs(warm_up_rest=13)
+    for one in workout["exercises"][2]["sets"]:
+        one["weight"] = deadlift_kg
     save_shortlist_and_strength_day(database, user_id, plan_id, "2027-01-02", strength_id="next",
                                     steps_json=json.dumps(workout))
     _hit_every_rep(database, user_id, plan_id, "2026-12-30", workout)
 
     apply_strength_progression(database, user_id, "2026-12-31")
 
-    assert (_sets_of(database, "next", 202), _sets_of(database, "next", 203)) == ({(8, 11)}, {(3.5, 10)})
+    assert (_sets_of(database, "next", 202), _sets_of(database, "next", 203)) == ({(8, 11)}, deadlift_next)
     [row] = database.execute("SELECT strength_progress_json FROM workouts WHERE id = 'next'")  # [A4]
-    assert progress_lines(row["strength_progress_json"]) == {
-        "202": "Up to 11 reps: you hit every rep last time.", "203": "Up to 3.5 kg: you hit every rep last time."}
+    lines = progress_lines(row["strength_progress_json"])
+    assert (lines.get("202"), lines.get("203")) == ("Up to 11 reps: you hit every rep last time.", deadlift_line)
 
 
 def _barbell(weight=10, reps=10):
