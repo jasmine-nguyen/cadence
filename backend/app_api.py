@@ -30,6 +30,7 @@ from backend.iso_dates import parse_iso_date
 from backend.plan_overview import build_plan_overview, read_coach_state
 from backend.plan_pause import PlanPauseError, earliest_change_day, nightly_check_done, pause_plan, resume_plan
 from backend.plan_validation import PROGRESSIONS, valid_run_cap
+from backend.strength_progress import read_exercise_history
 from backend.today_summary import build_today
 from backend.user_time_zone import local_today
 from backend.workout_detail import build_strength_detail, build_workout, mark_workout_done, skip_workout
@@ -250,6 +251,16 @@ def get_activity(database: Database, request: Request) -> Response:
     return Response(200, activity) if activity else Response(404, {"error": "not found"})
 
 
+def get_strength_exercise(database: Database, request: Request) -> Response:
+    """One exercise's history for its page, from her own saved GM2 sets only. An id that isn't a positive whole
+    number, or an exercise she has never done (another person's included), is 404, never echoed."""
+    raw = request.path_params["id"]
+    exercise_id = int(raw) if raw.isascii() and raw.isdigit() else 0
+    in_range = 0 < exercise_id < 2**63  # past SQLite's integer limit the database refuses it: never saved, so not found
+    history = read_exercise_history(database, request.user_id, exercise_id) if in_range else None
+    return Response(200, history) if history else Response(404, {"error": "not found"})
+
+
 def _user_today(database: Database, user_id: str) -> date:
     """Today in her time zone (Melbourne when unset or unknown)."""
     rows = database.execute("SELECT timezone FROM users WHERE id = ?", (user_id,))
@@ -398,9 +409,9 @@ def post_plan_strength_days(database: Database, request: Request) -> Response:
     `strengthDaysPerWeek`, `strengthSessionMinutes` and `strengthChange` {added, removed, weeksShort, firstDay,
     lengthChanged, exercisesPending}.
 
-    New days copy the plan's workout of their kind at its length; a kind the plan has none for, and upcoming unsent
-    days written for another length, get their exercises from the plan-build Lambda (`exercisesPending`; until then a
-    day keeps its old workout); if it can't start, `--strength-only` writes them. Refused with 409 and a `code`
+    New days copy the plan's workout of their kind at its length and goal; a kind the plan has none for, and upcoming
+    unsent days written for another length or goal, get their exercises from the plan-build Lambda (`exercisesPending`;
+    until then a day keeps its old workout); if it can't start, `--strength-only` writes them. Refused with 409 and a `code`
     (nothing saved; `gym_not_connected`: strength days without a Speediance login); errors never echo the input.
     """
     body = request.body
@@ -418,18 +429,45 @@ def post_plan_strength_days(database: Database, request: Request) -> Response:
             return Response(400, {"error": "bad strength days"})
         return Response(409, {"error": "can't change strength days", "code": error.code})
     plan_id, claim_id = change.pop("planId"), change.pop("claimId")
-    pending = change.pop("fillNeeded")
+    pending = change.pop("fillNeeded") and _start_strength_fill_or_release(database, request, plan_id, claim_id)
     minutes = change.pop("sessionMinutes")
-    if pending:
-        try:
-            request.start_strength_fill(plan_id)
-        except Exception as error:  # the type only: AWS text may hold the payload
-            print(f"strength fill: couldn't start ({type(error).__name__}); --strength-only fills the days",
-                  file=sys.stderr)
-            pending = False
-            coach_limits.release_claim(database, claim_id)  # the coach was never asked: her place goes back
     return Response(200, {"strengthDaysPerWeek": count, "strengthSessionMinutes": minutes,
                           "strengthChange": {**change, "exercisesPending": pending}})
+
+
+def _start_strength_fill_or_release(database: Database, request: Request, plan_id: str, claim_id: str) -> bool:
+    """Start the plan-build Lambda's strength fill for a change that needs it; whether it started. One that can't
+    start gives her claimed place back (`--strength-only` fills the days)."""
+    try:
+        request.start_strength_fill(plan_id)
+    except Exception as error:  # the type only: AWS text may hold the payload
+        print(f"strength fill: couldn't start ({type(error).__name__}); --strength-only fills the days",
+              file=sys.stderr)
+        coach_limits.release_claim(database, claim_id)  # the coach was never asked: her place goes back
+        return False
+    return True
+
+
+def post_plan_strength_goal(database: Database, request: Request) -> Response:
+    """Set her active plan's strength goal only (`{"strengthGoal": "running"|"tone"}`): her strength days and session
+    length never change. Replies {strengthGoal, changed, firstDay, exercisesPending, exercisesNotStarted}: upcoming
+    unsent days copy a workout the plan has for the goal, else the plan-build Lambda rewrites them
+    (`exercisesPending`; until then a day keeps its old workout); `exercisesNotStarted` when that job couldn't start
+    (they keep their workouts; `--strength-only` writes them). Refused with 409 and a `code` (nothing saved); errors
+    never echo the input."""
+    goal = request.body.get("strengthGoal") if isinstance(request.body, dict) else None
+    try:
+        change = strength_schedule.change_strength_goal(database, request.user_id, goal, datetime.now(timezone.utc),
+                                                        limits_exempt=request.limits_exempt)
+    except strength_schedule.StrengthDaysError as error:
+        if error.code == "bad_goal":
+            return Response(400, {"error": "bad strength goal"})
+        return Response(409, {"error": "can't change strength goal", "code": error.code})
+    needed = change["fillNeeded"]
+    pending = needed and _start_strength_fill_or_release(database, request, change["planId"], change["claimId"])
+    return Response(200, {"strengthGoal": change["strengthGoal"], "changed": change["changed"],
+                          "firstDay": change["firstDay"], "exercisesPending": pending,
+                          "exercisesNotStarted": needed and not pending})
 
 
 def _watch_update(now: datetime) -> str:
@@ -932,6 +970,7 @@ ROUTES: dict[str, Handler] = {
     "GET /activities/{id}": get_activity,
     "GET /today": get_today,
     "GET /insights": get_insights,
+    "GET /strength/exercises/{id}": get_strength_exercise,
     "POST /workouts": post_workout,
     "GET /workouts/{id}": get_workout,
     "GET /weather/{date}": get_weather,
@@ -941,6 +980,7 @@ ROUTES: dict[str, Handler] = {
     "POST /plan/pause": post_plan_pause,
     "POST /plan/resume": post_plan_resume,
     "POST /plan/strength-days": post_plan_strength_days,
+    "POST /plan/strength-goal": post_plan_strength_goal,
     "POST /plan/pace": post_plan_pace,
     "GET /plan/pace": get_plan_pace,
     "POST /plan/pace/estimate": post_plan_pace_estimate,

@@ -232,6 +232,28 @@ strength page shows "What you lifted". Never print or log the weights, session i
   session's field names, exercise and set counts, short or empty sets, and how the read weights compare with the
   kg Cadence sent (`≈ same`, `≈ ×2.2 (pounds)`, …), never the values.
 
+#### Strength achievements (`strength_achievements.py`)
+
+Right after the results, the night looks for achievements and saves each once in `strength_achievements`
+(migration 0045; one row per `achievement_key`, so a rerun adds nothing). Plain code, no Claude; the rules'
+numbers are in the constants block at the top of the file:
+
+- **best**: a session's best set (`strength_results.best_set`: the heaviest with reps done, then the most reps at
+  it) beats every session she had already done on that exercise (saved before that night, whatever its date,
+  or that night and earlier), at a weight above 0. A first time is never a best.
+- **gain**: a session's best weight 50% (then 100%) over her first week's on that exercise, once that first week is
+  14 days older than the session.
+- **sessions**: her done strength days (hand-marked too) reach 1, 5, 10, 25, 50 or 100.
+- **streak**: every strength day done in each of the last 4 weeks (then 8, 12, …) that had one, up to the last
+  week fully past; a week with none neither continues nor breaks it, and a skip the night shifted and she then did
+  counts as done.
+
+Best and gain come only from sessions saved that night, so the backfill never earns one. Rows are ranked rarest
+first (`rank`) and weights stay raw (converted only when worded). Every row is saved `quiet`: nothing is sent or
+shown yet (CAD-187 sends them). It prints a count only (`strength: achievements saved N`); a failure prints
+`strength: achievements check failed (<type>)` and never fails the night. Plan removal keeps them (no foreign key
+on `workout_id`).
+
 A local `python -m backend.nightly --user-id <user id>` now runs the tool too, so her Speediance login must be stored on any
 night with a strength day tomorrow; without it the night fails after the sync.
 
@@ -273,7 +295,13 @@ three-quarters of it unless eased. Each strength day records the length its work
 (`workouts.planned_duration_seconds` on the strength day), and a new day copies only a workout of the plan's length. Her
 strength goal (`plans.strength_goal`: `running` or `tone`, migration 0036; older plans `running`) shapes the session:
 `tone` asks for 10–15 reps over several muscles and holds each muscle to 4 sets a session (`TONE_SETS_PER_MUSCLE`,
-checked). The plan coach gets it too and fits a weekly leg day when the week's rules leave room. The workout is named
+checked). The plan coach gets it too and fits a weekly leg day when the week's rules leave room. Each workout records
+the goal it was written for (`workouts.strength_goal`, migration 0043; NULL counts as the plan's), and copies match it as
+they match the length. `POST /plan/strength-goal` (`strength_schedule.change_strength_goal`, plain code) changes only
+the goal on a plan with strength days: never a day's count, date or length. Upcoming unsent planned days (from the
+earliest change day an hour from now) copy a workout of the new goal when the plan has one, else the fill job
+(`plan_generation.fill_strength_days`) asks the coach once per focus, under a `strength_fill` place. A rewrite overwrites the upcoming days, so switching back
+is free only while a sent, past or done day still holds a workout for that goal and length. The workout is named
 `Cadence · <title>`. A new plan asks it once per focus its strength days use and stores the workout
 on those days (the strength day's `workouts.steps_json`, see plan generation); the nightly check sends it to
 the machine the night before (see "Nightly push to the GM2"). Print a sample to review (one paid Claude call, two on a retry):
@@ -1127,7 +1155,18 @@ the latest saved values (HRV is COROS sleep-HRV, rounded; no sleep figure, ADR-0
 yesterday. `benchmark` (needs a saved
 result): `{metres, previousMetres}`, her latest 5-min distance and the one before it (null with one); the app
 writes them in metres or yards. `shoe` (needs a current pair, see Shoes):
-`{name, km, startDate}`; the app compares `km` with her Settings limit (gold from 85%).
+`{name, km, startDate}`; the app compares `km` with her Settings limit (gold from 85%). `strength`
+(`backend/strength_progress.py`; needs a saved GM2 session, locked `"reason": "no_sessions"`): `{sessionsThisWeek,
+volumeKgThisWeek, weeks, months, gains, sessionsNeeded, readyExercises}`, kg through `SPEEDIANCE_WEIGHT_TO_KG` only
+(never her Units). `weeks` (8 Mon–Sun) and `months` (6) carry `volumeKg` and `sessions` of days with saved sets.
+A gain compares an exercise's first session with her best set since (`strength_results.best_set`: heavier, then
+more reps), same exercise id only, once it has 3 sessions with counted reps; `sessionsNeeded` is how many more the
+closest exercise needs. Top 3 by weight rise share, then reps rise share (bodyweight: reps only).
+
+**`GET /strength/exercises/{id}`** (`strength_progress.read_exercise_history`, read-only): one exercise's history
+from her own saved sets, `{id, title, best, points, recent, sessionsNeeded}` (each counted session's best oldest
+first; her last 5 sessions newest first, `reps` null when not counted), in kg. An id that isn't a positive whole
+number, or one she has never done, is 404 `not found`, never echoed.
 
 **`GET /plan`** (`backend/plan_overview.py`) reads only, for today in her time zone like `GET /today`.
 

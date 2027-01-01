@@ -25,7 +25,7 @@ import subprocess
 import time
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
-from typing import Any
+from typing import Any, NamedTuple
 
 from backend.account_logins import user_credentials
 from backend.db import Database, connect
@@ -54,6 +54,25 @@ def majority_weight(weights: list[float]) -> float:
     """The weight most reps were done at; on a tie the lighter one; 0 with none."""
     counts = Counter(weight for weight in weights if number_or_none(weight) is not None)
     return min(counts, key=lambda weight: (-counts[weight], weight), default=0)
+
+
+def best_set(sets) -> tuple[float, int] | None:
+    """The best of `{weight_raw, reps_done}` sets as (weight, reps): the heaviest, then the most reps at that weight.
+    Sets with no reps counted (NULL) or none done (0) are left out; None when none is left."""
+    done = [(row["weight_raw"], row["reps_done"]) for row in sets if row["reps_done"]]
+    return max(done, default=None)
+
+
+def read_exercise_sets(database: Database, user_id: str, exercise_ids) -> list[dict]:
+    """Her saved sets of these exercises, oldest first: `{workout_id, scheduled_date, exercise_id, exercise_name,
+    weight_raw, reps_done}`."""
+    ids = sorted(set(exercise_ids))
+    if not ids:
+        return []
+    return database.execute(
+        "SELECT workout_id, scheduled_date, exercise_id, exercise_name, weight_raw, reps_done FROM strength_sets"
+        f" WHERE user_id = ? AND exercise_id IN ({', '.join('?' * len(ids))})"
+        " ORDER BY scheduled_date, workout_id, exercise_index, set_index", (user_id, *ids))
 
 
 def _rep_weights(one_set: dict) -> list:
@@ -167,12 +186,17 @@ def _read_detail(api: SpeedianceSession, session: dict, timeout: float = READ_TI
     return api.get(DETAIL_PATH.format(training_id=session.get("training_id")), timeout=timeout)
 
 
+class SavedResults(NamedTuple):
+    lines: list[str]  # status lines: counts and error types only
+    workout_ids: list[str]  # the sessions whose results this call saved
+
+
 def save_strength_results(database: Database, creds: dict, user_id: str, today: date, dry_run: bool = False,
                           run: Runner = subprocess.run, first_day: date | None = None,
                           budget_s: float = RESULTS_BUDGET_S, list_timeout_s: float = LIST_TIMEOUT_S,
-                          clock=time.monotonic) -> list[str]:
+                          clock=time.monotonic) -> SavedResults:
     """Save what she lifted in each sent strength session from `first_day` (default: 6 days ago) to today that has
-    no results yet; the status lines (counts and error types only). Skips the Speediance login with no such day.
+    no results yet. Skips the Speediance login with no such day.
     `dry_run`: lists the sessions, reads no detail, writes nothing. Never raises.
     `budget_s`: the whole step's seconds (`math.inf` for the backfill), `list_timeout_s` the session list's share;
     sessions it leaves unread, and every one after Speediance stops answering, wait for a later night.
@@ -182,17 +206,17 @@ def save_strength_results(database: Database, creds: dict, user_id: str, today: 
     try:
         days = _sent_days(database, user_id, first_day, today)
         if not days:
-            return []
+            return SavedResults([], [])
         sessions = get_workouts(creds, _list_days(today, first_day), run=run, timeout=list_timeout_s) or []
         matched = [(day, session) for day in days if (session := _matching_session(day, sessions))]
         if dry_run:
-            return [f"would read {len(matched)} strength session(s)"]
+            return SavedResults([f"would read {len(matched)} strength session(s)"], [])
         if not matched:
-            return ["strength: results saved for 0 session(s)"]
+            return SavedResults(["strength: results saved for 0 session(s)"], [])
         api = SpeedianceSession(creds)
     except Exception as error:  # a failed read never fails the night; its text may hold her details
-        return [f"strength: results read failed ({type(error).__name__})"]
-    saved, failures, left = 0, Counter(), 0
+        return SavedResults([f"strength: results read failed ({type(error).__name__})"], [])
+    saved_ids, failures, left = [], Counter(), 0
     for index, (day, session) in enumerate(matched):
         remaining = deadline - clock()
         if remaining < MIN_READ_S:
@@ -203,23 +227,24 @@ def save_strength_results(database: Database, creds: dict, user_id: str, today: 
             sets, volume = sets_from_detail(detail, _bodyweight_ids(day))
             if sets:  # nothing readable: left to retry
                 database.batch(_save_statements(user_id, day, session, sets, volume))
-                saved += 1
+                saved_ids.append(day["id"])
         except SpeedianceUnreachableError as error:  # the next read would wait as long: stop here
             failures[type(error).__name__] += 1
             left = len(matched) - index - 1
             break
         except Exception as error:  # one session's failure leaves the others
             failures[type(error).__name__] += 1
-    lines = [f"strength: results saved for {saved} session(s)"]
+    lines = [f"strength: results saved for {len(saved_ids)} session(s)"]
     if failures:
         lines.append(f"strength: results read failed for {sum(failures.values())}"
                      f" ({', '.join(sorted(failures))})")
     if left:
         lines.append(f"strength: results left for a later night: {left}")
-    return lines
+    return SavedResults(lines, saved_ids)
 
 
-def _kg(value):
+def weight_kg(value):
+    """A saved Speediance weight or volume in kg (`SPEEDIANCE_WEIGHT_TO_KG`), to 0.1; None stays None."""
     return None if value is None else round(value * SPEEDIANCE_WEIGHT_TO_KG, 1)
 
 
@@ -237,10 +262,10 @@ def read_strength_results(database: Database, workout_id: str) -> dict | None:
         exercise = exercises.setdefault(row["exercise_index"], {
             "id": row["exercise_id"], "title": row["exercise_name"], "sets": []})
         exercise["sets"].append({"targetReps": row["target_reps"], "reps": row["reps_done"],
-                                 "weightKg": _kg(row["weight_raw"])})
+                                 "weightKg": weight_kg(row["weight_raw"])})
     seconds = rows[0]["actual_duration_seconds"]
     return {"minutes": None if seconds is None else round(seconds / 60),
-            "volumeKg": _kg(rows[0]["strength_volume_raw"]), "exercises": list(exercises.values())}
+            "volumeKg": weight_kg(rows[0]["strength_volume_raw"]), "exercises": list(exercises.values())}
 
 
 def weight_ratio_category(read: float, sent: float) -> str:
@@ -306,7 +331,7 @@ def main(argv: list[str] | None = None) -> None:
         if args.backfill:
             for line in save_strength_results(database, creds, user_id, today, dry_run=args.dry_run,
                                               first_day=today - timedelta(days=BACKFILL_DAYS - 1),
-                                              budget_s=math.inf, list_timeout_s=MANUAL_LIST_TIMEOUT_S):
+                                              budget_s=math.inf, list_timeout_s=MANUAL_LIST_TIMEOUT_S).lines:
                 print(line)
             return
         days = _sent_days(database, user_id, args.date, args.date, needing_results=False)

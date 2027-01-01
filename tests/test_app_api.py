@@ -38,6 +38,7 @@ from tests.support.health_summaries import POOR_RECOVERY
 from tests.support.login_claims import login_claims
 from tests.support.plan_goals import ONBOARDING_BODY, ONBOARDING_BODY_WITH_STRENGTH, onboarding_body
 from tests.support.strength_replies import sample_strength_workout
+from tests.support.strength_sets import save_session, save_sets
 
 JAS_EMAIL = "jas@example.test"
 INVITED = frozenset({JAS_EMAIL})
@@ -2279,14 +2280,11 @@ def test_a_strength_day_opens_with_its_exercises_and_says_what_she_can_still_do(
 
     # A done day shows what she lifted, as the nightly check saved it from the GM2 (exercise and set order kept).
     database.execute("UPDATE workouts SET actual_duration_seconds = 1920, strength_volume_raw = 196 WHERE id = 'done'")
-    database.batch([(
-        "INSERT INTO strength_sets (workout_id, user_id, scheduled_date, exercise_index, set_index, exercise_id,"
-        " exercise_name, target_reps, reps_done, weight_raw, volume_raw) VALUES ('done', ?, '2026-11-23', ?, ?, ?, ?,"
-        " ?, ?, ?, ?)", (sub, *row)) for row in [
-            (1, 1, 202, "Barbell Back Squat", 10, 8, 8, 64),
-            (0, 0, 201, "Jumping Jack", 20, None, 0, 0),
-            (1, 0, 202, "Barbell Back Squat", 10, 10, 8, 80),
-    ]])
+    save_sets(database, sub, "done", "2026-11-23", [
+        (1, 1, 202, "Barbell Back Squat", 10, 8, 8, 64),
+        (0, 0, 201, "Jumping Jack", 20, None, 0, 0),
+        (1, 0, 202, "Barbell Back Squat", 10, 10, 8, 80),
+    ])
     assert detail("done").body["results"] == {
         "minutes": 32, "volumeKg": 196, "exercises": [
             {"id": 201, "title": "Jumping Jack", "sets": [{"targetReps": 20, "reps": None, "weightKg": 0}]},
@@ -2312,6 +2310,44 @@ def test_a_strength_day_opens_with_its_exercises_and_says_what_she_can_still_do(
     # Paused: the day is on hold and neither can be done.
     database.execute("UPDATE plans SET status = 'paused', paused_on = '2026-11-25' WHERE id = ?", (plan_id,))
     assert offers("today") == ("onhold", False, False)
+
+
+def test_an_exercises_page_shows_her_own_history_of_it_and_any_other_exercise_or_id_is_not_found(
+    backend_db, monkeypatch
+):
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 3, 1, 0, tzinfo=timezone.utc))
+    plan_id, stranger_plan = new_id(), new_id()
+    database.batch([plan_row(plan_id, sub, strength_days_per_week=2), user_row("someone-else"),
+                    plan_row(stranger_plan, "someone-else")])
+    # Her two Seated Row sessions (an uncounted warm-up set in the second), and someone else's heavier ones.
+    first = save_session(database, sub, plan_id, "2026-11-23", [(0, 0, 202, "Seated Row", 10, 10, 4, 40)], 40)
+    second = save_session(database, sub, plan_id, "2026-11-30", [
+        (0, 0, 202, "Seated Row", 10, None, 0, 0), (0, 1, 202, "Seated Row", 10, 12, 5, 60)], 60)
+    save_session(database, "someone-else", stranger_plan, "2026-11-30", [(0, 0, 202, "Seated Row", 10, 10, 30, 300)])
+    save_session(database, "someone-else", stranger_plan, "2026-11-29", [(0, 0, 777, "Cable Fly", 10, 10, 9, 90)])
+
+    def exercise(exercise_id):
+        return handle_request(database, "GET", f"/strength/exercises/{exercise_id}", _claims(sub), None, INVITED)
+
+    reply = exercise(202)
+    assert reply.status == 200
+    assert reply.body == {
+        "id": 202, "title": "Seated Row",
+        "best": {"weightKg": 5, "reps": 12, "date": "2026-11-30"},
+        "points": [{"date": "2026-11-23", "weightKg": 4, "reps": 10}, {"date": "2026-11-30", "weightKg": 5, "reps": 12}],
+        "recent": [
+            {"workoutId": second, "date": "2026-11-30",
+             "sets": [{"reps": None, "weightKg": 0}, {"reps": 12, "weightKg": 5}]},
+            {"workoutId": first, "date": "2026-11-23", "sets": [{"reps": 10, "weightKg": 4}]},
+        ],
+        "sessionsNeeded": 1,
+    }
+    # Someone else's exercise, one she's never done and ids that aren't a positive whole number: not found, unechoed.
+    # [A1] a whole number too big for the database is still an exercise she's never done
+    for exercise_id in (777, 999, "abc", 0, -202, "2.5", "9" * 20):
+        missing = exercise(exercise_id)
+        assert (missing.status, missing.body) == (404, {"error": "not found"}), exercise_id
 
 
 def _mark_done(database, sub, workout_id):
@@ -4325,6 +4361,69 @@ def test_post_plan_strength_days_maps_a_refusal_and_starts_the_exercises_job_onl
     still_saved = call({"strengthDays": 1}, starter=_failing_starter(tried))
     assert tried == [plan_id]
     assert (still_saved.status, still_saved.body["strengthChange"]["exercisesPending"]) == (200, False)
+
+
+STRENGTH_GOAL = "/plan" + "/strength-goal"
+
+
+def test_post_plan_strength_goal_saves_her_goal_starts_the_rewrite_only_when_needed_and_gives_a_place_back_when_it_cant(
+        backend_db, monkeypatch):
+    # Monday 7 Dec, 10:00 Melbourne: the earliest change day is Tuesday 8 Dec. Her plan has 1 strength day a week and
+    # an upcoming upper/core day (Wed 9) holding a workout written for `running`. The module's own tests cover what a
+    # save writes; this covers the route's part only.
+    database = backend_db[0]
+    monday_10am = datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc)
+    sub = _jas_with_a_profile(database, monkeypatch, monday_10am)
+    plan_id, _, rows = _four_week_plan_from_30_nov(sub)
+    database.batch(rows + [
+        ("UPDATE plans SET strength_days_per_week = 1 WHERE id = ?", (plan_id,)),
+        strength_workout_row(sub, plan_id, day="2026-12-09", focus="upper_core", title="Upper body & core strength",
+                             steps_json='{"exercises": []}', strength_goal="running"),
+    ])
+    store_logins_from(database, STORED_LOGIN_KEYS, sub)
+    started = []
+
+    def call(body, starter=started.append):
+        return handle_request(database, "POST", STRENGTH_GOAL, _claims(sub), body, frozenset(),
+                              start_strength_fill=starter)
+
+    for body in ({"strengthGoal": "bulk-secret"}, {"strengthGoal": None}, {}, None, ["tone"]):
+        refused = call(body)
+        assert (refused.status, refused.body) == (400, {"error": "bad strength goal"}), body  # never echoes it
+
+    # No workout for tone yet: the rewrite is needed, but its Lambda can't start, so her place goes back.
+    not_started = call({"strengthGoal": "tone"}, starter=_failing_starter())
+    assert (not_started.status, not_started.body) == (200, {
+        "strengthGoal": "tone", "changed": True, "firstDay": "2026-12-08", "exercisesPending": False,
+        "exercisesNotStarted": True})
+    assert usage_kinds(database, sub) == []
+    assert _plan(database, sub)["strengthGoal"] == "tone"  # still there after a reload
+
+    # Back to running: Wed 9 was already written for it, so no coach and no place.
+    back = call({"strengthGoal": "running"})
+    assert (back.status, back.body) == (200, {
+        "strengthGoal": "running", "changed": True, "firstDay": "2026-12-08", "exercisesPending": False,
+        "exercisesNotStarted": False})
+    assert started == [] and usage_kinds(database, sub) == []
+
+    tone = call({"strengthGoal": "tone"})
+    assert (tone.status, tone.body) == (200, {
+        "strengthGoal": "tone", "changed": True, "firstDay": "2026-12-08", "exercisesPending": True,
+        "exercisesNotStarted": False})
+    assert started == [plan_id]
+    assert [kind for kind, _ in usage_kinds(database, sub)] == ["strength_fill"]
+
+    same = call({"strengthGoal": "tone"})
+    assert (same.status, same.body["changed"], same.body["exercisesPending"]) == (200, False, False)
+    assert started == [plan_id] and len(usage_kinds(database, sub)) == 1
+
+    plan = _plan(database, sub)
+    assert (plan["strengthGoal"], plan["strengthDaysPerWeek"]) == ("tone", 1)
+
+    database.execute("UPDATE plans SET status = 'paused', paused_on = '2026-12-07' WHERE id = ?", (plan_id,))
+    paused = call({"strengthGoal": "running"})
+    assert (paused.status, paused.body) == (409, {"error": "can't change strength goal", "code": "no_active_plan"})
+    assert database.execute("SELECT strength_goal FROM plans WHERE id = ?", (plan_id,)) == [{"strength_goal": "tone"}]
 
 
 PLAN_PACE = "/plan" + "/pace"

@@ -203,7 +203,7 @@ def read_skipped_workouts(database: Database, user_id: str, first_day: str, last
 # What a copy of a workout keeps: everything but its date, status, results, COROS name and `ease_reasons` (only the
 # save that eases or holds a run passes those on: a run moved or copied by the coach loses them).
 COPY_COLUMNS = ("type", "title", "steps_json", "planned_duration_seconds", "planned_distance_km", "session_type",
-                "why_today")
+                "why_today", "strength_goal")
 _INSERT_INTO = (
     "INSERT INTO workouts (id, user_id, plan_id, adjustment_id, scheduled_date, {columns}, ease_reasons, status, created_at)"
 ).format(columns=", ".join(COPY_COLUMNS))
@@ -235,7 +235,7 @@ def planner_workout_insert(workout: dict, user_id: str, plan_id: str, adjustment
     row = {"type": "run", "title": workout["title"],
            "steps_json": json.dumps(coros_steps(workout["blocks"], bands)),
            "planned_duration_seconds": block_seconds(workout["blocks"]),
-           "planned_distance_km": None, "session_type": workout["session_type"]}
+           "planned_distance_km": None, "session_type": workout["session_type"], "strength_goal": None}
     return copied_workout_insert(row, user_id, plan_id, adjustment_id, workout["date"], workout["why_today"], now)
 
 
@@ -367,7 +367,7 @@ _MOVED_COPY_SQL = (
 _SCREEN_ROWS_SQL = (
     "SELECT w.id, w.scheduled_date, w.type, w.title, w.steps_json, w.planned_duration_seconds, w.planned_distance_km,"
     " w.status, w.session_type, w.why_today, a.reason AS adjustment_reason, w.actual_duration_seconds, w.actual_distance_km,"
-    " w.effort_rating, w.ease_reasons{moved_copy}"
+    " w.effort_rating, w.ease_reasons, w.strength_goal{moved_copy}"
     " FROM {table} w LEFT JOIN adjustments a ON a.id = w.adjustment_id"
     " WHERE w.user_id = ? AND {owner} AND w.scheduled_date BETWEEN ? AND ? AND w.status IN ({statuses})"
     " ORDER BY w.scheduled_date, w.created_at, w.id"

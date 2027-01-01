@@ -59,6 +59,7 @@ from backend.recovery_signals import (
     RECOVERY_WINDOW_DAYS, dated_days, read_daily_signals, save_daily_signals, summarise_recovery,
 )
 from backend.secrets import get_secrets
+from backend.strength_achievements import save_new_achievements
 from backend.strength_pushes import StrengthPushError, mark_done_from_machine, push_strength_workouts
 from backend.strength_results import save_strength_results
 from backend.weekly_split import WeeklySplit, WeeklySplitError, read_weekly_split
@@ -153,8 +154,12 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
         for line in mark_done_from_machine(database, creds, user_id, today, dry_run=practice):
             print(line)  # counts only; reads the GM2 only after a sent workout for today or yesterday
         # Before tomorrow's GM2 send, so the next session can use them. Counts only; never fails the night.
-        for line in save_strength_results(database, creds, user_id, today, dry_run=practice):
+        strength = save_strength_results(database, creds, user_id, today, dry_run=practice)
+        for line in strength.lines:
             print(line)
+        # Even with no session saved tonight: a hand-marked day can reach a milestone or a streak. Never raises.
+        for line in save_new_achievements(database, user_id, today, strength.workout_ids, dry_run=practice):
+            print(line)  # a count only
         missed = sum(o.status == "missed" for o in comparison.outcomes)
         runs, walks = len(comparison.unplanned_runs), len(comparison.walks)
         saved = "would save" if practice else "saved"
