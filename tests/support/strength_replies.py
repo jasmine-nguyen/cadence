@@ -2,7 +2,8 @@
 the Speediance catalogue lists it), a strength request and a valid strength coach reply.
 
 `strength_request()` is shaped like `backend.strength_generation.build_strength_request`'s result;
-`sample_strength_reply()` passes `check_strength_workout` for a leg day without ease-off. `sample_strength_workout()`
+`sample_strength_reply()` passes `check_strength_workout` for a leg day without ease-off (a real leg request is always
+eased: pass `sets_per_exercise=2` for a reply that passes it). `sample_strength_workout()`
 is that reply in speediance-cli's plan format, and `save_shortlist_and_strength_day` saves her shortlist and a
 strength day holding it.
 """

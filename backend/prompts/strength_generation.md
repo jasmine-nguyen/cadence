@@ -5,7 +5,7 @@ You write the athlete one strength session for her Speediance Gym Monster 2, fro
 `focus` is the session's kind:
 
 - `legs`: legs and glutes, plus some core.
-- `upper_core`: upper body and core only. No leg exercises at all: no quads, hamstrings, glutes, calves, adductors and no full-body moves. An upper-body-and-core day sits next to a run day, so her legs must stay fresh.
+- `upper_core`: upper body and core only. No leg exercises at all: no quads, hamstrings, glutes, calves, adductors and no full-body moves. An upper-body-and-core day may sit next to any run day, even a hard or long one, so her legs must stay fresh.
 
 ## Exercises
 
@@ -36,7 +36,7 @@ The session must fit `session_minutes`, the length she picked. Its time is estim
 
 ## Easing off
 
-`recovery` and `cycle` are null when this session is the plan's standing workout for every day of its focus: write the normal session, not an eased one.
+`recovery` and `cycle` are null when this session is the plan's standing workout for every day of its focus: write the normal session, not an eased one, except a `legs` session, which is always light (the caps below), as it may sit next to an easy run.
 
 When `ease_off` is true, or `recovery.poor` is true, or `cycle` has `easy_days`, ease the session: at most 2 sets per exercise and 12 sets in all, and no heavier weights. Say it's a lighter session in `rationale`, without naming her cycle or period or quoting any health values.
 

@@ -57,9 +57,9 @@ Code checks the run and strength counts, two-in-a-row and leg-strength rules bel
 
 - Exactly `run_days` runs and `strength_days` strength days each week, with at least one rest day.
 - A short week 1 (`first_day` after `start_date`) holds exactly `first_week_split.run_days` runs and at most `first_week_split.strength_days` strength days. Week 2 builds from week 1 as if its missing runs were added at its shortest run's length, not from week 1's lower total.
-- `held_before_start` lists her runs (today's too, only when today is within 2 days before `first_day`) and done strength day in the days just before `first_day` (`date`, `session_type`, and a strength day's `title`; one without "upper" or "core" is a leg day). You can't change them, but they count for the two rules below.
+- `held_before_start` lists her runs (today's too, only when today is within 2 days before `first_day`) and done strength day in the days just before `first_day` (`date`, `session_type`, and a strength day's `title`; one without "upper" or "core" is a leg day, and only one with `light` true may have an easy run or walk-run beside it). You can't change them, but they count for the two rules below.
 - Never more than two run days in a row.
-- No leg-focused strength the day before or after a run day. A strength day next to a run day must be upper body and core only (say so in its title).
+- Leg days are written light. A leg day may have an easy run or walk-run (`easy_run`, `walk_run`) the day before or after it, never any other run (a long run, intervals, fartlek, a benchmark, strides). Prefer a leg day whose next day has no run. At most one leg day a week with a run beside it. Any other strength day next to a run day must be upper body and core only (say so in its title).
 - `strength_goal` `tone` means she wants to tone her legs too: when the rules above leave room for it, make one strength day a week a leg day, and put rest and strength days together to make that room. It never adds or drops a run.
 - If no arrangement of rest days and upper-body-and-core strength fits, keep the runs, drop the strength days, and say so in `rationale`.
 - Strength entries are placeholders only: a title, minutes and a why. No exercises (the strength coach writes them separately).

@@ -54,7 +54,7 @@ from backend.plan_cleanup import retire_or_remove_statements
 from backend.plan_pause import BUILD_ALLOWANCE, earliest_change_day
 from backend.plan_validation import (
     DEFAULT_PROGRESSION, PROGRESSIONS, RULE_REACH_DAYS, RUN_CAP_MIN_RANGE, goal_first_day, strength_focus,
-    valid_run_cap,
+    strength_item_light, valid_run_cap,
 )
 from backend.planned_workouts import (
     RUNS_TABLE, fail_batch_unless_exists, finish_past_plan, plan_week_upsert, planner_workout_insert,
@@ -318,10 +318,11 @@ def read_held_before_start(database: Database, user_id: str, first_day: str, tod
         " AND (status = 'completed' OR (status = 'planned' AND plan_id IS NULL))"
         " ORDER BY scheduled_date",
         (user_id, (start - timedelta(days=RULE_REACH_DAYS)).isoformat(), (start - timedelta(days=1)).isoformat()))
-    strength = database.execute(
-        f"SELECT scheduled_date AS date, 'strength' AS session_type, title FROM workouts WHERE {STRENGTH_SQL}"
+    strength = [{"date": row["date"], "session_type": "strength", "title": row["title"],
+                 "light": strength_item_light(row["title"], row["steps_json"])} for row in database.execute(
+        f"SELECT scheduled_date AS date, title, steps_json FROM workouts WHERE {STRENGTH_SQL}"
         " AND user_id = ? AND scheduled_date = ? AND status = 'completed'",
-        (user_id, (start - timedelta(days=1)).isoformat()))
+        (user_id, (start - timedelta(days=1)).isoformat()))]
     if start - timedelta(days=RULE_REACH_DAYS) <= today < start:
         try:
             # Run sport types only, and not the activity linked to a walk she added (it goes as a run workout).

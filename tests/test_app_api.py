@@ -2435,7 +2435,7 @@ def test_she_can_mark_a_strength_day_done_today_or_in_the_past_week_and_other_da
 
 def test_a_run_moved_next_to_a_saved_leg_strength_day_is_refused_and_saves_nothing(backend_db, monkeypatch):
     # Tue 1 Dec at 21:00 Melbourne: the earliest move day is Wed 2. Week Mon 30 Nov - Sun 6 Dec has one run
-    # (Wed 2) and a leg day on Fri 4: the day before and after it are off limits for a run.
+    # (Wed 2) and a full-size leg day on Fri 4: the day before and after it are off limits for a run.
     database = backend_db[0]
     sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc))
     plan_id = new_id()
@@ -2443,7 +2443,8 @@ def test_a_run_moved_next_to_a_saved_leg_strength_day_is_refused_and_saves_nothi
         plan_row(plan_id, sub, strength_days_per_week=1),
         workout_row(sub, plan_id, day="2026-12-02", workout_id="wed", session_type="easy_run",
                     planned_duration_seconds=1800),
-        strength_workout_row(sub, plan_id, day="2026-12-04", strength_id="legs-fri"),
+        strength_workout_row(sub, plan_id, day="2026-12-04", strength_id="legs-fri",
+                             steps_json=json.dumps(sample_strength_workout(sets_per_exercise=3))),
     ])
     before = _live_runs(database, plan_id)
 
@@ -2454,6 +2455,11 @@ def test_a_run_moved_next_to_a_saved_leg_strength_day_is_refused_and_saves_nothi
 
     # Two days clear of the leg day is fine.
     assert _reschedule(database, sub, "wed", {"date": "2026-12-06"}).status == 200
+    # Once the leg day is light, the easy run may go the day after it.
+    database.execute("UPDATE workouts SET steps_json = ? WHERE id = 'legs-fri'",
+                     (json.dumps(sample_strength_workout(sets_per_exercise=2)),))
+    [moved] = database.execute("SELECT id FROM workouts WHERE type = 'run' AND status = 'planned'")
+    assert _reschedule(database, sub, moved["id"], {"date": "2026-12-05"}).status == 200
 
 
 def _strength_statuses(database):

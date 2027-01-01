@@ -5,13 +5,14 @@ Seam: `check_new_plan(reply, goal)` and `check_adjustment(reply, situation)`, wh
 problems (empty when the reply passes).
 """
 
+import json
 from datetime import date
 
 import pytest
 
 from backend.plan_validation import (
     check_adjustment, check_check_in, check_new_plan, check_pace_change, check_reschedule, check_strength_workout,
-    estimate_strength_seconds,
+    estimate_strength_seconds, is_light_leg_workout,
     strength_focus,
 )
 from backend.exercise_catalog import ALWAYS_ALLOWED, NAME_WORD_ACCESSORY
@@ -50,7 +51,9 @@ PLAN_CASES = {
     "weeks_total_not_the_goal": (plan_with(weeks_total=9), False),
     "week_wrong_for_its_date": (plan_with_workout(0, week=2), False),
     "intervals_and_fartlek_in_one_week": (plan_with_workout(WEEK_8_MONDAY, session_type="fartlek"), False),
-    "leg_strength_next_to_a_run": (plan_with_strength("2026-11-24", "Legs and glutes"), False),
+    # The plan's leg days are written light: between Mon's and Wed's easy runs is fine, beside Sun's long run isn't.
+    "leg_strength_between_easy_runs": (plan_with_strength("2026-11-24", "Legs and glutes"), True),
+    "leg_strength_next_to_a_long_run": (plan_with_strength("2026-11-28", "Legs and glutes"), False),
     "over_10_percent_above_60_min": (_minutes(6, 18), False),  # 64 → 72 min
     "over_20_percent_under_60_min": (_minutes(2, 13), False),  # 40 → 52 min
 }
@@ -841,6 +844,53 @@ def test_a_move_that_breaks_a_rule_again_is_refused_even_when_the_week_already_b
     assert code in [found for found, _ in broken], broken
 
 
+def _with_light(items: list[dict], light_by_day: dict[int, bool | None]) -> list[dict]:
+    """`items` with each listed day's strength item marked `light` (None: the item carries no `light` at all)."""
+    for item in items:
+        day = int(item["date"][-2:])
+        if day in light_by_day and light_by_day[day] is not None:
+            item["light"] = light_by_day[day]
+    return items
+
+
+def _run_moved_beside_wednesdays_leg_day(kind, light):
+    """Week 4 (Mon 7 - Sun 13): Tue 8 easy, Wed 9 leg day (`light`), Fri 11 upper & core, Sat 12 and Sun 13 easy;
+    Monday's run of `kind` moves to Thu 10, beside the leg day. (before, after, light by day)"""
+    week = [(8, EASY), (9, LEGS), (11, UPPER), (12, EASY), (13, EASY)]
+    return [(7, (kind, "Run")), *week], [(10, (kind, "Run")), *week], {9: light}
+
+
+# Tue 8's light leg day already has easy runs beside it (Mon 7, Wed 9); Sunday's easy run moved to Sat 12 puts one
+# beside Fri 11's light leg day too.
+_SECOND_LEG_DAY_BESIDE_A_RUN = ([(7, EASY), (8, LEGS), (9, EASY), (11, LEGS), (13, EASY)],
+                                [(7, EASY), (8, LEGS), (9, EASY), (11, LEGS), (12, EASY)], {8: True, 11: True})
+
+# A light leg day may have an easy run or walk-run beside it; anything else beside it (hard, long, strides, a kind the
+# rules don't know), any run beside a full-size leg day (or one not marked light), or a second leg day with a run
+# beside it in one plan week, is refused.
+LEG_DAY_NEIGHBOUR_MOVES = {
+    "easy_run_beside_a_light_leg_day": (_run_moved_beside_wednesdays_leg_day("easy_run", True), []),
+    "walk_run_beside_a_light_leg_day": (_run_moved_beside_wednesdays_leg_day("walk_run", True), []),
+    **{f"{kind}_beside_a_light_leg_day": (_run_moved_beside_wednesdays_leg_day(kind, True), ["strength_next_to_run"])
+       for kind in ("long_easy_run", "intervals", "fartlek", "benchmark", "strides", "tempo")},
+    "easy_run_beside_a_full_size_leg_day": (
+        _run_moved_beside_wednesdays_leg_day("easy_run", False), ["strength_next_to_run"]),
+    "easy_run_beside_a_leg_day_not_marked_light": (
+        _run_moved_beside_wednesdays_leg_day("easy_run", None), ["strength_next_to_run"]),
+    "a_second_light_leg_day_with_a_run_beside_it_in_one_week": (_SECOND_LEG_DAY_BESIDE_A_RUN, ["strength_next_to_run"]),
+}
+
+
+@pytest.mark.parametrize("week, codes", LEG_DAY_NEIGHBOUR_MOVES.values(), ids=LEG_DAY_NEIGHBOUR_MOVES)
+def test_a_run_moved_beside_a_leg_day_is_allowed_only_when_easy_and_the_leg_day_light(week, codes):
+    before, after, light_by_day = week
+
+    broken = check_reschedule(_with_light(_december_items(before), light_by_day),
+                              _with_light(_december_items(after), light_by_day), WeeklySplit(run_days=4, strength_days=2))
+
+    assert [code for code, _ in broken] == codes, broken
+
+
 # WEEK_EDGE (Sat 28 Nov: intervals Sun 29, easy Mon 30, intervals Tue 1 Dec) with more of the coming week, each
 # already breaking one rule, and a reply breaking it again.
 REPEATED_BREAK_ADJUSTMENTS = {
@@ -1384,6 +1434,21 @@ def test_every_attachment_the_shortlist_can_hold_has_a_weight_ceiling(accessory)
 ])
 def test_strength_focus_reads_upper_or_core_only_as_whole_words(title, focus):
     assert strength_focus(title) == focus
+
+
+def _workout_json(*sets_per_exercise: int) -> str:
+    return json.dumps({"name": "Cadence · Legs", "exercises": [{"id": 202, "sets": [{"reps": 10}] * count}
+                                                               for count in sets_per_exercise]})
+
+
+# A leg day is light within the eased caps (2 sets an exercise, 12 in all): one case each side of each cap. One not
+# written yet will be written light; one that can't be read counts as full size.
+@pytest.mark.parametrize("steps_json, light", [
+    (_workout_json(2, 2, 2, 2, 2, 2), True), (_workout_json(2, 2, 2, 2, 2, 2, 1), False),
+    (_workout_json(1, 2), True), (_workout_json(1, 3), False), (None, True), ("not json", False),
+], ids=["12_sets", "13_sets", "2_sets_an_exercise", "3_sets_on_one", "not_written_yet", "unreadable"])
+def test_a_leg_workout_is_light_only_within_the_eased_set_caps(steps_json, light):
+    assert is_light_leg_workout(steps_json) is light
 
 
 HABIT = sample_goal(progression="habit")

@@ -198,6 +198,8 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
             if resumed:
                 print(f"run_nightly: plan resumed from {resumed.first_day}: {resumed.moved} runs moved"
                       f" {resumed.shift_days} days later")
+                if line := resumed.leg_days_line():
+                    print(f"run_nightly: {line}")
                 if resumed.past_target:
                     print("warning: the plan now ends after its target date")
             # Not resumed: the sync below takes the paused plan's runs off the watch (an app pause has no COROS login).

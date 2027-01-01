@@ -2,7 +2,7 @@ import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import { FieldLabel, OptionCards, SegmentedControl, Text } from '@/components';
 import { StrengthGoal, STRENGTH_GOAL_CHOICES } from '@/state/strengthGoal';
-import { MAX_RUN_DAYS_WITH_LEGS, noRoomForLegDay, sessionMinuteChoices } from '@/state/weeklySplit';
+import { noRoomForLegDay, sessionMinuteChoices } from '@/state/weeklySplit';
 
 interface StrengthChoicesProps {
   runDays: number;
@@ -35,7 +35,7 @@ export function StrengthChoices({ runDays, goal, onGoal, sessionMinutes, onSessi
         <StrengthGoalChoice goal={goal} onGoal={onGoal} />
         {noRoomForLegDay(runDays) ? (
           <Text variant="meta" weight="500" color="textSecondary" style={styles.note}>
-            {`With ${runDays} run days there's rarely room for a leg day, as legs rest the day before and after a run. Strength will be mostly upper body and core. For leg days, choose ${MAX_RUN_DAYS_WITH_LEGS} run days or fewer.`}
+            {`With ${runDays} run days, a leg day can only go between easy runs, so it's kept light and many weeks won't have one yet.`}
           </Text>
         ) : null}
       </View>

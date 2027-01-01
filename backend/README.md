@@ -1207,7 +1207,8 @@ her planned runs to another day of its Mon–Sun plan week; a planned run alread
   swap that would put a run before the earliest change day. 400 for a bad body or date (never echoed), 404 for an
   unknown, other user's or replaced run (so a retry after a move is 404).
 - The week's rules are checked in plain code (`check_reschedule`: one session a date, one hard session a week,
-  never three run days in a row (across the week's edges too), no leg strength next to a run, the weekly split).
+  never three run days in a row (across the week's edges too), no leg strength next to a run but an easy run or
+  walk-run beside a light leg day, the weekly split).
   A move that newly breaks one is 409 `{"error": "breaks the week's rules", "rule": code}` and saves nothing.
 - Saved like every plan change: old rows `replaced`, copies on the new dates under one `app_edit` / `reschedule`
   adjustment, all or nothing (`replace_all_or_fail`): if the nightly check saved a run meanwhile, the batch rolls
@@ -1447,7 +1448,8 @@ every run has watch steps (blocks repeated at least once, steps over 0 seconds),
 one workout a date, exactly `run_days` runs a week (at most, in a part week at
 the end) and at most `strength_days` strength days, never three runs in a row,
 at most one interval or fartlek a week, no leg strength next
-to a run day (its title must say upper or core), and weekly run minutes within
+to a run day (its title must say upper or core) except a light leg day between easy runs or walk-runs (at most one
+such leg day a week; every leg workout is written light, see "the leg-day rule" in AGENTS.md), and weekly run minutes within
 10% (20% under 60 min; the week after a deload may climb back). Adjustment:
 dates from tomorrow to today + 7, each change fits its action and the coming
 week, every added or changed run has watch steps (as a new plan), only today's missed or skipped workouts can be moved

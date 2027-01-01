@@ -3,7 +3,8 @@
 included (`missed_run_moves`).
 
 The week's planned and done runs and the plan's strength days count, plus two days either side (`RULE_REACH_DAYS`):
-no run on a strength day or next to a leg day, no hard days back to back, no three runs in a row, a rest day kept,
+no run on a strength day, only an easy run or walk-run next to a light leg day (at most one such leg day a
+week), no hard days back to back, no three runs in a row, a rest day kept,
 the plan's weekly split (`plan_validation.check_reschedule`). Only rules the change newly breaks count.
 """
 
@@ -12,7 +13,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 
 from backend.db import Database
-from backend.plan_validation import RULE_REACH_DAYS, check_reschedule
+from backend.plan_validation import RULE_REACH_DAYS, check_reschedule, strength_item_light
 from backend.planned_workouts import plan_week, plan_week_start, read_held_workouts
 from backend.strength_days import read_strength_days
 from backend.weekly_split import WeeklySplit, first_week_split
@@ -39,8 +40,11 @@ class WeekRules:
         items leave out missed and skipped rows), or None."""
         def item(row: dict, day: date) -> dict:
             strength = row.get("type") == "strength"
-            return {"date": day.isoformat(), "week": plan_week(self.start, day),
-                    "session_type": "strength" if strength else row["session_type"], "title": row["title"] or ""}
+            found = {"date": day.isoformat(), "week": plan_week(self.start, day),
+                     "session_type": "strength" if strength else row["session_type"], "title": row["title"] or ""}
+            if strength:  # a row without its workout read counts as a full-size leg day (cautious)
+                found["light"] = "steps_json" in row and strength_item_light(found["title"], row["steps_json"])
+            return found
 
         def items(moved: dict[str, date]) -> list[dict]:
             return [item(row, moved.get(row["id"], date.fromisoformat(row["scheduled_date"])))

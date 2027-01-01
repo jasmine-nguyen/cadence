@@ -10,7 +10,7 @@ import uuid
 from datetime import date, timedelta
 
 from backend.db import Database
-from backend.plan_validation import strength_focus, strength_run_gap_days
+from backend.plan_validation import LEG_DAY_NEIGHBOUR_RUN_TYPES, strength_focus, strength_item_light
 from backend.planned_workouts import (
     COPY_COLUMNS, DONE_STATUS, PLANNED_STATUS, SKIPPED_STATUS, can_skip, fail_batch_if_exists, plan_week, reply_status,
 )
@@ -25,6 +25,7 @@ def strength_sql(alias: str = "") -> str:
 
 
 STRENGTH_SQL = strength_sql()
+STRENGTH_TITLES = {"legs": "Leg strength", "upper_core": "Upper body & core strength"}  # days placed in plain code
 
 _STRENGTH_SQL = (
     f"SELECT id, scheduled_date, status, skip_reason, {', '.join(COPY_COLUMNS)} FROM workouts"
@@ -65,11 +66,11 @@ def _written_for_plan_sql(alias: str) -> str:
             f" AND ({alias}.strength_goal IS NULL OR {alias}.strength_goal = {plan_goal_sql(plan_sql)})")
 
 
-def newest_focus_workout_sql(plan_sql: str, focus_sql: str) -> str:
-    """The GM2 workout (`steps_json`) of the plan's newest live strength day of a focus with exercises written for the
-    plan's session length and goal (NULL with none): a replaced day's workout, or one for another length or goal, is
-    never reused."""
-    return ("(SELECT newest.steps_json FROM workouts newest"
+def newest_focus_workout_sql(plan_sql: str, focus_sql: str, column: str = "steps_json") -> str:
+    """The GM2 workout (`steps_json`, or another `column` of its row) of the plan's newest live strength day of a focus
+    with exercises written for the plan's session length and goal (NULL with none): a replaced day's workout, or one
+    for another length or goal, is never reused."""
+    return (f"(SELECT newest.{column} FROM workouts newest"
             f" WHERE {strength_sql('newest')} AND newest.plan_id = {plan_sql} AND newest.session_type = {focus_sql}"
             " AND newest.steps_json IS NOT NULL AND newest.status != 'replaced'"
             f" AND {_written_for_plan_sql('newest')}"
@@ -77,17 +78,30 @@ def newest_focus_workout_sql(plan_sql: str, focus_sql: str) -> str:
 
 
 def strength_day_insert(user_id: str, plan_id: str, day: str, focus: str, title: str, why_today: str,
-                        created_at: str, status_sql: str = "'planned'", status_args: tuple = ()) -> tuple[str, tuple]:
+                        created_at: str, status_sql: str = "'planned'", status_args: tuple = (),
+                        source_workout_id: str | None = None) -> tuple[str, tuple]:
     """One new strength day's INSERT, with a copy of the plan's newest live workout of its focus at the plan's session
-    length and goal (none yet: no exercises, as on a new plan's days), tagged with the plan's goal. `status_sql` (with
-    `status_args`) may be a guard expression that is NULL, failing its batch, when the day can't be saved."""
+    length and goal (none yet: no exercises, as on a new plan's days), or of `source_workout_id`'s workout when given,
+    tagged with the plan's goal. `status_sql` (with `status_args`) may be a guard expression that is NULL, failing its
+    batch, when the day can't be saved (with a source, it must check the source is still live itself)."""
+    copy_sql, copy_args = newest_focus_workout_sql("?", "?"), (plan_id, focus)
+    if source_workout_id is not None:
+        copy_sql, copy_args = "(SELECT steps_json FROM workouts WHERE id = ?)", (source_workout_id,)
     return (
         "INSERT INTO workouts (id, user_id, plan_id, type, scheduled_date, session_type, title, why_today, status,"
         " created_at, planned_duration_seconds, strength_goal, steps_json) VALUES (?, ?, ?, 'strength', ?, ?, ?, ?,"
-        f" {status_sql}, ?, {plan_session_seconds_sql('?')}, {plan_goal_sql('?')}, {newest_focus_workout_sql('?', '?')})",
+        f" {status_sql}, ?, {plan_session_seconds_sql('?')}, {plan_goal_sql('?')}, {copy_sql})",
         (str(uuid.uuid4()), user_id, plan_id, day, focus, title, why_today, *status_args, created_at, plan_id,
-         plan_id, plan_id, focus),
+         plan_id, *copy_args),
     )
+
+
+def beside_leg_refused_sql(alias: str = "") -> str:
+    """The condition that a run row (`alias`, if any) may not sit beside a light leg day: any kind but
+    `LEG_DAY_NEIGHBOUR_RUN_TYPES` (an unknown or missing one included)."""
+    column = f"{alias}.session_type" if alias else "session_type"
+    allowed = ", ".join(f"'{kind}'" for kind in LEG_DAY_NEIGHBOUR_RUN_TYPES)
+    return f"({column} IS NULL OR {column} NOT IN ({allowed}))"
 
 
 def strength_clash_where(user_id: str, plan_id: str, run_days: list[str], seen: list[dict]) -> tuple[str, tuple]:
@@ -95,9 +109,9 @@ def strength_clash_where(user_id: str, plan_id: str, run_days: list[str], seen: 
     would break the week's rules with: on a run's day, or a leg day next to one. Strength days in `seen` (the week
     rules' items the coach read) are left out: its reply was already checked against them, and only new problems
     are refused."""
-    reach = strength_run_gap_days("legs")
+    # Strict on purpose: any run next to a leg day the coach didn't see fails the save, even an easy one.
     near = sorted({(date.fromisoformat(day) + timedelta(days=offset)).isoformat()
-                   for day in run_days for offset in range(-reach, reach + 1)})
+                   for day in run_days for offset in (-1, 0, 1)})
     seen_keys = sorted({f"{item['date']}|{strength_focus(item['title'])}" for item in seen})
     seen_sql = f" AND scheduled_date || '|' || session_type NOT IN ({', '.join('?' * len(seen_keys))})" if seen_keys else ""
     return (f"{STRENGTH_SQL} AND user_id = ? AND plan_id = ? AND status IN ('planned', 'completed')"
@@ -154,9 +168,11 @@ def strength_clash_guard(user_id: str, plan_id: str, run_days: list[str],
 def strength_rule_items(database: Database, user_id: str, plan_id: str, start: date, first_day: str,
                         last_day: str) -> list[dict]:
     """The plan's planned and done strength days from first_day to last_day as the week rules' items
-    (`{date, week, session_type, title}`): a leg day's title says so (`plan_validation.strength_focus`)."""
+    (`{date, week, session_type, title, light}`): a leg day's title says so (`plan_validation.strength_focus`), and
+    `light` whether an easy run may sit beside it (`plan_validation.strength_item_light`)."""
     return [{"date": row["scheduled_date"], "week": plan_week(start, date.fromisoformat(row["scheduled_date"])),
-             "session_type": "strength", "title": row["title"]}
+             "session_type": "strength", "title": row["title"],
+             "light": strength_item_light(row["title"], row["steps_json"])}
             for row in read_strength_days(database, user_id, plan_id, first_day, last_day)]
 
 

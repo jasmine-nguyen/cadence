@@ -26,12 +26,13 @@ export function strengthDayChoices(runDays: number, from = 0): DayChoice[] {
 }
 
 /**
- * The most run days that leave room for a leg day in a repeating week: legs need a day with no run on it or either
- * side, and 4 run days with never three in a row always leave a run beside every free day.
+ * The most run days that leave room for a full-size leg day in a repeating week: a day with no run on it or either
+ * side. With more (never three runs in a row), every free day has a run beside it, so a leg day only goes between
+ * easy runs or walk-runs, kept light (`run_allowed_beside_leg_day` in `backend/plan_validation.py`).
  */
 export const MAX_RUN_DAYS_WITH_LEGS = 3;
 
-/** Whether `runDays` leaves no room for a leg day. */
+/** Whether `runDays` leaves no room for a full-size leg day. */
 export function noRoomForLegDay(runDays: number): boolean {
   return runDays > MAX_RUN_DAYS_WITH_LEGS;
 }

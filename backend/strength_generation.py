@@ -50,7 +50,8 @@ def build_strength_request(database: Database, user_id: str, focus: str, today: 
     """What the strength coach and the checks need. `exercises_by_id` is for the checks only; the session must fit
     `session_minutes` (the length she picked for the plan). `strength_goal` tone caps the sets a muscle
     (`max_sets_per_muscle`; null: no cap).
-    The session is eased when asked, on poor recovery or in her cycle's easy window. A plan's standing workout
+    The session is eased when asked, on a legs day (always light), on poor recovery or in her cycle's easy window.
+    A plan's standing workout
     (`for_whole_plan`) ignores today's recovery and cycle: one bad day mustn't ease every strength day of the plan."""
     rows = read_exercise_catalog(database, user_id)
     if not rows:
@@ -67,7 +68,9 @@ def build_strength_request(database: Database, user_id: str, focus: str, today: 
         "starting_weights_kg": dict(STARTING_WEIGHTS_KG),
         "recovery": recovery,
         "cycle": cycle,
-        "ease_off": bool(ease_off or (recovery and recovery["poor"]) or (cycle and "easy_days" in cycle)),
+        # A leg day may sit beside an easy run (`plan_validation.run_allowed_beside_leg_day`), so it's always light.
+        "ease_off": bool(ease_off or focus == "legs" or (recovery and recovery["poor"])
+                         or (cycle and "easy_days" in cycle)),
         "session_minutes": session_minutes,
         "session_estimate": dict(STRENGTH_SESSION_ESTIMATE),
         "strength_goal": strength_goal,

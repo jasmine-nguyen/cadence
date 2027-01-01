@@ -10,6 +10,7 @@ that limits time limits running minutes as well as total minutes. (Saved steps: 
 blocks: `run_seconds`.)
 """
 
+import json
 import re
 from collections import Counter, defaultdict
 from dataclasses import asdict
@@ -24,6 +25,8 @@ from backend.workout_planner import (
 )
 
 HARD_SESSION_TYPES = ("intervals", "fartlek")
+# The only runs a light leg day may have the day before or after (`run_allowed_beside_leg_day`).
+LEG_DAY_NEIGHBOUR_RUN_TYPES = ("easy_run", "walk_run")
 # A workout title goes into the reminder push and the watch sync's log lines, so it never names her cycle. Whole
 # words for cycle and period ("Easy cycling" is fine: a false match fails the night), word starts for the rest.
 _CYCLE_WORDS = re.compile(r"\b(?:cycles?|periods?|pms)\b|\b(?:menstru|ovulat|luteal|follicular)", re.IGNORECASE)
@@ -261,28 +264,82 @@ def strength_focus(title: str) -> str:
     return "upper_core" if _UPPER_CORE_WORDS.search(title) else "legs"
 
 
-def strength_run_gap_days(focus: str) -> int:
-    """How many days a run must stay from a strength day of `focus`: off a leg day and the day either side of it,
-    only off the day itself for upper/core."""
-    return 1 if focus == "legs" else 0
+def run_allowed_beside_leg_day(session_type) -> bool:
+    """Whether a run of `session_type` may sit the day before or after a light leg day: an easy run or walk-run only.
+    Hard and long runs, strides and a kind the rules don't know (or none) may not (cautious)."""
+    return session_type in LEG_DAY_NEIGHBOUR_RUN_TYPES
 
 
-def _strength_next_to_run_problems(workouts: list[dict]) -> list[str]:
-    """Leg strength (a strength title without "upper" or "core") the day before or after a run."""
-    run_dates, gap = _run_dates(workouts), strength_run_gap_days("legs")
+def _eased_set_problems(exercises: list[dict]) -> list[str]:
+    """An eased (or light leg) session's set caps: at most `EASED_SETS_PER_EXERCISE` an exercise and
+    `EASED_SETS_TOTAL` in all."""
     problems = []
+    if any(len(exercise["sets"]) > EASED_SETS_PER_EXERCISE for exercise in exercises):
+        problems.append(f"an eased day: at most {EASED_SETS_PER_EXERCISE} sets per exercise")
+    total = sum(len(exercise["sets"]) for exercise in exercises)
+    if total > EASED_SETS_TOTAL:
+        problems.append(f"an eased day: {total} sets; at most {EASED_SETS_TOTAL} in all")
+    return problems
+
+
+def is_light_leg_workout(steps_json: str | None) -> bool:
+    """Whether a leg day's GM2 workout (`steps_json`, speediance-cli's plan format) is light: within the eased caps.
+    None (not written yet) is light, as every leg workout is written light; an unreadable one isn't (cautious)."""
+    if steps_json is None:
+        return True
+    try:
+        return not _eased_set_problems(json.loads(steps_json)["exercises"])
+    except (ValueError, TypeError, KeyError):
+        return False
+
+
+def strength_item_light(title: str, steps_json: str | None) -> bool:
+    """A saved strength day's `light` flag for the week rules' items: an upper/core day, or a light leg workout."""
+    return strength_focus(title) != "legs" or is_light_leg_workout(steps_json)
+
+
+def _leg_day_problems(workouts: list[dict]) -> list[tuple[str, str]]:
+    """(leg day's date, problem) for leg strength (a strength title without "upper" or "core") the day before or
+    after a run, unless the leg day is light (`light` True: an item without it counts as full size) and the run is an
+    easy run or walk-run (`run_allowed_beside_leg_day`); and for each leg day past the first with a run beside it in
+    a Mon-Sun plan week (at most one a week)."""
+    runs = defaultdict(list)
+    for workout in workouts:
+        if workout["session_type"] not in NON_RUN_SESSION_TYPES and (day := _date(workout["date"])):
+            runs[day].append(workout["session_type"])
+    problems, beside_run = [], defaultdict(list)
     for workout in workouts:
         if workout["session_type"] != "strength" or strength_focus(workout["title"]) == "upper_core":
             continue
         day = _date(workout["date"])
         if day is None:
             continue
+        beside = [(run_day, kind) for run_day in (day - timedelta(days=1), day + timedelta(days=1))
+                  for kind in runs.get(run_day, [])]
         # One problem per run beside it, so a second run beside a leg day that already had one is a new problem.
-        problems += [f"{workout['date']}: leg strength next to a run day ({run}); make it upper body and core "
-                     "(say so in its title) or move it"
-                     for run in sorted({day + timedelta(days=offset) for offset in range(-gap, gap + 1) if offset}
-                                       & run_dates)]
+        problems += [(workout["date"], f"{workout['date']}: leg strength next to a run day ({run_day}): {kind}; only a "
+                      "light leg day may have an easy run or walk-run beside it: make it upper body and core (say so "
+                      "in its title) or move it")
+                     for run_day, kind in beside
+                     if not (workout.get("light") is True and run_allowed_beside_leg_day(kind))]
+        if beside:
+            beside_run[day - timedelta(days=day.weekday())].append(workout["date"])
+    problems += [(day, f"{day}: a second leg day next to a run in its week; at most one a week")
+                 for days in beside_run.values() for day in sorted(days)[1:]]
     return problems
+
+
+def _strength_next_to_run_problems(workouts: list[dict]) -> list[str]:
+    return [problem for _, problem in _leg_day_problems(workouts)]
+
+
+def leg_days_breaking_rule(workouts: list[dict]) -> set[str]:
+    """The dates (ISO) of leg days among `workouts` (the week rules' items) that the leg-day rule refuses: a run on
+    their day, or `_leg_day_problems`."""
+    run_dates = {w["date"] for w in workouts if w["session_type"] not in NON_RUN_SESSION_TYPES}
+    on_a_run = {w["date"] for w in workouts if w["session_type"] == "strength" and w["date"] in run_dates
+                and strength_focus(w["title"]) == "legs"}
+    return on_a_run | {day for day, _ in _leg_day_problems(workouts)}
 
 
 def _one_per_date_problems(workouts: list[dict]) -> list[str]:
@@ -446,7 +503,9 @@ def new_plan_problems_by_rule(reply, goal: dict) -> dict[str, list[str]]:
         "three_runs_in_a_row": _three_runs_in_a_row_problems(workouts + held_runs),
         "watch_steps": _watch_steps_problems(workouts),
         "hard_sessions": _hard_session_problems(workouts),
-        "strength_next_to_run": _strength_next_to_run_problems(workouts + held_runs)
+        # The reply's leg days are written light (`strength_generation`), once the plan is saved.
+        "strength_next_to_run": _strength_next_to_run_problems(
+            [dict(w, light=True) if w["session_type"] == "strength" else w for w in workouts] + held_runs)
         + _strength_next_to_run_problems(plan_runs + held_strength),
         "run_cap": _run_cap_problems(workouts, goal.get("max_run_min")),
         "weekly_volume": _weekly_volume_problems(workouts, reply["weeks"], weeks_total,
@@ -1032,11 +1091,7 @@ def check_strength_workout(reply, request: dict) -> list[str]:
         problems += [f"{muscle}: {count} sets in all; at most {most} a muscle"
                      for muscle, count in sorted(sets.items()) if count > most]
     if request["ease_off"]:
-        if any(len(exercise["sets"]) > EASED_SETS_PER_EXERCISE for exercise in exercises):
-            problems.append(f"an eased day: at most {EASED_SETS_PER_EXERCISE} sets per exercise")
-        total = sum(len(exercise["sets"]) for exercise in exercises)
-        if total > EASED_SETS_TOTAL:
-            problems.append(f"an eased day: {total} sets; at most {EASED_SETS_TOTAL} in all")
+        problems += _eased_set_problems(exercises)
     return problems + _session_length_problems(exercises, request)
 
 

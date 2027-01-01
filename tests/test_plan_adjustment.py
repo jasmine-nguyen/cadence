@@ -29,6 +29,7 @@ from tests.support.fake_coros_api import COROS_CREDS, easy_run_steps
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.plan_replies import (
     change, easy_run_workout, sample_adjustment, sample_plan, sample_situation)
+from tests.support.strength_replies import sample_strength_workout
 
 CREDS = {"CLAUDE_API_KEY": "sk-test-not-real"}
 
@@ -1054,7 +1055,8 @@ def test_a_run_moved_onto_either_edge_of_the_coachs_days_is_held_to_the_days_jus
         runs += [(f"outside-{index}", run_day.isoformat(), status(run_day)) for index, run_day in enumerate(outside)]
     database, user_id, plan_id, ids = _seeded(backend_db, *runs)
     if rule == "leg_day":
-        database.batch([strength_workout_row(user_id, plan_id, day=outside[0].isoformat())])
+        database.batch([strength_workout_row(user_id, plan_id, day=outside[0].isoformat(),  # full size
+                                             steps_json=json.dumps(sample_strength_workout()))])
     done_today = [WorkoutOutcome(ids[key], "Easy run", "completed", "a", 30.0, 30, None)
                   for key, run_day, run_status in runs if run_day == today.isoformat() and run_status == "completed"]
     move = change("move", ids["mover"], mover.isoformat(), day.isoformat())
@@ -1096,7 +1098,8 @@ def test_a_restart_run_on_either_edge_of_the_restart_weeks_is_held_to_the_days_j
     database, user_id, plan_id, _ = _seeded(backend_db, *runs)
     database.execute("UPDATE plans SET target_date = '2027-01-10' WHERE id = ?", (plan_id,))
     if rule == "leg_day":
-        database.batch([strength_workout_row(user_id, plan_id, day=leg_day.isoformat())])
+        database.batch([strength_workout_row(user_id, plan_id, day=leg_day.isoformat(),  # full size
+                                             steps_json=json.dumps(sample_strength_workout()))])
     start = date(2026, 11, 16)
     # The edge run, plus a Wednesday run in any other restart week (each needs one).
     restart_days = [day] + [restart_from + timedelta(days=offset + 2) for offset in range(0, shift, 7)
@@ -1191,8 +1194,8 @@ def test_tonights_data_carries_the_plans_split_and_the_rest_of_the_plan_week_pas
     assert (data["weekly_split"], data["later_in_plan_week"]) == ({"run_days": 3, "strength_days": 1}, later)
     assert data["heart_rate"] is None  # no values saved: the coach writes effort targets
     assert data["strength_days"] == [
-        {"date": "2026-12-04", "week": 3, "session_type": "strength", "title": "Legs and glutes"},
-        {"date": "2026-12-07", "week": 4, "session_type": "strength", "title": "Legs and glutes"}]
+        {"date": "2026-12-04", "week": 3, "session_type": "strength", "title": "Legs and glutes", "light": True},
+        {"date": "2026-12-07", "week": 4, "session_type": "strength", "title": "Legs and glutes", "light": True}]
 
 
 def test_a_check_ins_data_carries_her_strength_days_through_the_day_after_the_longest_restart(backend_db):
