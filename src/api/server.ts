@@ -727,6 +727,29 @@ export function setStrengthDays(
   });
 }
 
+/** `POST /plan/strength-goal`'s reply. `firstDay`: ISO, the first day whose workout can follow the new goal. */
+export interface StrengthGoalReply {
+  strengthGoal: StrengthGoal;
+  /** False when the goal was already this one: nothing saved. */
+  changed: boolean;
+  firstDay: string;
+  /** Workouts for the new goal are being written now. */
+  exercisesPending: boolean;
+  /** They needed writing but that couldn't start: her days keep their workouts for now. */
+  exercisesNotStarted: boolean;
+}
+
+/**
+ * `POST /plan/strength-goal`: sets the active plan's strength goal only (never its strength days or session length).
+ * A 409's `code` says why it was refused (nothing saved).
+ */
+export function setStrengthGoal(strengthGoal: StrengthGoal): Promise<StrengthGoalReply> {
+  return serverFetch<StrengthGoalReply>("/plan/strength-goal", {
+    method: "POST",
+    body: JSON.stringify({ strengthGoal }),
+  });
+}
+
 /** What `POST /plan/hold-week` did to next plan week (`weekStart`: ISO, its first day). */
 export interface HoldWeekChange {
   shortened: number;

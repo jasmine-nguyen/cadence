@@ -409,9 +409,9 @@ def post_plan_strength_days(database: Database, request: Request) -> Response:
     `strengthDaysPerWeek`, `strengthSessionMinutes` and `strengthChange` {added, removed, weeksShort, firstDay,
     lengthChanged, exercisesPending}.
 
-    New days copy the plan's workout of their kind at its length; a kind the plan has none for, and upcoming unsent
-    days written for another length, get their exercises from the plan-build Lambda (`exercisesPending`; until then a
-    day keeps its old workout); if it can't start, `--strength-only` writes them. Refused with 409 and a `code`
+    New days copy the plan's workout of their kind at its length and goal; a kind the plan has none for, and upcoming
+    unsent days written for another length or goal, get their exercises from the plan-build Lambda (`exercisesPending`;
+    until then a day keeps its old workout); if it can't start, `--strength-only` writes them. Refused with 409 and a `code`
     (nothing saved; `gym_not_connected`: strength days without a Speediance login); errors never echo the input.
     """
     body = request.body
@@ -429,18 +429,45 @@ def post_plan_strength_days(database: Database, request: Request) -> Response:
             return Response(400, {"error": "bad strength days"})
         return Response(409, {"error": "can't change strength days", "code": error.code})
     plan_id, claim_id = change.pop("planId"), change.pop("claimId")
-    pending = change.pop("fillNeeded")
+    pending = change.pop("fillNeeded") and _start_strength_fill_or_release(database, request, plan_id, claim_id)
     minutes = change.pop("sessionMinutes")
-    if pending:
-        try:
-            request.start_strength_fill(plan_id)
-        except Exception as error:  # the type only: AWS text may hold the payload
-            print(f"strength fill: couldn't start ({type(error).__name__}); --strength-only fills the days",
-                  file=sys.stderr)
-            pending = False
-            coach_limits.release_claim(database, claim_id)  # the coach was never asked: her place goes back
     return Response(200, {"strengthDaysPerWeek": count, "strengthSessionMinutes": minutes,
                           "strengthChange": {**change, "exercisesPending": pending}})
+
+
+def _start_strength_fill_or_release(database: Database, request: Request, plan_id: str, claim_id: str) -> bool:
+    """Start the plan-build Lambda's strength fill for a change that needs it; whether it started. One that can't
+    start gives her claimed place back (`--strength-only` fills the days)."""
+    try:
+        request.start_strength_fill(plan_id)
+    except Exception as error:  # the type only: AWS text may hold the payload
+        print(f"strength fill: couldn't start ({type(error).__name__}); --strength-only fills the days",
+              file=sys.stderr)
+        coach_limits.release_claim(database, claim_id)  # the coach was never asked: her place goes back
+        return False
+    return True
+
+
+def post_plan_strength_goal(database: Database, request: Request) -> Response:
+    """Set her active plan's strength goal only (`{"strengthGoal": "running"|"tone"}`): her strength days and session
+    length never change. Replies {strengthGoal, changed, firstDay, exercisesPending, exercisesNotStarted}: upcoming
+    unsent days copy a workout the plan has for the goal, else the plan-build Lambda rewrites them
+    (`exercisesPending`; until then a day keeps its old workout); `exercisesNotStarted` when that job couldn't start
+    (they keep their workouts; `--strength-only` writes them). Refused with 409 and a `code` (nothing saved); errors
+    never echo the input."""
+    goal = request.body.get("strengthGoal") if isinstance(request.body, dict) else None
+    try:
+        change = strength_schedule.change_strength_goal(database, request.user_id, goal, datetime.now(timezone.utc),
+                                                        limits_exempt=request.limits_exempt)
+    except strength_schedule.StrengthDaysError as error:
+        if error.code == "bad_goal":
+            return Response(400, {"error": "bad strength goal"})
+        return Response(409, {"error": "can't change strength goal", "code": error.code})
+    needed = change["fillNeeded"]
+    pending = needed and _start_strength_fill_or_release(database, request, change["planId"], change["claimId"])
+    return Response(200, {"strengthGoal": change["strengthGoal"], "changed": change["changed"],
+                          "firstDay": change["firstDay"], "exercisesPending": pending,
+                          "exercisesNotStarted": needed and not pending})
 
 
 def _watch_update(now: datetime) -> str:
@@ -953,6 +980,7 @@ ROUTES: dict[str, Handler] = {
     "POST /plan/pause": post_plan_pause,
     "POST /plan/resume": post_plan_resume,
     "POST /plan/strength-days": post_plan_strength_days,
+    "POST /plan/strength-goal": post_plan_strength_goal,
     "POST /plan/pace": post_plan_pace,
     "GET /plan/pace": get_plan_pace,
     "POST /plan/pace/estimate": post_plan_pace_estimate,

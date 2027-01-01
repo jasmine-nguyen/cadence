@@ -4363,6 +4363,69 @@ def test_post_plan_strength_days_maps_a_refusal_and_starts_the_exercises_job_onl
     assert (still_saved.status, still_saved.body["strengthChange"]["exercisesPending"]) == (200, False)
 
 
+STRENGTH_GOAL = "/plan" + "/strength-goal"
+
+
+def test_post_plan_strength_goal_saves_her_goal_starts_the_rewrite_only_when_needed_and_gives_a_place_back_when_it_cant(
+        backend_db, monkeypatch):
+    # Monday 7 Dec, 10:00 Melbourne: the earliest change day is Tuesday 8 Dec. Her plan has 1 strength day a week and
+    # an upcoming upper/core day (Wed 9) holding a workout written for `running`. The module's own tests cover what a
+    # save writes; this covers the route's part only.
+    database = backend_db[0]
+    monday_10am = datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc)
+    sub = _jas_with_a_profile(database, monkeypatch, monday_10am)
+    plan_id, _, rows = _four_week_plan_from_30_nov(sub)
+    database.batch(rows + [
+        ("UPDATE plans SET strength_days_per_week = 1 WHERE id = ?", (plan_id,)),
+        strength_workout_row(sub, plan_id, day="2026-12-09", focus="upper_core", title="Upper body & core strength",
+                             steps_json='{"exercises": []}', strength_goal="running"),
+    ])
+    store_logins_from(database, STORED_LOGIN_KEYS, sub)
+    started = []
+
+    def call(body, starter=started.append):
+        return handle_request(database, "POST", STRENGTH_GOAL, _claims(sub), body, frozenset(),
+                              start_strength_fill=starter)
+
+    for body in ({"strengthGoal": "bulk-secret"}, {"strengthGoal": None}, {}, None, ["tone"]):
+        refused = call(body)
+        assert (refused.status, refused.body) == (400, {"error": "bad strength goal"}), body  # never echoes it
+
+    # No workout for tone yet: the rewrite is needed, but its Lambda can't start, so her place goes back.
+    not_started = call({"strengthGoal": "tone"}, starter=_failing_starter())
+    assert (not_started.status, not_started.body) == (200, {
+        "strengthGoal": "tone", "changed": True, "firstDay": "2026-12-08", "exercisesPending": False,
+        "exercisesNotStarted": True})
+    assert usage_kinds(database, sub) == []
+    assert _plan(database, sub)["strengthGoal"] == "tone"  # still there after a reload
+
+    # Back to running: Wed 9 was already written for it, so no coach and no place.
+    back = call({"strengthGoal": "running"})
+    assert (back.status, back.body) == (200, {
+        "strengthGoal": "running", "changed": True, "firstDay": "2026-12-08", "exercisesPending": False,
+        "exercisesNotStarted": False})
+    assert started == [] and usage_kinds(database, sub) == []
+
+    tone = call({"strengthGoal": "tone"})
+    assert (tone.status, tone.body) == (200, {
+        "strengthGoal": "tone", "changed": True, "firstDay": "2026-12-08", "exercisesPending": True,
+        "exercisesNotStarted": False})
+    assert started == [plan_id]
+    assert [kind for kind, _ in usage_kinds(database, sub)] == ["strength_fill"]
+
+    same = call({"strengthGoal": "tone"})
+    assert (same.status, same.body["changed"], same.body["exercisesPending"]) == (200, False, False)
+    assert started == [plan_id] and len(usage_kinds(database, sub)) == 1
+
+    plan = _plan(database, sub)
+    assert (plan["strengthGoal"], plan["strengthDaysPerWeek"]) == ("tone", 1)
+
+    database.execute("UPDATE plans SET status = 'paused', paused_on = '2026-12-07' WHERE id = ?", (plan_id,))
+    paused = call({"strengthGoal": "running"})
+    assert (paused.status, paused.body) == (409, {"error": "can't change strength goal", "code": "no_active_plan"})
+    assert database.execute("SELECT strength_goal FROM plans WHERE id = ?", (plan_id,)) == [{"strength_goal": "tone"}]
+
+
 PLAN_PACE = "/plan" + "/pace"
 
 

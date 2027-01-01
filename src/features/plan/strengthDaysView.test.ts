@@ -1,4 +1,9 @@
-import { strengthChangeNote, strengthRefusalMessage } from '@/features/plan/strengthDaysView';
+import {
+  strengthChangeNote,
+  strengthGoalNote,
+  strengthGoalRefusalMessage,
+  strengthRefusalMessage,
+} from '@/features/plan/strengthDaysView';
 import { SHARED_REFUSALS } from '@/features/refusalMessages';
 
 describe('strengthChangeNote', () => {
@@ -48,5 +53,35 @@ describe('strengthRefusalMessage', () => {
     expect(strengthRefusalMessage({ code: 'coach_job_limit', limitDetails: { availableFrom: '2027-01-14' } })).toMatch(
       /14 Jan/,
     );
+  });
+});
+
+describe('strengthGoalNote', () => {
+  const tone = {
+    strengthGoal: 'tone' as const, changed: true, firstDay: '2026-12-09', exercisesPending: false,
+    exercisesNotStarted: false,
+  };
+  it.each([
+    // [case, the reply, the note]
+    ['new workouts are on their way', { ...tone, exercisesPending: true },
+      'Strength goal: Tone without bulk. Your workouts from Wed 9 Dec are being written for it and arrive in a few minutes.'],
+    ['workouts she had for the goal are reused', tone,
+      'Strength goal: Tone without bulk. Your workouts from Wed 9 Dec now follow it.'],
+    ["the rewrite couldn't start", { ...tone, exercisesNotStarted: true },
+      "Strength goal: Tone without bulk. Your workouts couldn't be rewritten just now and keep their exercises for now."],
+    ['the same goal again', { ...tone, changed: false }, 'No change.'],
+  ])('%s', (_case, reply, note) => {
+    expect(strengthGoalNote(reply)).toBe(note);
+  });
+});
+
+describe('strengthGoalRefusalMessage', () => {
+  it.each([
+    // [the 409's code, what the message says]
+    ['no_active_plan', 'Resume your plan first, then change your strength goal.'],
+    ['plan_building', SHARED_REFUSALS.planBuilding.message],
+    ['something_new', "Your strength goal can't be changed right now."],
+  ])('a %s refusal says why in plain words', (code, message) => {
+    expect(strengthGoalRefusalMessage({ code })).toBe(message);
   });
 });

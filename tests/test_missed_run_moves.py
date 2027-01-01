@@ -349,7 +349,7 @@ def test_a_missed_or_too_busy_session_shifts_the_sessions_up_to_the_next_rest_da
     [strength_day] = [day for day, columns in week if columns == STRENGTH]
     skipped_today = status == "skipped"  # today's strength day, skipped as too busy in the app
     database.batch([strength_workout_row(user_id, plan_id, day=strength_day, focus="upper_core",
-                                         title="Upper body and core", steps_json=GM2_UPPER,
+                                         title="Upper body and core", steps_json=GM2_UPPER, strength_goal="tone",
                                          status="skipped" if skipped_today else "planned", strength_id="gym",
                                          skip_reason="too-busy" if skipped_today else None)])
     # The night's comparison and skipped rows list runs only: a strength skip is read by the rule itself.
@@ -366,11 +366,13 @@ def test_a_missed_or_too_busy_session_shifts_the_sessions_up_to_the_next_rest_da
     assert (outcome.action, outcome.status, outcome.to_date, outcome.shifted) == (
         "moved", status, date(2026, 11, 25), shifted), backend_name
     live = database.execute(
-        "SELECT scheduled_date, title, status, type, steps_json FROM workouts"
+        "SELECT scheduled_date, title, status, type, steps_json, strength_goal FROM workouts"
         " WHERE user_id = ? AND status != 'replaced' ORDER BY scheduled_date", (user_id,))
     assert [(row["scheduled_date"], row["title"], row["status"]) for row in live] == after
-    # The strength day slides with its GM2 workout, so tonight's push sends it on its new day.
-    assert {row["steps_json"] for row in live if row["type"] == "strength"} == {GM2_UPPER}
+    # The strength day slides with its GM2 workout (and the goal it was written for), so tonight's push sends it on
+    # its new day and a goal change doesn't rewrite it.
+    assert {(row["steps_json"], row["strength_goal"]) for row in live if row["type"] == "strength"} == {
+        (GM2_UPPER, "tone")}
     # Everything after the used rest day, next week and the goal date stay as they were: the same rows, unchanged.
     kept = database.execute(f"SELECT id, scheduled_date FROM workouts WHERE status = 'planned'"
                             f" AND id IN ({', '.join('?' for _ in untouched)})", tuple(untouched))

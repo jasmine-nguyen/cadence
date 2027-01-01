@@ -9,8 +9,9 @@ import { buttonsLabelled, textIn } from '@/test-support/rendered';
 import { panTouch } from '@/test-support/touches';
 // The Plan screen (Expo Router owns app/, so its test lives here with its week list's parts).
 import Plan from '../../../app/(tabs)/plan';
-import { SegmentedControl } from '@/components';
+import { OptionCards, SegmentedControl } from '@/components';
 import { PlanPaceSheet } from '@/features/plan/PlanPaceSheet';
+import { StrengthGoalSheet } from '@/features/plan/StrengthGoalSheet';
 import { StrengthSheet } from '@/features/plan/StrengthSheet';
 
 jest.mock('@/components/icons', () => require('@/test-support/nativeMocks').iconsMock);
@@ -53,6 +54,8 @@ jest.mock('@/features/plan/usePaceEstimate', () => ({ usePaceEstimate: () => nul
 jest.mock('@/features/plan/usePaceChange', () => ({ usePaceChange: () => ({ change: jest.fn(), adjusting: false, busy: false }) }));
 const mockAddStrength = jest.fn();
 jest.mock('@/features/plan/useStrengthDays', () => ({ useStrengthDays: () => ({ change: mockAddStrength, busy: false }) }));
+const mockChangeGoal = jest.fn();
+jest.mock('@/features/plan/useStrengthGoal', () => ({ useStrengthGoal: () => ({ change: mockChangeGoal, busy: false }) }));
 const mockMoveRun = jest.fn(async () => null);
 jest.mock('@/features/plan/useRunMove', () => ({ useRunMove: () => mockMoveRun }));
 
@@ -457,6 +460,40 @@ describe('Add strength', () => {
     expect(sheet.findAllByType(SegmentedControl)[0].props.options[0].value).toBe('1'); // no 0
     act(() => buttonsLabelled(tree, 'Add strength')[0].props.onPress());
     expect(mockAddStrength).toHaveBeenCalledWith(1, 30, 'running');
+    act(() => tree.unmount());
+  });
+});
+
+// A plan with strength days can change only its goal: never its days or session length.
+describe('Strength goal', () => {
+  const withStrength = (extra: Partial<PlanReply> = {}) =>
+    ({ ...newPlanReply(), strengthDaysPerWeek: 2, ...extra }) as PlanReply;
+
+  it.each([
+    ['a plan without strength days', () => newPlanReply()],
+    ['a paused plan', () => withStrength({ status: 'paused', pausedOn: '2026-12-20' } as Partial<PlanReply>)],
+  ])('is not offered on %s', async (_case, reply) => {
+    const tree = await mountPlan(reply());
+    expect(headerPill(tree, 'Strength goal')).toBeNull();
+  });
+
+  it.each([
+    ['running', 'Now: Support my running'],
+    ['tone', 'Now: Tone without bulk'],
+  ] as const)('shows her saved goal (%s) and saves only a new pick', async (strengthGoal, shown) => {
+    const tree = await mountPlan(withStrength({ strengthGoal }));
+    act(() => headerPill(tree, 'Strength goal')!.props.onPress());
+    const sheet = tree.root.findByType(StrengthGoalSheet);
+    expect(sheet.props.visible).toBe(true);
+    expect(textIn(sheet)).toContain(shown);
+    const [save] = buttonsLabelled(tree, 'Save goal');
+    expect(save.props.disabled).toBe(true); // her own goal again: nothing to save
+
+    const other = strengthGoal === 'tone' ? 'running' : 'tone';
+    act(() => sheet.findByType(OptionCards).props.onChange(other));
+    act(() => buttonsLabelled(tree, 'Save goal')[0].props.onPress());
+    expect(mockChangeGoal).toHaveBeenCalledWith(other);
+    expect(tree.root.findByType(StrengthGoalSheet).props.visible).toBe(false);
     act(() => tree.unmount());
   });
 });
