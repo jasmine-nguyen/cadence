@@ -916,7 +916,23 @@ def test_cli_the_night_marks_yesterdays_sent_strength_day_done_from_the_machine_
     [row] = database.execute("SELECT status FROM workouts WHERE type = 'strength' AND id = 'yesterday'")
     assert row["status"] == expected
     assert ("strength: 1 marked done from the machine" in out.splitlines()) == (expected == "completed")
+    # No Speediance session to read its sets with: one line, and the night still ends well.
+    assert "strength: results read failed (SpeedianceReadError)" in out.splitlines()
     assert name not in out
+
+
+def test_what_she_lifted_is_saved_before_tomorrows_strength_workout_is_sent(backend_db, monkeypatch):
+    database = backend_db[0]
+    user_id, _plan_id = _a_run_in_two_days(database)
+    FakeCorosCalendar().install(monkeypatch)
+    nightly = _install_cli(monkeypatch, database)
+    calls = []
+    monkeypatch.setattr(nightly, "save_strength_results", lambda *args, **kwargs: calls.append("results") or [])
+    monkeypatch.setattr(nightly, "push_strength_workouts", lambda *args, **kwargs: calls.append("push") or [])
+
+    nightly.main([])
+
+    assert calls == ["results", "push"]
 
 
 @pytest.mark.parametrize("sync_fails, message", [

@@ -22,7 +22,9 @@ night) it sends tomorrow's planned strength workout to the GM2 once (`push_stren
 `strength_pushes`); a failed send, or tomorrow's strength day without exercises or with one off her shortlist,
 fails the night after the sync (`StrengthPushError`), ranked below a sync or planner failure. Before that, a sent
 strength day (today or yesterday) is marked done when the GM2 has a session with its exact name
-(`mark_done_from_machine`; a failed read never fails the night). A run that reaches COROS after the 22:00
+(`mark_done_from_machine`; a failed read never fails the night), and what she lifted in each sent session of the
+last 7 days without results yet is saved, done or still planned (`save_strength_results`: a failed read is retried
+the next night, never fails it). A run that reaches COROS after the 22:00
 check is saved missed, then done the next night (`late_results`: yesterday's missed runs only, checked before
 today's results are saved; its copy moved to today is dropped).
 
@@ -58,6 +60,7 @@ from backend.recovery_signals import (
 )
 from backend.secrets import get_secrets
 from backend.strength_pushes import StrengthPushError, mark_done_from_machine, push_strength_workouts
+from backend.strength_results import save_strength_results
 from backend.weekly_split import WeeklySplit, WeeklySplitError, read_weekly_split
 from backend.workout_comparison import DayComparison, compare_day_with_coros
 from backend.workout_results import save_day_results
@@ -149,6 +152,9 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
             save_day_results(database, user_id, comparison, today, _read_splits(coros, comparison))
         for line in mark_done_from_machine(database, creds, user_id, today, dry_run=practice):
             print(line)  # counts only; reads the GM2 only after a sent workout for today or yesterday
+        # Before tomorrow's GM2 send, so the next session can use them. Counts only; never fails the night.
+        for line in save_strength_results(database, creds, user_id, today, dry_run=practice):
+            print(line)
         missed = sum(o.status == "missed" for o in comparison.outcomes)
         runs, walks = len(comparison.unplanned_runs), len(comparison.walks)
         saved = "would save" if practice else "saved"

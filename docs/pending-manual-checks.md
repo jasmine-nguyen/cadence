@@ -222,6 +222,13 @@ On the Mac, from the main checkout, with the pinned `speediance-cli` on PATH and
 2. [ ] **Review what was left out.** Each `no equipment word` line (and any other tab) is something you might be able to do: add its equipment word to `NAME_WORD_ACCESSORY`, or a misleading exercise's id to `EXCLUDED_IDS`, in `backend/exercise_catalog.py`, and run the dry run again until the list looks right.
 3. [ ] **Save it.** Run it without `--dry-run` (keep `--user-id <her user id>`): it prints `database: turso` and `saved <n> exercises`.
 
+## Speediance's own equipment data
+
+On the Mac, with the pinned `speediance-cli` on PATH. Read-only and free: about 20 reads, nothing saved.
+
+1. [ ] **Run it.** `.venv/bin/python -m backend.speediance_accessories --user-id <her user id>`. It prints accessory names, counts and exercise names only, so the output is safe to paste.
+2. [ ] **Is it good enough to replace equipment words in names?** `all accessories` has flat bench, incline bench, belt and ankle straps apart; nearly every `Training` exercise has equipment listed; the `Incline` ones name the incline bench and the flat presses don't.
+
 ## Known gaps (not bugs, so don't fail a check on these)
 
 - If a run is saved as a one-off and is linked to its calendar entry only later the same day, the planned workout stays missed. The one-off keeps the run.
@@ -255,6 +262,18 @@ Needs a plan with a strength day tomorrow whose exercises are saved, and her Spe
 5. [ ] **Done from the machine.** Do a sent `Cadence · <date> · <focus>` workout on the GM2 without tapping Mark done; that night prints `strength: 1 marked done from the machine` and Plan shows the day done (confirms the session keeps the name we sent). If it prints 0, check the session's name in the Speediance app.
 6. [ ] **Strength page.** View full workout on Today's strength card, and a tap on a strength day in Plan, open its page: sets,
    weight and rest match the GM2. Mark done there turns it to Done; Skip goes back.
+
+## Strength results (CAD-180)
+
+On the Mac, after a sent `Cadence · <date> · <focus>` session done on the GM2 in the last few days, with her Speediance login stored. Read-only and free.
+
+1. [ ] **Check how a session reads.** `PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.strength_results --check --date <that day> --user-id <her user id>`. It prints field names and counts only, so the output is safe to paste.
+2. [ ] **The unit.** `read weight against sent` should say `≈ same` (kg). `≈ ×2.2 (pounds)` means pounds: set `SPEEDIANCE_WEIGHT_TO_KG` in `backend/strength_results.py` to 0.4536 (rows are stored raw, so nothing saved needs changing). `≈ ×2` or `≈ ×4.4` on two-handle exercises means both hands are counted.
+3. [ ] **Per hand or total.** Compare one two-handle exercise's weight in the Speediance app with the plan: is `weights` per handle or both together? Note it in `backend/README.md` and the migration's comment.
+4. [ ] **The ids.** `ids matching a sent one` equals `exercises read`.
+5. [ ] **The length field.** `list row fields` includes `duration_secs` (the session's length). If not, the length is left empty: rename the key in `strength_results.py`.
+6. [ ] **A skipped set and a stopped session.** Skip one set, and on another day stop a session early: `sets with fewer reps than the target` and `exercise N: sets sent …, read …` show how they read.
+7. [ ] **Fill in earlier sessions.** `.venv/bin/python -m backend.strength_results --backfill --dry-run --user-id <her user id>` prints `would read N strength session(s)`; then run it without `--dry-run`: `strength: results saved for N session(s)`. A done strength day's page then shows "What you lifted".
 
 ## Email already linked to another login (CAD-92)
 

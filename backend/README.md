@@ -209,6 +209,29 @@ session's title equals the sent name exactly (the tool's session date is ignored
 prints a count only (`strength: 1 marked done from the machine`, never titles); a failed read prints its type
 and never fails the night. Nights with nothing sent skip the Speediance login.
 
+Then, still before the push (so the next session can use them), the night saves what she lifted
+(`strength_results.py`): for each day sent in the last 7 days that is planned or done (Mark done included) and
+has no results yet, it finds the GM2 session with the exact sent name (newest version first) and reads its detail
+from Speediance's own API (`app/trainingInfo/cttTrainingInfoDetail/{training_id}`, with the session the tool left
+in its token cache, `speediance_api.py`). Saved in one batch: a `strength_sets` row per set (exercise id and name,
+target reps, reps done, the weight most reps were done at, the lighter on a tie, and the set's volume) plus the
+session's length (`workouts.actual_duration_seconds`) and total volume (`workouts.strength_volume_raw`). Reps done
+is NULL on an exercise sent at weight 0 with none counted (bodyweight warm-ups); a weighted set with none is 0.
+Rope speed, power and per-rep lists are left out. Weights are stored as Speediance sends them and converted on read
+(`SPEEDIANCE_WEIGHT_TO_KG`, 1.0: assumed kg until the check below confirms it); on two-handle exercises the weight
+may be per hand while volume counts both (unconfirmed). Saving never marks a day done. A failed read prints
+`strength: results read failed …` (counts and error types only) and the next night tries again; the whole step
+gets 45 s (`RESULTS_BUDGET_S`, in the night's worst case in `coach_calls.py`) and stops at the first read Speediance
+doesn't answer, leaving the rest for a later night (`strength: results left for a later night: N`); a day with
+results is never read again, so a rerun adds nothing. `GET /workouts/{id}` returns them as `results`, and the
+strength page shows "What you lifted". Never print or log the weights, session ids, names or the reply.
+
+- `python -m backend.strength_results --backfill [--dry-run] --user-id <id>`: the same save for every sent day up
+  to 180 days back (once, to start the history).
+- `python -m backend.strength_results --check --date YYYY-MM-DD --user-id <id>`: read-only; prints that day's
+  session's field names, exercise and set counts, short or empty sets, and how the read weights compare with the
+  kg Cadence sent (`≈ same`, `≈ ×2.2 (pounds)`, …), never the values.
+
 A local `python -m backend.nightly --user-id <user id>` now runs the tool too, so her Speediance login must be stored on any
 night with a strength day tomorrow; without it the night fails after the sync.
 
