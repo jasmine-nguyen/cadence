@@ -229,11 +229,17 @@ On the Mac, with the pinned `speediance-cli` on PATH. Read-only and free: about 
 1. [ ] **Run it.** `.venv/bin/python -m backend.speediance_accessories --user-id <her user id>`. It prints accessory names, counts and exercise names only, so the output is safe to paste.
 2. [ ] **Is it good enough to replace equipment words in names?** `all accessories` has flat bench, incline bench, belt and ankle straps apart; nearly every `Training` exercise has equipment listed; the `Incline` ones name the incline bench and the flat presses don't.
 
+## Hourly results check
+
+1. [ ] **Same evening.** After release, do a run from its Cadence entry before 21:00 and open the COROS app. Within about an hour Today shows it done, and `aws logs tail /aws/lambda/cadence-nightly --region ap-southeast-2 --since 2h` shows `results check: saved 1 done today`.
+2. [ ] **The night agrees.** That 22:00 log counts the run `full` or `partial`, and it isn't saved twice.
+3. [ ] **COROS sign-ins.** After a few days, no `results check [xxxxxxxx]: failed` lines suggest COROS is refusing the extra sign-ins, and the COROS phone app stays logged in.
+
 ## Known gaps (not bugs, so don't fail a check on these)
 
 - If a run is saved as a one-off and is linked to its calendar entry only later the same day, the planned workout stays missed. The one-off keeps the run.
 - A night the job never starts (e.g. the schedule is switched off) sends no email. Only a failed run does.
-- A run that reaches COROS after the 22:00 check shows `missed` until the next night's check, which saves it as done (yesterday's runs only, started from their Cadence entry).
+- A run that reaches COROS after the 22:00 check shows `missed` until the next results check (hourly from 06:00), which saves it as done (yesterday's runs only, started from their Cadence entry).
 
 ## Strength coach sample (CAD-30)
 

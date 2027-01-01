@@ -29,7 +29,7 @@ from zoneinfo import ZoneInfo
 
 from backend.secrets import SecretsError
 from backend.workout_steps import coros_steps
-from tests.support.core_rows import JAS_BANDS
+from tests.support.core_rows import JAS_BANDS, seed_user_with_plan
 
 MELBOURNE = ZoneInfo("Australia/Melbourne")
 
@@ -401,3 +401,18 @@ def add_linked_added_walk(database, coros_fake, user_id, day, workout_id=None, *
     activity_id = coros_fake.add_activity(offset, sport_type=100, **activity)
     coros_fake.add_existing(offset, ADDED_WALK_ENTRY, 1800, activity_id=activity_id)
     return activity_id
+
+
+EASY_RUN_NAME = "Cadence · Easy run · 30 min"
+
+
+def seed_easy_run_on_watch(database, monkeypatch, offset, workout_id):
+    """Her 30-min easy run `offset` days from Melbourne's today, on the (installed) COROS calendar, and a 45-min one in
+    3 days (`later`), in a plan that began 8 days ago. Returns (coros, user_id, plan_id)."""
+    user_id, plan_id = seed_user_with_plan(
+        database, dict(EASY_30, day=melbourne_day(offset), workout_id=workout_id, coros_name=EASY_RUN_NAME),
+        dict(EASY_45, day=melbourne_day(3), workout_id="later"), start_date=melbourne_day(-8))
+    coros = FakeCorosCalendar()
+    coros.add_existing(offset, EASY_RUN_NAME, 1800)
+    coros.install(monkeypatch)
+    return coros, user_id, plan_id
