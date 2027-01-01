@@ -709,8 +709,9 @@ and the night still reports the earlier one.
   [ab12cd34]: failed`), with no email: the next hour tries again and a failed night emails.
 - **22:00 cut-off:** an activity that reaches COROS after the 22:00 run (finished late, or the watch synced
   late) counts as missed that night: the night lets the run go or moves it in plain code, never adding running time.
-- **Late results** (`late_results.py`): the next morning's results check, or else the next night first, compares yesterday's still-missed runs and added walks
-  with COROS again (only when there is one; the entry's link only, never day or length) and saves any found as done
+- **Late results** (`late_results.py`): the next morning's results check, or else the next night first, compares
+  yesterday's still-missed runs and added walks with COROS again (only when there is one; the entry's link only,
+  never day or length) and saves any found as done
   with its actuals, splits and benchmark distance. The copy the missed-run rule moved to today is replaced in the same
   save, unless she ran it too or skipped it for a reason other than too busy, so it's never run twice; the sessions
   that shift slid a day stay. A copy she or the coach changed since stays. It prints

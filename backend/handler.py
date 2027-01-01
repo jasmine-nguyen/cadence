@@ -40,10 +40,11 @@ def handler(event, context):
     (`source: schedule`) never does either. `{"results_only": true}` (the hourly schedule's) only marks finished runs
     done: a failed one is logged without an email or an error, as the next hour tries again and 22:00 emails.
     """
-    user_id = event.get("user_id") if isinstance(event, dict) else None
+    event = event if isinstance(event, dict) else {}
+    user_id = event.get("user_id")
     if not (isinstance(user_id, str) and user_id):
         user_id = None
-    manual = isinstance(event, dict) and event.get("source") != "schedule"
+    manual = event.get("source") != "schedule"
     if manual and event.get("speediance_login_check") is True:
         return _check_speediance_login(user_id)
 
@@ -51,7 +52,7 @@ def handler(event, context):
     from backend.nightly_failure_reasons import FailureReport
 
     practice = manual and event.get("practice_run") is True
-    results_only = not practice and isinstance(event, dict) and event.get("results_only") is True
+    results_only = not practice and event.get("results_only") is True
     label = "nightly practice run" if practice else "results check" if results_only else "nightly run"
     if user_id:
         label += f" [{short_user_id(user_id)}]"

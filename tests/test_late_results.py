@@ -10,13 +10,10 @@ from datetime import timedelta
 import pytest
 
 from tests.support.account_logins import SECRET_WITH_OLD_LOGINS
-from tests.support.core_rows import seed_user_with_plan
 from tests.support.fake_coros_api import (
-    BENCHMARK_EFFORT_M, BENCHMARK_LAP_DETAIL, BENCHMARK_STEPS_JSON, EASY_30, EASY_45, FakeCorosCalendar, melbourne_day,
-    melbourne_today,
+    BENCHMARK_EFFORT_M, BENCHMARK_LAP_DETAIL, BENCHMARK_STEPS_JSON, EASY_RUN_NAME, melbourne_day, melbourne_today,
+    seed_easy_run_on_watch,
 )
-
-NAME = "Cadence · Easy run · 30 min"
 
 
 @pytest.fixture
@@ -26,12 +23,7 @@ def two_nights(backend_db, monkeypatch):
 
     monkeypatch.setattr(nightly, "needs_planner", lambda today: False)  # any weekday: never the Sunday coach
     database = backend_db[0]
-    user_id, _ = seed_user_with_plan(
-        database, dict(EASY_30, day=melbourne_day(-1), workout_id="yesterday", coros_name=NAME),
-        dict(EASY_45, day=melbourne_day(3), workout_id="later"), start_date=melbourne_day(-8))
-    coros = FakeCorosCalendar()
-    coros.add_existing(-1, NAME, 1800)
-    coros.install(monkeypatch)
+    coros, user_id, _ = seed_easy_run_on_watch(database, monkeypatch, -1, "yesterday")
 
     def night(offset, practice=False):
         return nightly.run_nightly(database, SECRET_WITH_OLD_LOGINS, user_id, melbourne_today() + timedelta(days=offset),
@@ -43,7 +35,7 @@ def two_nights(backend_db, monkeypatch):
 def _syncs_late(coros, sport_type=101, minutes=30):
     """Yesterday's run reaches COROS now, linked to its entry."""
     activity = coros.add_activity(-1, sport_type=sport_type, minutes=minutes, distance_km=4.0, hour=16)
-    next(e for e in coros.entries if e["name"] == NAME)["activity_id"] = activity
+    next(e for e in coros.entries if e["name"] == EASY_RUN_NAME)["activity_id"] = activity
     return activity
 
 
@@ -93,7 +85,7 @@ def test_a_copy_she_also_ran_today_keeps_its_own_result(two_nights):
     database, coros, _, night = two_nights
     night(-1)
     _syncs_late(coros)
-    today_entry = next(e for e in coros.entries if e["name"] == NAME and not e.get("activity_id"))
+    today_entry = next(e for e in coros.entries if e["name"] == EASY_RUN_NAME and not e.get("activity_id"))
     today_entry["activity_id"] = coros.add_activity(0, minutes=30, hour=7)
 
     night(0)

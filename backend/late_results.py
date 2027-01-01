@@ -69,14 +69,13 @@ def find_late_results(database: Database, coros: CorosSession, user_id: str, yes
         return outcome.activity is not None and not database.execute(
             "SELECT id FROM workouts WHERE coros_activity_id = ?", (str(outcome.activity_id),))
 
-    outcomes = [o for o in compared.outcomes if is_new(o)]
-    found_ids = {o.workout_id for o in outcomes}
+    found = compared.only(is_new)
+    found_ids = {o.workout_id for o in found.outcomes}
     done_today = {o.workout_id for o in today_comparison.outcomes if o.activity is not None}
     copies = [row["id"] for workout in workouts if workout["id"] in found_ids and workout["plan_id"] is not None
               for row in database.execute(_MOVED_COPIES_SQL, (user_id, workout["plan_id"], today.isoformat(),
                                                               TOO_BUSY_SKIP_REASON))]
-    return LateResults(DayComparison(outcomes, [], [o for o in compared.added_walks if is_new(o)]), workouts,
-                       [id_ for id_ in copies if id_ not in done_today])
+    return LateResults(found, workouts, [id_ for id_ in copies if id_ not in done_today])
 
 
 def save_late_results(database: Database, user_id: str, late: LateResults, yesterday: date, splits: dict) -> None:
