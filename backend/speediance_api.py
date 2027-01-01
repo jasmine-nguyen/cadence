@@ -40,15 +40,12 @@ def field_names(rows) -> str:
 
 
 class SpeedianceSession:
-    """GETs with the session speediance-cli left in its token cache.
+    """GETs with the session speediance-cli left in its token cache."""
 
-    `opener` opens each request; by default this module's `NO_REDIRECT_OPENER`, looked up at each read."""
-
-    def __init__(self, creds: dict[str, str], opener=None):
+    def __init__(self, creds: dict[str, str]):
         environment = cli_environment(creds)
         self._base_url = _BASE_URLS.get(environment["SPEEDIANCE_REGION"], _BASE_URLS["Global"])
         self.device_type = environment["SPEEDIANCE_DEVICE_TYPE"]
-        self._opener = opener
         try:
             cached = json.loads(Path(environment["SPEEDIANCE_TOKEN_CACHE"]).read_text(encoding="utf-8"))
             self._session_headers = {"Token": str(cached["token"]), "App_user_id": str(cached["user_id"])}
@@ -60,9 +57,8 @@ class SpeedianceSession:
         query = f"?{urllib.parse.urlencode(params)}" if params else ""
         headers = {**_HEADERS, **self._session_headers, "Timestamp": str(int(time.time() * 1000))}
         request = urllib.request.Request(f"{self._base_url}/{path}{query}", headers=headers)
-        opener = self._opener or NO_REDIRECT_OPENER
         try:
-            with opener.open(request, timeout=timeout) as response:
+            with NO_REDIRECT_OPENER.open(request, timeout=timeout) as response:
                 reply = json.loads(response.read())
         except urllib.error.HTTPError as error:
             raise SpeedianceReadError(f"HTTP {error.code}") from None

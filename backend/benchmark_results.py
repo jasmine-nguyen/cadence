@@ -24,6 +24,7 @@ from datetime import date
 from backend.cli_errors import cli_failures, resolve_user_id, stored_coros_credentials
 from backend.coros_client import COROS_KM_LAP_CM, COROS_WHOLE_RUN_LAP_TYPE, CorosSession
 from backend.db import Database, backend_name, connect
+from backend.json_numbers import number_or_none
 from backend.planned_workouts import RUNS_TABLE, parse_steps
 from backend.secrets import get_secrets
 from backend.workout_comparison import DayComparison
@@ -42,12 +43,8 @@ _DAY_RUNS_SQL = (
 )
 
 
-def _number(value) -> float | None:
-    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
-
-
 def _lasts_5_minutes(lap: dict) -> bool:
-    hundredths = _number(lap.get("time"))
+    hundredths = number_or_none(lap.get("time"))
     return hundredths is not None and abs(hundredths / 100 - BENCHMARK_EFFORT_S) <= LAP_TOLERANCE_S
 
 
@@ -76,7 +73,7 @@ def benchmark_distance_metres(lap_groups: list[dict], steps_json) -> int | None:
     laps = groups[0].get("lapItemList") or []
     if len(laps) != step_count or not _lasts_5_minutes(laps[index]):
         return None
-    centimetres = _number(laps[index].get("distance"))
+    centimetres = number_or_none(laps[index].get("distance"))
     return round(centimetres / 100) if centimetres and centimetres > 0 else None
 
 
