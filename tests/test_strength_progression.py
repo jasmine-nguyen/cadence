@@ -4,7 +4,9 @@ import json
 
 import pytest
 
-from backend.strength_progression import apply_strength_progression, exercise_ceilings_kg, next_exercise
+from backend.strength_progression import (
+    apply_strength_progression, exercise_ceilings_kg, next_exercise, progress_lines,
+)
 from tests.support.core_rows import (
     feedback_row, seed_user_with_plan, strength_push_rows, strength_workout_row, workout_row,
 )
@@ -58,8 +60,9 @@ MISSED = [(10, 5), (8, 5), (6, 5)]
     # Fewer sets done than planned is a miss.
     ("running", 10, [_session("2026-12-30", [(10, 5), (10, 5)], planned_sets=3)], False, False, 5, 10,
      "held_missed"),
-    # Never above the rope's 25 kg cap, and never under one step.
-    ("running", 10, [_session("2026-12-30", [(10, 25)] * 3, planned_weight=25)], False, False, 25, 10, "step_weight"),
+    # Never above the rope's 25 kg cap, and never under one step; a step the limits undo isn't called a step.
+    ("running", 10, [_session("2026-12-30", [(10, 25)] * 3, planned_weight=25)], False, False, 25, 10, "at_limit"),
+    ("running", 10, [_session("2026-12-30", [(10, 0.5)] * 3, planned_weight=0.5)], False, True, 0.5, 10, "at_limit"),
     ("running", 10, [_session("2026-12-30", [(10, 0.3)] * 3)], False, False, 0.5, 10, "lowered"),
     # A read within half a step of the planned weight (the machine's unit rounding) is the planned weight.
     ("running", 10, [_session("2026-12-30", [(10, 4.9)] * 3)], False, False, 5.5, 10, "step_weight"),
@@ -194,6 +197,9 @@ def test_a_tone_rep_rise_that_no_longer_fits_the_session_steps_the_weight_instea
     apply_strength_progression(database, user_id, "2026-12-31")
 
     assert (_sets_of(database, "next", 202), _sets_of(database, "next", 203)) == ({(8, 11)}, {(3.5, 10)})
+    [row] = database.execute("SELECT strength_progress_json FROM workouts WHERE id = 'next'")  # [A4]
+    assert progress_lines(row["strength_progress_json"]) == {
+        "202": "Up to 11 reps: you hit every rep last time.", "203": "Up to 3.5 kg: you hit every rep last time."}
 
 
 def _barbell(weight=10, reps=10):
@@ -330,3 +336,40 @@ def test_tone_reps_carry_on_only_from_a_saved_workout_of_the_same_goal_and_lengt
     apply_strength_progression(database, user_id, "2026-12-31")
 
     assert {reps for _, reps in _sets_of(database, "next", 202)} == squat_reps
+
+
+@pytest.mark.parametrize("squat_kg, squat_next, squat_line", [
+    (8, 9, "Up to 9 kg: you hit every rep last time."),
+    # At the barbell's 40 kg cap the weight can't go up, so the page mustn't say it did.
+    (40, 40, None),
+])
+def test_the_strength_pages_line_names_the_weight_she_lifts_next(backend_db, squat_kg, squat_next,
+                                                                  squat_line):  # [A1] [A2]
+    """After a leg day with every rep hit (the deadlift raised from 3 to 7 kg by her), each line the strength page
+    shows is the weight the next day's sets now hold, and never claims a step up that didn't happen."""
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(database)
+    workout = _legs(squat_weight=squat_kg)
+    save_shortlist_and_strength_day(database, user_id, plan_id, "2027-01-02", strength_id="next",
+                                    steps_json=json.dumps(workout))
+    _hit_every_rep(database, user_id, plan_id, "2026-12-30", workout)
+    database.execute("UPDATE strength_sets SET weight_raw = 7 WHERE exercise_id = 203 AND set_index > 0")
+
+    apply_strength_progression(database, user_id, "2026-12-31")
+
+    [row] = database.execute("SELECT strength_progress_json FROM workouts WHERE id = 'next'")
+    lines = progress_lines(row["strength_progress_json"])
+    assert _sets_of(database, "next", 202) == {(squat_next, 10)}
+    assert lines.get("202") == squat_line
+    assert (lines["203"], _sets_of(database, "next", 203)) == ("7 kg: where you finished last time.", {(7, 10)})
+    assert "201" not in lines  # the bodyweight warm-up says nothing
+
+
+@pytest.mark.parametrize("progress_json", [
+    None, "not json", "[]", '{"exercises": []}', '{"exercises": {"202": "step_weight"}}',
+    '{"exercises": {"202": {"reason": "step_weight"}}}',  # no weight saved
+    '{"exercises": {"202": {"reason": "step_reps", "weightKg": 8, "reps": null}}}',  # no reps saved
+    '{"exercises": {"202": {"reason": "new_reps", "weightKg": 8, "reps": 12}}}',  # a goal change, not a step
+])
+def test_a_missing_or_unreadable_reason_shows_no_line(progress_json):  # [A3]
+    assert progress_lines(progress_json) == {}

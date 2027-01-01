@@ -2347,6 +2347,11 @@ def test_an_upcoming_strength_day_says_why_each_exercises_weight_or_reps_changed
     assert (reply.body.get("progress") or {}) == ({"202": line} if line else {})
     assert not _workout(database, sub, "no-reason").body.get("progress")
 
+    # [A5] Once the GM2's results are in, the page shows what she lifted, not why the plan changed.
+    save_sets(database, sub, "tomorrow", "2026-11-26", [(1, 0, 202, "Barbell Back Squat", 10, 10, 8, 80)])
+    done = _workout(database, sub, "tomorrow").body
+    assert done["results"] and "progress" not in done
+
 
 def test_an_exercises_page_shows_her_own_history_of_it_and_any_other_exercise_or_id_is_not_found(
     backend_db, monkeypatch

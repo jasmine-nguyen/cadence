@@ -50,6 +50,7 @@ STEP_WEIGHT, STEP_REPS = "step_weight", "step_reps"
 RAISED, RAISED_MISSED, LOWERED = "raised", "raised_missed", "lowered"
 HELD_MISSED, DOWN, HELD_EASY, AFTER_BREAK = "held_missed", "down", "held_easy", "after_break"
 NEW_REPS = "new_reps"  # tone after a goal or length change: the new workout's reps, no step up
+AT_LIMIT = "at_limit"  # a step up or down the cap or the floor left at the weight she finished on
 _STEPS_UP = (STEP_WEIGHT, STEP_REPS)
 
 
@@ -153,6 +154,8 @@ def next_exercise(history: list[dict], planned: dict, accessory: str | None, goa
     most = most_lifted_kg([finished] + [s["weight_kg"] for session in history for s in session["sets"]
                                         if s["reps_done"]], accessory)
     weight = _kg(max(min(weight, ceiling_kg(most, accessory)), step))
+    if reason in (STEP_WEIGHT, DOWN, AFTER_BREAK) and weight == _kg(finished):  # the limits undid the step
+        reps, reason = base_reps, AT_LIMIT
     return [{**s, "weight": weight if s["weight"] else s["weight"], "reps": reps[i]} for i, s in enumerate(sets)], reason
 
 
@@ -240,8 +243,7 @@ def _progressed(exercises: list[dict], histories, accessories, goal: str, held: 
         if estimate_strength_seconds([{**e, "sets": r[0]} for e, r in zip(exercises, results)]) <= session_seconds:
             break
         if results[index][1] == STEP_REPS:
-            sets, _ = one(exercises[index], rep_rise=False)
-            results[index] = (sets, STEP_WEIGHT)
+            results[index] = one(exercises[index], rep_rise=False)
     new = [{**exercise, "sets": sets} for exercise, (sets, _) in zip(exercises, results)]
     reasons = {str(exercise["id"]): {"reason": reason, "weightKg": sets[-1]["weight"] if sets else None,
                                      "reps": sets[-1]["reps"] if goal == "tone" and sets else None}
@@ -296,7 +298,7 @@ def apply_strength_progression(database: Database, user_id: str, today: date | s
     return [f"strength: next weights set on {len(statements)} day(s)"]
 
 
-_LINES = {  # why an upcoming exercise's weight or reps changed; first_time, unreadable and new_reps say nothing
+_LINES = {  # why an upcoming exercise's weight or reps changed; first_time, unreadable, new_reps and at_limit say nothing
     STEP_WEIGHT: "Up to {kg} kg: you hit every rep last time.",
     STEP_REPS: "Up to {reps} reps: you hit every rep last time.",
     RAISED: "{kg} kg: where you finished last time.",

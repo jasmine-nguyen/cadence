@@ -299,7 +299,8 @@ session of the same exercise id. Plain code, no Claude; the numbers are in the c
 - **Why, in the app**: until a day has results, the strength page shows one line under each exercise from its saved
   reason (`progress_lines`, `progress` on the strength day's reply, left out with none), in kg: e.g. `Up to 5.5 kg:
   you hit every rep last time.`, `Same again: a few reps short last time.`; a held day says only `Same weight: an
-  easier few days.` (never why it's easier). `first_time`, `unreadable` and `new_reps` say nothing.
+  easier few days.` (never why it's easier). `first_time`, `unreadable` and `new_reps` say nothing, and so does `at_limit`: a step up or down that
+  the cap or the one-step floor left at the weight she finished on (reps unchanged too).
 - **Assumption**: weights are kg per hand, in what's read and in what's sent (`SPEEDIANCE_WEIGHT_TO_KG`). Not
   confirmed. Worst case: if two-handle weights are read as a total but sent per hand, the next two-handle session after
   a normal one is sent at about double the weight a hand, up to the 25 kg cap. The 31 Dec `--check` (mostly `other`
