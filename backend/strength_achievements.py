@@ -1,8 +1,8 @@
 """Her strength achievements, found in her saved GM2 results (`strength_sets`) and strength days by the nightly check
 after the night's results are saved, and saved once each in `strength_achievements`. Plain code, no Claude.
 
-- best: a session's best set (`strength_results.best_set`) beats every earlier session's of the same exercise, at a
-  weight above 0. A first time doing an exercise is never a best.
+- best: a session's best set (`strength_results.best_set`) beats every session of the same exercise she had already
+  done (saved before tonight, whatever its date, or tonight and earlier), at a weight above 0. A first time doing an exercise is never a best.
 - gain: a session's best weight is 50% (then 100%) above her first week's on that exercise, once that week is at
   least 14 days older than the session.
 - sessions: her done strength days reach 1, 5, 10, 25, 50 or 100 (hand-marked days count too).
@@ -53,7 +53,10 @@ def _set_finds(sets: list[dict], new_ids) -> list[dict]:
     for (exercise_id, day, workout_id), rows in sorted(sessions.items(), key=lambda item: item[0][1:]):
         if workout_id not in new_ids or (this := best_set(rows)) is None or this[0] <= 0:
             continue
-        earlier = [r for (e, d, _), group in sessions.items() if e == exercise_id and d < day for r in group]
+        # What she had already done: every session saved before tonight (a late-saved one can be older than them),
+        # and tonight's other sessions dated before this one.
+        earlier = [r for (e, d, w), group in sessions.items()
+                   if e == exercise_id and w != workout_id and (w not in new_ids or d < day) for r in group]
         prior = best_set(earlier)
         name = rows[0]["exercise_name"]
         if prior is not None and this > prior:

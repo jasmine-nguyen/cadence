@@ -239,7 +239,8 @@ Right after the results, the night looks for achievements and saves each once in
 numbers are in the constants block at the top of the file:
 
 - **best**: a session's best set (`strength_results.best_set`: the heaviest with reps done, then the most reps at
-  it) beats every earlier session's on that exercise, at a weight above 0. A first time is never a best.
+  it) beats every session she had already done on that exercise (saved before that night, whatever its date,
+  or that night and earlier), at a weight above 0. A first time is never a best.
 - **gain**: a session's best weight 50% (then 100%) over her first week's on that exercise, once that first week is
   14 days older than the session.
 - **sessions**: her done strength days (hand-marked too) reach 1, 5, 10, 25, 50 or 100.

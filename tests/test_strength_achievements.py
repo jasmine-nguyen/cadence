@@ -10,7 +10,9 @@ from datetime import date, timedelta
 import pytest
 
 from backend.strength_achievements import find_achievements, save_new_achievements
-from tests.support.core_rows import seed_user_with_plan, strength_set_row, strength_workout_row
+from tests.support.core_rows import (
+    adjustment_row, new_id, plan_row, seed_user_with_plan, strength_set_row, strength_workout_row, user_row,
+)
 
 FIRST_DAY = "2026-12-01"  # her first leg day
 TONIGHT = date(2026, 12, 16)  # tonight's session, 15 days after the first
@@ -137,3 +139,77 @@ def test_a_best_needs_a_weight_and_a_gain_a_first_week_two_weeks_back(earlier, t
     sets = _sets("first", FIRST_DAY, earlier) + _sets("tonight", tonight_day, tonight)
     found = find_achievements(sets, [], ["tonight"], date.fromisoformat(tonight_day))
     assert [row["kind"] for row in found] == expected
+
+
+# [A7] [A8] [A9] Only weeks fully past count, the last of them must have one, and rows come at every 4 weeks.
+EIGHT_WEEKS = ("2026-11-02", "2026-11-09", "2026-11-16", "2026-11-23") + FOUR_WEEKS
+
+
+@pytest.mark.parametrize("days, expected", [
+    (_weeks_of_done_days(*EIGHT_WEEKS), [("streak:2026-11-02:8", "2026-12-27", 8)]),
+    (_weeks_of_done_days(*EIGHT_WEEKS[3:]), []),  # 5 weeks: not a multiple of 4
+    # This week (28 December on) isn't over yet: 3 past weeks and this one are no streak.
+    (_weeks_of_done_days(*FOUR_WEEKS[1:], "2026-12-28"), []),
+    # The last week fully past had no strength day: nothing new tonight.
+    (_weeks_of_done_days("2026-11-23", *FOUR_WEEKS[:3]), []),
+], ids=["eight weeks", "five weeks", "this week not over", "last week empty"])
+def test_a_streak_counts_only_weeks_fully_past_up_to_the_last_one(days, expected):
+    assert _streaks(days) == expected
+
+
+# [A3] Through the database: the night's move of a too-busy skip is read from its adjustment.
+@pytest.mark.parametrize("source, kind, streak", [
+    ("nightly", "skip", True),
+    ("nightly", "missed", True),
+    ("nightly", "reschedule", False),  # a session the shift slid along: its old row is replaced, not skipped
+    ("app_edit", "skip", False),
+], ids=["nightly skip", "nightly miss", "nightly shift", "app edit"])
+def test_a_skip_the_night_moved_and_she_then_did_keeps_her_streak(backend_db, source, kind, streak):
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(database, start_date="2026-11-30")
+    database.batch([
+        *[strength_workout_row(user_id, plan_id, day=d["scheduled_date"], status="completed", strength_id=d["id"])
+          for d in _weeks_of_done_days(*FOUR_WEEKS)],
+        adjustment_row("moved", user_id, plan_id, source=source, kind=kind),
+        strength_workout_row(user_id, plan_id, day="2026-12-09", status="skipped", strength_id="skipped"),
+        strength_workout_row(user_id, plan_id, day="2026-12-10", status="completed", strength_id="copy",
+                             adjustment_id="moved"),
+    ])
+
+    save_new_achievements(database, user_id, STREAK_NIGHT, [])
+
+    keys = [row["achievement_key"] for row in _saved(database, user_id) if row["kind"] == "streak"]
+    assert keys == (["streak:2026-11-30:4"] if streak else [])
+
+
+# [A2] Another person's sets of the same exercise are never her history.
+def test_another_persons_sets_never_count_as_her_earlier_sessions(backend_db):
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(database, start_date="2026-11-30")
+    other, other_plan = new_id(), new_id()
+    database.batch([
+        user_row(other), plan_row(other_plan, other),
+        *_a_done_session(other, other_plan, "theirs", "2026-12-02", [(ROW, "Seated Row", [(10, 90)])]),
+        *_a_done_session(user_id, plan_id, "first", FIRST_DAY, [(ROW, "Seated Row", [(10, 20)])]),
+        *_a_done_session(user_id, plan_id, "tonight", TONIGHT.isoformat(), [(ROW, "Seated Row", [(10, 25)])]),
+    ])
+
+    save_new_achievements(database, user_id, TONIGHT, ["tonight"])
+
+    assert [row["achievement_key"] for row in _saved(database, user_id) if row["kind"] == "best"] == [
+        f"best:{ROW}:tonight"]
+    assert _saved(database, other) == []
+
+
+# [A1] A session whose results were saved late (a failed read retried) is no best when a later session she already
+# did beat it, and [A11] two sessions saved the same night each compare with the one before.
+@pytest.mark.parametrize("history, tonight, expected", [
+    # 1 Dec 20, 10 Dec 30 saved before; 8 Dec 25 only saved tonight: she had already lifted 30.
+    ([("first", FIRST_DAY, 20), ("later", "2026-12-10", 30)], [("late", "2026-12-08", 25)], []),
+    ([("first", FIRST_DAY, 20)], [("mon", "2026-12-07", 25), ("wed", "2026-12-09", 30)],
+     [f"best:{ROW}:mon", f"best:{ROW}:wed"]),
+], ids=["saved late", "two tonight"])
+def test_a_best_beats_every_session_she_had_already_done(history, tonight, expected):
+    sets = [s for workout_id, day, weight in history + tonight for s in _sets(workout_id, day, [(10, weight)])]
+    found = find_achievements(sets, [], [workout_id for workout_id, _, _ in tonight], date(2026, 12, 11))
+    assert sorted(row["achievement_key"] for row in found if row["kind"] == "best") == expected

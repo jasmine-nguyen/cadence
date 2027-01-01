@@ -935,8 +935,10 @@ def test_what_she_lifted_is_saved_before_tomorrows_strength_workout_is_sent(back
     assert calls == ["results", "push"]
 
 
+# [A6] A practice night only counts them.
+@pytest.mark.parametrize("argv, practice", [([], False), (["--practice"], True)], ids=["real", "practice"])
 def test_achievements_are_looked_for_after_the_nights_results_with_the_sessions_saved_and_never_fail_it(
-    backend_db, monkeypatch, capsys
+    backend_db, monkeypatch, capsys, argv, practice
 ):
     database = backend_db[0]
     user_id, _plan_id = _a_run_in_two_days(database)
@@ -958,10 +960,10 @@ def test_achievements_are_looked_for_after_the_nights_results_with_the_sessions_
     monkeypatch.setattr(nightly, "save_new_achievements", broken_achievements, raising=False)
     report = FailureReport()
 
-    nightly.main([], report=report)  # no SystemExit: the night ends well
+    nightly.main(argv, report=report)  # no SystemExit: the night ends well
 
     out = capsys.readouterr().out
-    assert calls == ["results", ("achievements", ["tonights-session"], False)]
+    assert calls == ["results", ("achievements", ["tonights-session"], practice)]
     assert "strength: achievements check failed (ValueError)" in out.splitlines()
     assert "held her weights" not in out
     assert report.reasons == []
