@@ -1,6 +1,7 @@
 """Seam: `change_strength_days(database, user_id, strength_days, now)`: her current plan's strength days
 a week, placed on free days from the earliest change day on and removed from then on, checked in the database."""
 
+import json
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
@@ -8,6 +9,7 @@ import pytest
 from backend import plan_generation_runs, strength_schedule
 from backend.plan_validation import strength_focus
 from backend.planned_workouts import read_active_plan
+from backend.exercise_catalog import refresh_exercise_catalog
 from backend.strength_schedule import StrengthDaysError, change_strength_days
 from tests.support.account_logins import STORED_SPEEDIANCE, store_login
 from tests.support.core_rows import (WEEK_2_MONDAY_10AM, busy_plan_refusals, new_id, new_user, plan_row,
@@ -17,6 +19,8 @@ from tests.support.core_rows import (WEEK_2_MONDAY_10AM, busy_plan_refusals, new
 from tests.support.coach_usage import refused_at_limit, take_places, usage_kinds
 from tests.support.database import CountingDatabase, RacingDatabase
 from tests.support.fake_coros_api import MELBOURNE
+from tests.support.strength_replies import LIBRARY, OWNED, sample_strength_workout
+from tests.support.strength_sets import save_sets
 
 MONDAY_10AM = WEEK_2_MONDAY_10AM
 FIRST_DAY, LAST_DAY = "2026-12-08", "2026-12-27"  # the plan's last week ends Sunday 27 Dec
@@ -96,7 +100,9 @@ def test_strength_days_are_added_on_free_days_then_removed_from_the_earliest_cha
     more = change_strength_days(counting, user_id, 2, MONDAY_10AM, limits_exempt=True)
 
     assert (more["added"], more["removed"], more["fillNeeded"]) == (3, 0, True)
-    assert counting.calls == 3  # the plan with her time zone and its refusals, its runs and strength days, the save
+    # the plan with her time zone and its refusals, its runs and strength days, the save, then the next weights' read
+    # of upcoming days (none with exercises here, so it stops there)
+    assert counting.calls == 4
     assert _saved_count(database, plan_id) == 2
     rows = _strength(database, plan_id)
     live = [row for row in rows if row["status"] in ("planned", "completed")]
@@ -341,6 +347,24 @@ def test_new_strength_days_copy_the_plans_newest_live_workout_of_their_focus_in_
     assert {row["session_type"]: row["steps_json"] for row in added} == expected
     assert change["fillNeeded"] is fill_needed
     assert {row["strength_goal"] for row in added} == {goal}  # each new day is tagged with the plan's goal
+
+
+def test_new_strength_days_start_from_what_she_lifted_last_time(backend_db):
+    """She hit every squat rep at 8 kg on Sunday's leg day: the copy on the new leg day is one step up."""
+    database = backend_db[0]
+    user_id, plan_id = _seed_with_workouts(database, upper_core=False)
+    refresh_exercise_catalog(database, user_id, LIBRARY, OWNED, MONDAY_10AM)
+    database.execute("UPDATE workouts SET steps_json = ? WHERE plan_id = ? AND scheduled_date = '2026-12-06'",
+                     (json.dumps(sample_strength_workout()), plan_id))
+    [done] = database.execute("SELECT id FROM workouts WHERE plan_id = ? AND scheduled_date = '2026-12-06'", (plan_id,))
+    save_sets(database, user_id, done["id"], "2026-12-06", [(1, i, 202, "Barbell Back Squat", 10, 10, 8, 80)
+                                                            for i in range(3)])
+
+    change_strength_days(database, user_id, 2, MONDAY_10AM, limits_exempt=True)
+
+    [legs] = [row for row in _added(database, plan_id) if row["session_type"] == "legs"]
+    [squat] = [e for e in json.loads(legs["steps_json"])["exercises"] if e["id"] == 202]
+    assert [one["weight"] for one in squat["sets"]] == [9, 9, 9]
 
 
 def test_new_strength_days_never_copy_a_workout_from_her_other_plans(backend_db):

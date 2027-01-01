@@ -24,7 +24,9 @@ fails the night after the sync (`StrengthPushError`), ranked below a sync or pla
 strength day (today or yesterday) is marked done when the GM2 has a session with its exact name
 (`mark_done_from_machine`; a failed read never fails the night), and what she lifted in each sent session of the
 last 7 days without results yet is saved, done or still planned (`save_strength_results`: a failed read is retried
-the next night, never fails it). A run that reaches COROS after the 22:00
+the next night, never fails it). Just before the send (after any earlier failure too), upcoming unsent strength days
+get their next weights from what she lifted (`apply_strength_progression`: a failure prints its type and never fails
+the night, so tomorrow's workout goes with its old weights). A run that reaches COROS after the 22:00
 check is saved missed, then done the next night (`late_results`: yesterday's missed runs only, checked before
 today's results are saved; its copy moved to today is dropped).
 
@@ -60,6 +62,7 @@ from backend.recovery_signals import (
 )
 from backend.secrets import get_secrets
 from backend.strength_achievements import save_new_achievements
+from backend.strength_progression import apply_strength_progression
 from backend.strength_pushes import StrengthPushError, mark_done_from_machine, push_strength_workouts
 from backend.strength_results import save_strength_results
 from backend.weekly_split import WeeklySplit, WeeklySplitError, read_weekly_split
@@ -234,6 +237,7 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
             report.add(*reason_for(error, "COROS sync"))
     failure = first_failure or sync_failure  # the first to fail is the one reported
     failed_stage = stage.name
+    _set_next_strength_weights(database, user_id, today, practice)  # before tomorrow's send, after any failure too
     stage.name = "strength push"
     try:
         push_failure = _push_strength(database, creds, user_id, today, practice)
@@ -252,6 +256,20 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
     if push_failure:
         raise push_failure
     return result
+
+
+def _set_next_strength_weights(database: Database, user_id: str, today: date, practice: bool) -> None:
+    """Upcoming unsent strength days' next weights from what she lifted (`apply_strength_progression`). A real night's
+    failure prints its type only and never fails the night: tomorrow's workout goes with its old weights."""
+    try:
+        lines = apply_strength_progression(database, user_id, today, dry_run=practice)
+    except Exception as error:
+        if practice:
+            raise
+        print(f"run_nightly: strength next weights failed ({type(error).__name__})")  # its text may hold her data
+        return
+    for line in lines:
+        print(line)  # counts only
 
 
 def _push_strength(database: Database, creds: dict, user_id: str, today: date,

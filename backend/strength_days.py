@@ -106,15 +106,21 @@ def strength_clash_where(user_id: str, plan_id: str, run_days: list[str], seen: 
             (user_id, plan_id, *run_days, *near, *seen_keys))
 
 
+def unsent_sql(alias: str) -> str:
+    """The condition that nothing was sent to the GM2 yet for the strength day `alias`'s date (its push hashes the
+    workout, so a sent day is never rewritten)."""
+    return ("NOT EXISTS (SELECT 1 FROM strength_push_history sent"
+            f" WHERE sent.user_id = {alias}.user_id AND sent.scheduled_date = {alias}.scheduled_date)")
+
+
 def needs_workout_where(plan_id: str, rewrite_from: str) -> tuple[str, tuple]:
     """A WHERE condition over `workouts` matching the plan's planned strength days that need a GM2 workout: no
     exercises yet, or, from `rewrite_from` (ISO), exercises written for another session length or goal than the plan's,
     on a date nothing was sent to the GM2 for yet. Until a workout is stored a day keeps its old one. Done, past and
     sent days are never rewritten."""
     return (f"{STRENGTH_SQL} AND plan_id = ? AND status = 'planned' AND (steps_json IS NULL"
-            f" OR (NOT ({_written_for_plan_sql('workouts')}) AND scheduled_date >= ?"
-            " AND NOT EXISTS (SELECT 1 FROM strength_push_history sent WHERE sent.user_id = workouts.user_id"
-            " AND sent.scheduled_date = workouts.scheduled_date)))", (plan_id, rewrite_from))
+            f" OR (NOT ({_written_for_plan_sql('workouts')}) AND scheduled_date >= ? AND {unsent_sql('workouts')}))",
+            (plan_id, rewrite_from))
 
 
 def copy_workouts_statement(plan_id: str, rewrite_from: str) -> tuple[str, tuple]:

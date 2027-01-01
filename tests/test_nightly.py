@@ -923,7 +923,8 @@ def test_cli_the_night_marks_yesterdays_sent_strength_day_done_from_the_machine_
     assert name not in out
 
 
-def test_what_she_lifted_is_saved_before_tomorrows_strength_workout_is_sent(backend_db, monkeypatch):
+def test_what_she_lifted_is_saved_then_sets_the_next_weights_before_tomorrows_strength_workout_is_sent(
+        backend_db, monkeypatch):
     database = backend_db[0]
     user_id, _plan_id = _a_run_in_two_days(database)
     FakeCorosCalendar().install(monkeypatch)
@@ -931,11 +932,43 @@ def test_what_she_lifted_is_saved_before_tomorrows_strength_workout_is_sent(back
     calls = []
     monkeypatch.setattr(nightly, "save_strength_results",
                         lambda *args, **kwargs: calls.append("results") or SavedResults([], []))
+    monkeypatch.setattr(nightly, "apply_strength_progression",
+                        lambda *args, **kwargs: calls.append(("weights", kwargs["dry_run"])) or [])
     monkeypatch.setattr(nightly, "push_strength_workouts", lambda *args, **kwargs: calls.append("push") or [])
 
     nightly.main([])
 
-    assert calls == ["results", "push"]
+    assert calls == ["results", ("weights", False), "push"]
+
+
+@pytest.mark.parametrize("argv", [[], ["--practice"]], ids=["real", "practice"])
+def test_a_failed_next_weights_step_never_fails_a_real_night_nor_stops_the_push(backend_db, monkeypatch, capsys,
+                                                                                 argv):
+    """A real night prints the error's type and still sends tomorrow's workout; a practice run raises it."""
+    database = backend_db[0]
+    _a_run_in_two_days(database)
+    FakeCorosCalendar().install(monkeypatch)
+    nightly = _install_cli(monkeypatch, database)
+    pushed = []
+
+    def broken(*args, **kwargs):
+        raise ValueError("held her weights")
+
+    monkeypatch.setattr(nightly, "apply_strength_progression", broken)
+    monkeypatch.setattr(nightly, "push_strength_workouts", lambda *args, **kwargs: pushed.append(True) or [])
+    report = FailureReport()
+
+    if argv:
+        with pytest.raises(SystemExit):
+            nightly.main(argv, report=report)
+        assert pushed == []
+        return
+    nightly.main(argv, report=report)  # no SystemExit: the night ends well
+
+    out = capsys.readouterr().out
+    assert "run_nightly: strength next weights failed (ValueError)" in out.splitlines()
+    assert "held her weights" not in out
+    assert pushed == [True] and report.reasons == []
 
 
 # [A6] A practice night only counts them.

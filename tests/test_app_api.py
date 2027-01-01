@@ -4337,7 +4337,7 @@ def test_post_plan_strength_days_maps_a_refusal_and_starts_the_exercises_job_onl
                            {"strengthDays": 1, "strengthGoal": "tone"}, INVITED, start_strength_fill=started.append)
 
     assert saved.status == 200
-    assert counting.calls == 3  # change_strength_days' 3: the route reads nothing more
+    assert counting.calls == 4  # change_strength_days' 4: the route reads nothing more
     assert saved.body == {"strengthDaysPerWeek": 1, "strengthSessionMinutes": 30, "strengthChange": {
         "added": 3, "removed": 0, "weeksShort": 0, "firstDay": "2026-12-08", "lengthChanged": False,
         "exercisesPending": True}}

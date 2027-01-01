@@ -68,12 +68,13 @@ def best_set(sets) -> tuple[float, int] | None:
 
 def read_exercise_sets(database: Database, user_id: str, exercise_ids) -> list[dict]:
     """Her saved sets of these exercises, oldest first: `{workout_id, scheduled_date, exercise_id, exercise_name,
-    weight_raw, reps_done}`."""
+    set_index, target_reps, weight_raw, reps_done}`."""
     ids = sorted(set(exercise_ids))
     if not ids:
         return []
     return database.execute(
-        "SELECT workout_id, scheduled_date, exercise_id, exercise_name, weight_raw, reps_done FROM strength_sets"
+        "SELECT workout_id, scheduled_date, exercise_id, exercise_name, set_index, target_reps, weight_raw, reps_done"
+        " FROM strength_sets"
         f" WHERE user_id = ? AND exercise_id IN ({', '.join('?' * len(ids))})"
         " ORDER BY scheduled_date, workout_id, exercise_index, set_index", (user_id, *ids))
 

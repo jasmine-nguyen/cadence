@@ -30,12 +30,14 @@ from backend.plan_validation import STRENGTH_SESSION_ESTIMATE, TONE_SETS_PER_MUS
 from backend.recovery_signals import RECOVERY_WINDOW_DAYS, read_daily_signals, summarise_recovery
 from backend.secrets import get_secrets
 from backend.speediance_client import SpeedianceCliError, push_plan
+from backend.strength_progression import exercise_ceilings_kg
 from backend.weekly_split import (
     DEFAULT_STRENGTH_GOAL, DEFAULT_STRENGTH_SESSION_MINUTES, STRENGTH_GOALS, STRENGTH_SESSION_MINUTES,
 )
 from backend.workout_planner import STRENGTH_FOCUSES, format_failure
 
-# shortcut: each attachment's cautious default is also its ceiling until a later card reads what she lifted.
+# Each attachment's cautious default, and its ceiling for an exercise she hasn't done yet; for one she has, the
+# ceiling is what she lifted plus one step (`strength_progression.exercise_ceilings_kg`).
 STARTING_WEIGHTS_KG = {"barbell": 10, "dual_handles": 5, "single_handle": 3, "tricep_rope": 5, "bodyweight": 0}
 
 
@@ -48,7 +50,8 @@ def build_strength_request(database: Database, user_id: str, focus: str, today: 
                            session_minutes: int = DEFAULT_STRENGTH_SESSION_MINUTES,
                            strength_goal: str = DEFAULT_STRENGTH_GOAL) -> dict:
     """What the strength coach and the checks need. `exercises_by_id` is for the checks only; the session must fit
-    `session_minutes` (the length she picked for the plan). `strength_goal` tone caps the sets a muscle
+    `session_minutes` (the length she picked for the plan). `exercise_ceilings_kg`: the most for each exercise she has
+    done (else her attachment's starting weight). `strength_goal` tone caps the sets a muscle
     (`max_sets_per_muscle`; null: no cap).
     The session is eased when asked, on poor recovery or in her cycle's easy window. A plan's standing workout
     (`for_whole_plan`) ignores today's recovery and cycle: one bad day mustn't ease every strength day of the plan."""
@@ -65,6 +68,7 @@ def build_strength_request(database: Database, user_id: str, focus: str, today: 
         "catalog": format_catalog_for_prompt(rows),
         "exercises_by_id": {row["exercise_id"]: row for row in rows},
         "starting_weights_kg": dict(STARTING_WEIGHTS_KG),
+        "exercise_ceilings_kg": exercise_ceilings_kg(database, user_id),
         "recovery": recovery,
         "cycle": cycle,
         "ease_off": bool(ease_off or (recovery and recovery["poor"]) or (cycle and "easy_days" in cycle)),

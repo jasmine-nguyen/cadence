@@ -254,6 +254,51 @@ shown yet (CAD-187 sends them). It prints a count only (`strength: achievements 
 `strength: achievements check failed (<type>)` and never fails the night. Plan removal keeps them (no foreign key
 on `workout_id`).
 
+#### Next strength weights (`strength_progression.py`)
+
+Just before tomorrow's GM2 send (after any earlier failure too), upcoming planned strength days of the active plan
+with no `strength_push_history` row for their date get each weighted exercise's next sets from her last saved
+session of the same exercise id. Plain code, no Claude; the numbers are in the constants block at the top:
+
+| Last time | Next time |
+| -- | -- |
+| Finished above the planned weight (any size, up to the cap) | Start there, no step (`raised`, or `raised_missed` with reps missed) |
+| Finished below it | Start there (`lowered`) |
+| Every rep hit at the planned weight | One step harder (`step_weight`; tone: `step_reps`) |
+| Missed reps | Same weight and reps (`held_missed`) |
+| Missed reps this time and the session before, neither held | One step down (`down`) |
+| Never done it | Unchanged (`first_time`) |
+
+- **Step** (`STEP_KG`): 0.5 kg on handles and the rope, 1 kg on the barbell. `running` steps the weight; `tone` adds
+  one rep a set up to 15 (`TONE_TOP_REPS`), then steps the weight with reps back to 10. Tone reps carry on from last
+  time's planned reps. A tone rep rise that makes the session longer than her length (`estimate_strength_seconds`)
+  becomes a weight step with reps unchanged, the last exercise first, until it fits.
+- **Hit**: every counted set reached its target and no fewer sets were done than planned. A 0-rep set is a miss;
+  reps not counted (NULL) never are. The weight she finished on is her last set with reps done (a skipped set can be
+  saved at weight 0).
+- **Held**: a day on or before the last day of any of tonight's recovery, cycle or pain windows
+  (`plan_easing.ease_windows`) gets no step up (`held_easy`). It's saved as `held` in `workouts.strength_progress_json`
+  (migration 0046), and a miss on a held day never counts towards two in a row. A missing or unreadable value, as on
+  days from before this, counts as not held.
+- **Break**: judged once per focus, from her last saved session (any exercise) to that focus's earliest upcoming
+  unsent day: 14 days or more (`BREAK_DAYS`) starts every day of that focus a step lower (`after_break`).
+- **Limits**: on the step grid (rounded down), at least one step, at most what she has lifted (with reps done) plus
+  one step, and never above `SAFETY_MAX_KG` (barbell 40, two handles 25, one handle 15, rope 25 kg). The cap is the
+  only sanity limit: a reading above it changes nothing (`unreadable`). The coach gets the same limit per exercise
+  (`exercise_ceilings_kg`) and `check_strength_workout` holds it to it, so a rewrite never drops back to
+  `STARTING_WEIGHTS_KG`, which stays the limit only for exercises she hasn't done.
+- Sets, rest, mode and order never change; bodyweight exercises stay at 0. With no saved results nothing changes. A
+  rerun changes nothing. It also runs after `write_strength_workouts` stores the coach's workouts and after the app's
+  strength change copies one (`strength_schedule`), so neither brings the light weights back.
+- It prints counts only (`strength: next weights set on N day(s)`; practice: `would set …`). A real night's failure
+  prints `run_nightly: strength next weights failed (<type>)` and never fails the night: tomorrow's workout goes with
+  its old weights.
+- **Assumption**: weights are kg per hand, in what's read and in what's sent (`SPEEDIANCE_WEIGHT_TO_KG`). Not
+  confirmed. Worst case: if two-handle weights are read as a total but sent per hand, the next two-handle session after
+  a normal one is sent at about double the weight a hand, up to the 25 kg cap. The 31 Dec `--check` (mostly `other`
+  from her own raises, 2 `≈ same`, 1 `≈ ×2`, 1 `≈ ×2.2`) neither confirms nor rules this out for two-handle exercises
+  alone. The P0 check in `docs/pending-manual-checks.md` settles it.
+
 A local `python -m backend.nightly --user-id <user id>` now runs the tool too, so her Speediance login must be stored on any
 night with a strength day tomorrow; without it the night fails after the sync.
 
@@ -284,7 +329,8 @@ It prints counts per accessory and tab, then what it left out: other tabs, bad i
 
 The coach writes one GM2 session from her saved shortlist: `legs`, or `upper_core` (no leg or
 full-body exercises). It sees the shortlist text, each attachment's starting weight
-(`STARTING_WEIGHTS_KG`, cautious defaults she adjusts on the machine; also the ceiling for now) and
+(`STARTING_WEIGHTS_KG`, cautious defaults; the ceiling for an exercise she hasn't done), each done exercise's
+ceiling (`exercise_ceilings_kg`: what she lifted plus one step, "Next strength weights" above) and
 her recovery and cycle summaries. `plan_validation.check_strength_workout` checks the reply (ids,
 weights, 3–10 exercises, 1–5 sets, 1–30 reps, 30–240 s rest, mode 1, the focus, and at most 2 sets
 an exercise and 12 in all on an eased day, and the session length below) and sends a failing one
