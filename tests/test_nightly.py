@@ -13,8 +13,10 @@ from datetime import datetime, time, timedelta
 
 import pytest
 
+from backend import strength_achievements
 from backend.nightly_failure_reasons import FailureReport, Reason
 from backend.secrets import SecretsError
+from backend.strength_results import SavedResults
 from tests.support.core_rows import new_id, pause_state, plan_row, planned_dates, save_adjustment, seed_user_with_plan
 from tests.support.core_rows import freeze_plan_read, new_user, paired_sends, user_row, watch_walk_row, workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, tagged_block
@@ -927,12 +929,51 @@ def test_what_she_lifted_is_saved_before_tomorrows_strength_workout_is_sent(back
     FakeCorosCalendar().install(monkeypatch)
     nightly = _install_cli(monkeypatch, database)
     calls = []
-    monkeypatch.setattr(nightly, "save_strength_results", lambda *args, **kwargs: calls.append("results") or [])
+    monkeypatch.setattr(nightly, "save_strength_results",
+                        lambda *args, **kwargs: calls.append("results") or SavedResults([], []))
     monkeypatch.setattr(nightly, "push_strength_workouts", lambda *args, **kwargs: calls.append("push") or [])
 
     nightly.main([])
 
     assert calls == ["results", "push"]
+
+
+# [A6] A practice night only counts them.
+@pytest.mark.parametrize("argv, practice", [([], False), (["--practice"], True)], ids=["real", "practice"])
+def test_achievements_are_looked_for_after_the_nights_results_with_the_sessions_saved_and_never_fail_it(
+    backend_db, monkeypatch, capsys, argv, practice
+):
+    database = backend_db[0]
+    user_id, _plan_id = _a_run_in_two_days(database)
+    FakeCorosCalendar().install(monkeypatch)
+    nightly = _install_cli(monkeypatch, database)
+    calls = []
+
+    def saved_results(*args, **kwargs):
+        calls.append("results")
+        return SavedResults([], ["tonights-session"])
+
+    save_achievements = nightly.save_new_achievements
+
+    def recorded_achievements(database, user_id, today, workout_ids, dry_run=False):
+        calls.append(("achievements", list(workout_ids), dry_run))
+        return save_achievements(database, user_id, today, workout_ids, dry_run=dry_run)
+
+    def broken_find(*args):
+        raise ValueError("held her weights")
+
+    monkeypatch.setattr(nightly, "save_strength_results", saved_results)
+    monkeypatch.setattr(nightly, "save_new_achievements", recorded_achievements)
+    monkeypatch.setattr(strength_achievements, "find_achievements", broken_find)
+    report = FailureReport()
+
+    nightly.main(argv, report=report)  # no SystemExit: the night ends well
+
+    out = capsys.readouterr().out
+    assert calls == ["results", ("achievements", ["tonights-session"], practice)]
+    assert "strength: achievements check failed (ValueError)" in out.splitlines()
+    assert "held her weights" not in out
+    assert report.reasons == []
 
 
 @pytest.mark.parametrize("sync_fails, message", [
