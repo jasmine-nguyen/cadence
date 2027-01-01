@@ -1291,14 +1291,13 @@ def test_a_plan_keeps_her_session_length_and_a_new_strength_day_gets_a_workout_w
 # never one already sent to the GM2; today's, done and sent days keep their workout, and a failed coach call leaves
 # the old one in place.
 # 2 sets an exercise: about 17 min, so it fits 20, and within tone's sets a muscle.
-@pytest.mark.parametrize("texts, old_minutes, plan, written_for", [
-    ([json.dumps(sample_strength_reply(sets_per_exercise=2))], 30, {"strength_session_minutes": 20}, (20, "running")),
-    (["{not json", "{not json"], 30, {"strength_session_minutes": 20}, None),
-    ([json.dumps(sample_strength_reply(sets_per_exercise=2))], 20,
-     {"strength_session_minutes": 20, "strength_goal": "tone"}, (20, "tone")),
+@pytest.mark.parametrize("texts, old_minutes, goal, rewritten", [
+    ([json.dumps(sample_strength_reply(sets_per_exercise=2))], 30, "running", True),
+    (["{not json", "{not json"], 30, "running", False),
+    ([json.dumps(sample_strength_reply(sets_per_exercise=2))], 20, "tone", True),
 ], ids=["coach_writes_the_new_length", "coach_fails_old_workout_kept", "coach_writes_the_new_goal"])
 def test_fill_strength_days_rewrites_upcoming_unsent_days_written_for_another_length_or_goal(
-        backend_db, monkeypatch, texts, old_minutes, plan, written_for):
+        backend_db, monkeypatch, texts, old_minutes, goal, rewritten):
     database, backend_name, _, _ = backend_db
     monkeypatch.setattr(plan_generation, "datetime", frozen_datetime(datetime(2026, 11, 24, 0, 0, tzinfo=timezone.utc)))
     user_id, plan_id = _seed_user(database), new_id()
@@ -1306,7 +1305,7 @@ def test_fill_strength_days_rewrites_upcoming_unsent_days_written_for_another_le
     old = LEG_WORKOUT  # written for old_minutes, for running
     sent_id = new_id()
     database.batch([
-        plan_row(plan_id, user_id, **plan),
+        plan_row(plan_id, user_id, strength_session_minutes=20, strength_goal=goal),
         *[strength_workout_row(user_id, plan_id, day=day, steps_json=old, session_minutes=old_minutes,
                                strength_goal="running", **columns)
           for day, columns in [("2026-11-24", {}),  # today
@@ -1321,13 +1320,13 @@ def test_fill_strength_days_rewrites_upcoming_unsent_days_written_for_another_le
 
     assert len(client.calls) == len(texts), backend_name  # one call for the one focus
     sent = sent_strength_request(client.calls[0])
-    assert (sent["session_minutes"], sent["strength_goal"]) == (20, plan.get("strength_goal", "running"))
+    assert (sent["session_minutes"], sent["strength_goal"]) == (20, goal)
     rows = _strength_written_for(database, plan_id)
     for kept in ("2026-11-24", "2026-11-26", "2026-11-27"):
         assert rows[kept] == (old, old_minutes, "running"), kept
-    if written_for:
+    if rewritten:
         assert len(json.loads(rows["2026-11-28"][0])["exercises"][1]["sets"]) == 2
-        assert rows["2026-11-28"][1:] == written_for
+        assert rows["2026-11-28"][1:] == (20, goal)
     else:
         assert rows["2026-11-28"] == (old, old_minutes, "running")
 

@@ -3,8 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { BottomSheet, Button, SheetDismiss, SheetHeader, Text } from '@/components';
 import { Dumbbell } from '@/components/icons';
 import { StrengthGoalChoice } from '@/features/StrengthChoices';
-import { strengthGoalTitle } from '@/features/plan/strengthDaysView';
-import type { StrengthGoal } from '@/state/strengthGoal';
+import { strengthGoalTitle, type StrengthGoal } from '@/state/strengthGoal';
 import { alpha, colors } from '@/theme';
 
 interface StrengthGoalSheetProps {

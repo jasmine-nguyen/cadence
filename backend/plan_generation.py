@@ -62,7 +62,7 @@ from backend.planned_workouts import (
 )
 from backend.secrets import fill_from_env, get_secrets
 from backend.strength_days import (
-    STRENGTH_SQL, copy_workouts_statement, needs_workout_where, store_workout_statement,
+    STRENGTH_SQL, copy_workouts_statement, needs_workout_where, plan_goal_sql, store_workout_statement,
     strength_day_insert, strength_sql,
 )
 from backend.weekly_split import (
@@ -436,16 +436,16 @@ def write_strength_workouts(database: Database, secrets: dict, user_id: str, pla
     rows = database.batch([
         copy_workouts_statement(plan_id, rewrite_from),  # one workout per focus, as a new plan stores it
         ("SELECT DISTINCT session_type, (SELECT strength_session_minutes FROM plans WHERE id = ?) AS session_minutes,"
-         " (SELECT strength_goal FROM plans WHERE id = ?) AS strength_goal FROM workouts"
+         f" {plan_goal_sql('?')} AS strength_goal FROM workouts"
          f" WHERE {needs_sql} ORDER BY session_type", (plan_id, plan_id, *needs_args)),
     ])
-    requests, failed = {}, {}  # focus → (session minutes, goal, its request); focus → why it got no workout
+    requests, failed = {}, {}  # focus → its request; focus → why it got no workout
     for row in rows:
-        focus, session_minutes = row["session_type"], row["session_minutes"]
+        focus = row["session_type"]
         try:  # the database reads stay on this thread
-            requests[focus] = (session_minutes, row["strength_goal"], build_strength_request(
-                database, user_id, focus, today, for_whole_plan=True, session_minutes=session_minutes,
-                strength_goal=row["strength_goal"]))
+            requests[focus] = build_strength_request(
+                database, user_id, focus, today, for_whole_plan=True, session_minutes=row["session_minutes"],
+                strength_goal=row["strength_goal"])
         except Exception as error:  # the type only: a message could quote her data
             failed[focus] = type(error).__name__
     left_s = ends - time.monotonic()
@@ -456,10 +456,10 @@ def write_strength_workouts(database: Database, secrets: dict, user_id: str, pla
         # Each workout is saved as soon as it's back, so a Lambda stopped meanwhile keeps the ones already in.
         with ThreadPoolExecutor(max_workers=len(requests)) as pool:
             calls = {pool.submit(generate_strength_workout, secrets, request, client, left_s): focus
-                     for focus, (_, _, request) in requests.items()}
+                     for focus, request in requests.items()}
             for call in as_completed(calls):
                 focus = calls[call]
-                session_minutes, strength_goal, _ = requests[focus]
+                request = requests[focus]
                 try:
                     result = call.result()
                     _print_call(label, f"{focus} strength call", result)
@@ -468,7 +468,7 @@ def write_strength_workouts(database: Database, secrets: dict, user_id: str, pla
                         continue
                     database.execute(*store_workout_statement(
                         plan_id, rewrite_from, focus, json.dumps(to_speediance_plan(result["workout"])),
-                        session_minutes, strength_goal))
+                        request["session_minutes"], request["strength_goal"]))
                 except Exception as error:  # the type only: a message could quote her data
                     failed[focus] = type(error).__name__
     for focus, reason in sorted(failed.items()):

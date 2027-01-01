@@ -1,7 +1,7 @@
 import type { StrengthChange, StrengthGoalReply } from '@/api/server';
 import { weekdayDayMonth } from '@/state/dates';
 import { refusalMessage, type Refusal } from '@/features/refusalMessages';
-import { STRENGTH_GOAL_CHOICES, type StrengthGoal } from '@/state/strengthGoal';
+import { strengthGoalTitle } from '@/state/strengthGoal';
 
 const days = (n: number) => `${n} strength ${n === 1 ? 'day' : 'days'}`;
 
@@ -30,11 +30,6 @@ const REFUSALS: Record<string, string> = {
 /** Why the server refused to add strength days (its 409). */
 export function strengthRefusalMessage(refusal: Refusal): string {
   return refusalMessage(refusal, REFUSALS, "Strength days can't be added right now.");
-}
-
-/** A strength goal's title as she picked it (e.g. "Tone without bulk"). */
-export function strengthGoalTitle(goal: StrengthGoal): string {
-  return STRENGTH_GOAL_CHOICES.find((choice) => choice.value === goal)?.title ?? '';
 }
 
 /** Plan's note after she changes her strength goal, from the reply. */

@@ -12,10 +12,10 @@ from backend.strength_schedule import StrengthDaysError, change_strength_days
 from tests.support.account_logins import STORED_SPEEDIANCE, store_login
 from tests.support.core_rows import (WEEK_2_MONDAY_10AM, busy_plan_refusals, new_id, new_user, plan_row,
                                      running_check_in_row, saved_strength_workout_rows, seed_user_with_plan,
-                                     strength_push_rows,
-                                     set_timezone, strength_workout_row, watch_walk_row, workout_row)
+                                     set_timezone, strength_push_rows, strength_workout_row, watch_walk_row,
+                                     workout_row)
 from tests.support.coach_usage import refused_at_limit, take_places, usage_kinds
-from tests.support.database import CountingDatabase
+from tests.support.database import CountingDatabase, RacingDatabase
 from tests.support.fake_coros_api import MELBOURNE
 
 MONDAY_10AM = WEEK_2_MONDAY_10AM
@@ -624,7 +624,7 @@ def test_changing_only_the_strength_goal_keeps_every_strength_day_and_rewrites_o
         assert (_strength(database, plan_id), _plan_strength_settings(database, plan_id)) == after, code
 
 
-def test_a_strength_goal_change_at_her_limit_or_after_a_pause_meanwhile_saves_nothing(backend_db, monkeypatch):
+def test_a_strength_goal_change_at_her_limit_or_after_a_pause_meanwhile_saves_nothing(backend_db):
     # [A1] Her 5th coach job in 30 days: a goal change that needs the coach is refused by the limit and neither the
     # goal nor any day changes. [A2] A pause landing between the change's read and its save: refused as paused, and
     # nothing saved, no place taken.
@@ -642,10 +642,9 @@ def test_a_strength_goal_change_at_her_limit_or_after_a_pause_meanwhile_saves_no
     assert (_strength(database, plan_id), _plan_strength_settings(database, plan_id)) == before
     assert len(usage_kinds(database, user_id)) == 4
 
-    read_before_the_pause = strength_schedule.read_plan_state(database, user_id, MONDAY_10AM)
-    database.execute("UPDATE plans SET status = 'paused', paused_on = '2026-12-07' WHERE id = ?", (plan_id,))
-    monkeypatch.setattr(strength_schedule, "read_plan_state", lambda *_: read_before_the_pause)
+    racing = RacingDatabase(database, (
+        "UPDATE plans SET status = 'paused', paused_on = '2026-12-07' WHERE id = ?", (plan_id,)))
     with pytest.raises(StrengthDaysError) as refused:
-        strength_schedule.change_strength_goal(database, user_id, "tone", MONDAY_10AM, limits_exempt=True)
+        strength_schedule.change_strength_goal(racing, user_id, "tone", MONDAY_10AM, limits_exempt=True)
     assert refused.value.code == "no_active_plan"
     assert (_strength(database, plan_id), _plan_strength_settings(database, plan_id)) == before

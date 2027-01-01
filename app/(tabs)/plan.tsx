@@ -360,8 +360,8 @@ export default function Plan() {
 }
 
 /**
- * A pill in the Plan header (Pause, Intensity, Add strength or Strength goal, New plan): all gold outlines, so they read as one set.
- * Filled while `on` (Paused).
+ * A pill in the Plan header (Pause, Intensity, Add strength or Strength goal, New plan): all gold outlines, so they
+ * read as one set. Filled while `on` (Paused).
  */
 function HeaderPill({
   label,
