@@ -51,9 +51,9 @@ const PERIOD_LABELS: Record<'weeks' | 'months', (period: ChartPeriod) => string>
   months: (period) => ('month' in period ? MONTHS[Number(period.month.slice(5, 7)) - 1] : ''),
 };
 
-/** "Best set: 6 kg × 10"; bodyweight: "Best set: 14 reps". */
-export function bestSetLine(best: { weightKg: number; reps: number }): string {
-  return `Best set: ${best.weightKg ? `${best.weightKg} kg × ${best.reps}` : `${best.reps} reps`}`;
+/** A set as "6 kg × 10"; bodyweight: "14 reps" ("1 rep"). */
+export function setLabel(set: { weightKg: number; reps: number }): string {
+  return set.weightKg ? `${set.weightKg} kg × ${set.reps}` : plural(set.reps, 'rep');
 }
 
 /** The exercise page's chart shows this many of her latest sessions. */
@@ -71,7 +71,7 @@ export function historyBars(points: { date: string; weightKg: number; reps: numb
   return shown.map((point) => ({
     height: max > 0 ? value(point) / max : 0,
     label: dayMonth(point.date),
-    caption: byWeight && point.weightKg ? `${point.weightKg} kg × ${point.reps}` : plural(point.reps, 'rep'),
+    caption: setLabel(point),
   }));
 }
 

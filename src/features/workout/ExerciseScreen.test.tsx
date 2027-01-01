@@ -60,6 +60,8 @@ describe('the exercise page', () => {
     for (const line of [
       'Seated Row', 'Best set: 6 kg × 10', 'Weight and reps over time',
       'Bodyweight · not counted', '1 × 10 reps @ 6 kg', '1 × 12 reps @ 5 kg', '1 × 10 reps @ 4 kg',
+      // [A2] the chart: each session's best set under its date
+      '2 Nov', '4 kg × 10', '16 Nov', '6 kg × 10',
     ]) expect(text).toContain(line);
     expect(text).not.toMatch(/\b0 reps/); // a standalone 0, not the end of "10 reps"
     expect(text).not.toContain('Progress shows after');
@@ -76,5 +78,23 @@ describe('the exercise page', () => {
     ['an exercise she has never done', new ServerError(404), 'No sessions of this exercise yet'],
   ])('%s says so', async (_case, reply, line) => {
     expect(await renderPage(reply)).toContain(line);
+  });
+
+  // [A3] Only uncounted bodyweight sets so far: no best set or chart, her sessions still listed, nothing reads as 0.
+  it('an exercise with no counted reps yet lists her sessions without a best set, a chart or a 0', async () => {
+    const text = await renderPage(
+      seatedRow({
+        title: 'Plank',
+        best: null,
+        points: [],
+        recent: [{ workoutId: 'a', date: '2026-11-02', sets: [{ reps: null, weightKg: 0 }] }],
+        sessionsNeeded: 3,
+      }),
+    );
+    for (const line of ['Plank', 'Bodyweight · not counted', 'Progress shows after 3 more sessions of the same exercise'])
+      expect(text).toContain(line);
+    expect(text).not.toContain('Best set');
+    expect(text).not.toContain('Weight and reps over time');
+    expect(text).not.toMatch(/\b0 (reps|kg)/);
   });
 });

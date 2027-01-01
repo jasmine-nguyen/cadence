@@ -43,8 +43,23 @@ interface WorkoutPageProps {
   sheet: React.ReactNode;
 }
 
-/** The page a run and a strength day share: back button and week, date, title and status, then `children`. */
-export function WorkoutPage({ view, onReloadFailed, children, sheet }: WorkoutPageProps) {
+interface WorkoutPageShellProps {
+  /** Beside the back button, e.g. "Week 2". */
+  topLabel?: string;
+  onReloadFailed?: () => void;
+  /** The title block, kept clear of the Duo's top-right badge. */
+  heading: React.ReactNode;
+  /** Below the title block, inside the scroll. */
+  children: React.ReactNode;
+  /** Outside the scroll. */
+  sheet?: React.ReactNode;
+}
+
+/**
+ * The shell every workout-style page shares (run, strength day, exercise history): the shaded top, back button,
+ * reload warning and title block in a centred column, then `children`.
+ */
+export function WorkoutPageShell({ topLabel, onReloadFailed, heading, children, sheet }: WorkoutPageShellProps) {
   const insets = useSafeAreaInsets();
   const paddingTop = useHeaderTopPadding(8);
   const clearance = useTopRightClearance();
@@ -56,9 +71,11 @@ export function WorkoutPage({ view, onReloadFailed, children, sheet }: WorkoutPa
           <View style={styles.topBar}>
             <View style={styles.topLeft}>
               <BackButton color={colors.text} />
-              <Text variant="cardTitle" weight="700">
-                {view.weekLabel}
-              </Text>
+              {topLabel ? (
+                <Text variant="cardTitle" weight="700">
+                  {topLabel}
+                </Text>
+              ) : null}
             </View>
           </View>
 
@@ -66,33 +83,49 @@ export function WorkoutPage({ view, onReloadFailed, children, sheet }: WorkoutPa
             <ErrorBanner {...SERVER_ERROR} onRetry={onReloadFailed} style={styles.reloadBanner} />
           ) : null}
 
-          <View style={[styles.titleBlock, clearance]}>
-            <View style={styles.dateRow}>
-              <Text variant="overline" weight="700" color="textSecondary" style={styles.dateText}>
-                {view.dateLabel}
-              </Text>
-              <Text variant="overline" weight="700" color="accentCyan" style={styles.dateText}>
-                {`  · ${view.weekdayLabel}`}
-              </Text>
-            </View>
-            <Text variant="h1Large" style={styles.title}>
-              {view.title}
-            </Text>
-            <Text variant="body" color="textSecondary">
-              {view.meta}
-            </Text>
-            {view.statusNote ? (
-              <Text variant="bodySmall" weight="600" color="textSecondary" style={styles.statusNote}>
-                {view.statusNote}
-              </Text>
-            ) : null}
-          </View>
+          <View style={[styles.titleBlock, clearance]}>{heading}</View>
 
           {children}
         </View>
       </ScreenScroll>
       {sheet}
     </View>
+  );
+}
+
+/** The page a run and a strength day share: back button and week, date, title and status, then `children`. */
+export function WorkoutPage({ view, onReloadFailed, children, sheet }: WorkoutPageProps) {
+  return (
+    <WorkoutPageShell
+      topLabel={view.weekLabel}
+      onReloadFailed={onReloadFailed}
+      sheet={sheet}
+      heading={
+        <>
+          <View style={styles.dateRow}>
+            <Text variant="overline" weight="700" color="textSecondary" style={styles.dateText}>
+              {view.dateLabel}
+            </Text>
+            <Text variant="overline" weight="700" color="accentCyan" style={styles.dateText}>
+              {`  · ${view.weekdayLabel}`}
+            </Text>
+          </View>
+          <Text variant="h1Large" style={styles.title}>
+            {view.title}
+          </Text>
+          <Text variant="body" color="textSecondary">
+            {view.meta}
+          </Text>
+          {view.statusNote ? (
+            <Text variant="bodySmall" weight="600" color="textSecondary" style={styles.statusNote}>
+              {view.statusNote}
+            </Text>
+          ) : null}
+        </>
+      }
+    >
+      {children}
+    </WorkoutPageShell>
   );
 }
 

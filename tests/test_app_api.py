@@ -2344,7 +2344,8 @@ def test_an_exercises_page_shows_her_own_history_of_it_and_any_other_exercise_or
         "sessionsNeeded": 1,
     }
     # Someone else's exercise, one she's never done and ids that aren't a positive whole number: not found, unechoed.
-    for exercise_id in (777, 999, "abc", 0, -202, "2.5"):
+    # [A1] a whole number too big for the database is still an exercise she's never done
+    for exercise_id in (777, 999, "abc", 0, -202, "2.5", "9" * 20):
         missing = exercise(exercise_id)
         assert (missing.status, missing.body) == (404, {"error": "not found"}), exercise_id
 

@@ -256,7 +256,8 @@ def get_strength_exercise(database: Database, request: Request) -> Response:
     number, or an exercise she has never done (another person's included), is 404, never echoed."""
     raw = request.path_params["id"]
     exercise_id = int(raw) if raw.isascii() and raw.isdigit() else 0
-    history = read_exercise_history(database, request.user_id, exercise_id) if exercise_id > 0 else None
+    in_range = 0 < exercise_id < 2**63  # past SQLite's integer limit the database refuses it: never saved, so not found
+    history = read_exercise_history(database, request.user_id, exercise_id) if in_range else None
     return Response(200, history) if history else Response(404, {"error": "not found"})
 
 
