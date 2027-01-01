@@ -1,6 +1,6 @@
 """What she lifted on the Gym Monster 2 in a Cadence strength session (`backend/strength_results.py`).
 
-Seams: `save_strength_results(database, creds, user_id, today, dry_run, run, opener)`,
+Seams: `save_strength_results(database, creds, user_id, today, dry_run, run)`,
 `read_strength_results(database, workout_id)` and the command (`main`). Only the system boundaries are faked:
 speediance-cli (a stand-in for subprocess.run, or a script at the tool's path), Speediance's own API (the opener),
 the date and Turso (`backend_db`).
@@ -105,6 +105,12 @@ def _api(detail=None):
     return FakeSpeedianceApi({DETAIL_PATH: detail or DETAIL_REPLY})
 
 
+def _save(monkeypatch, database, user_id, today, api, **kwargs):
+    """One night's save, Speediance's own API answered by `api`."""
+    monkeypatch.setattr(speediance_api, "NO_REDIRECT_OPENER", api)
+    return save_strength_results(database, SPEEDIANCE_CREDS, user_id, today, **kwargs)
+
+
 @pytest.mark.parametrize("status", ["planned", "completed"], ids=["still planned", "marked done by hand"])
 def test_a_finished_sessions_sets_are_saved_once_whether_or_not_she_marked_the_day_done(
     backend_db, monkeypatch, tmp_path, capsys, status
@@ -114,13 +120,13 @@ def test_a_finished_sessions_sets_are_saved_once_whether_or_not_she_marked_the_d
     database.execute("UPDATE workouts SET status = ? WHERE id = 'day'", (status,))
     machine, api = _machine(), _api()
 
-    lines = save_strength_results(database, SPEEDIANCE_CREDS, user_id, TODAY, run=machine, opener=api)
+    lines = _save(monkeypatch, database, user_id, TODAY, run=machine, api=api)
     assert read_strength_results(database, "day") == WHAT_SHE_LIFTED
     [row] = database.execute("SELECT status FROM workouts WHERE id = 'day'")
     assert row["status"] == status  # results alone never mark a day done
 
     # The next night has nothing left to read: no login, no second copy.
-    assert save_strength_results(database, SPEEDIANCE_CREDS, user_id, TODAY, run=machine, opener=api) == []
+    assert _save(monkeypatch, database, user_id, TODAY, run=machine, api=api) == []
     assert (len(machine.calls), len(api.requests)) == (1, 1)
     assert read_strength_results(database, "day") == WHAT_SHE_LIFTED
 
@@ -136,15 +142,15 @@ def test_a_failed_read_saves_nothing_and_a_later_night_saves_it_while_practice_r
     user_id = _a_sent_leg_day(database, monkeypatch, tmp_path)
     broken = _api(urllib.error.HTTPError("https://x", 500, "her details", None, None))
 
-    assert save_strength_results(database, SPEEDIANCE_CREDS, user_id, TODAY, dry_run=True, run=_machine(),
-                                 opener=broken) == ["would read 1 strength session(s)"]
+    assert _save(monkeypatch, database, user_id, TODAY, dry_run=True, run=_machine(),
+                 api=broken) == ["would read 1 strength session(s)"]
     assert broken.requests == []
-    assert save_strength_results(database, SPEEDIANCE_CREDS, user_id, TODAY, run=_machine(), opener=broken) == [
+    assert _save(monkeypatch, database, user_id, TODAY, run=_machine(), api=broken) == [
         "strength: results saved for 0 session(s)", "strength: results read failed for 1 (SpeedianceReadError)"]
     assert read_strength_results(database, "day") is None
 
     later = TODAY + timedelta(days=5)  # still within the week's reach
-    assert save_strength_results(database, SPEEDIANCE_CREDS, user_id, later, run=_machine(), opener=_api()) == [
+    assert _save(monkeypatch, database, user_id, later, run=_machine(), api=_api()) == [
         "strength: results saved for 1 session(s)"]
     assert read_strength_results(database, "day") == WHAT_SHE_LIFTED
 
@@ -156,7 +162,7 @@ def test_only_a_session_with_the_exact_sent_name_is_read(backend_db, monkeypatch
     user_id = _a_sent_leg_day(database, monkeypatch, tmp_path)
     api = _api()
 
-    lines = save_strength_results(database, SPEEDIANCE_CREDS, user_id, TODAY, run=_machine(title), opener=api)
+    lines = _save(monkeypatch, database, user_id, TODAY, run=_machine(title), api=api)
 
     assert (lines, api.requests) == (["strength: results saved for 0 session(s)"], [])
 
@@ -177,7 +183,7 @@ def test_the_backfill_fills_a_session_older_than_the_nights_week(backend_db, mon
     database = backend_db[0]
     day = "2026-11-20"
     user_id = _a_sent_leg_day(database, monkeypatch, tmp_path, day=day)
-    assert save_strength_results(database, SPEEDIANCE_CREDS, user_id, TODAY, opener=_api()) == []  # out of reach
+    assert _save(monkeypatch, database, user_id, TODAY, api=_api()) == []  # out of reach
 
     code = _run_command(monkeypatch, tmp_path, database, f"Cadence · {day} · Legs", ["--backfill"])
 
@@ -226,13 +232,13 @@ def test_a_session_detail_with_no_sets_saves_nothing_and_is_read_again_the_next_
     database = backend_db[0]
     user_id = _a_sent_leg_day(database, monkeypatch, tmp_path)
 
-    assert save_strength_results(database, SPEEDIANCE_CREDS, user_id, TODAY, run=_machine(),
-                                 opener=_api({"code": 0, "data": []})) == ["strength: results saved for 0 session(s)"]
+    assert _save(monkeypatch, database, user_id, TODAY, run=_machine(),
+                 api=_api({"code": 0, "data": []})) == ["strength: results saved for 0 session(s)"]
     [row] = database.execute("SELECT actual_duration_seconds, strength_volume_raw FROM workouts WHERE id = 'day'")
     assert (row["actual_duration_seconds"], row["strength_volume_raw"]) == (None, None)
 
-    assert save_strength_results(database, SPEEDIANCE_CREDS, user_id, TODAY + timedelta(days=1), run=_machine(),
-                                 opener=_api()) == ["strength: results saved for 1 session(s)"]
+    assert _save(monkeypatch, database, user_id, TODAY + timedelta(days=1), run=_machine(),
+                 api=_api()) == ["strength: results saved for 1 session(s)"]
     assert read_strength_results(database, "day") == WHAT_SHE_LIFTED
 
 
@@ -242,8 +248,8 @@ def test_a_failed_session_list_is_one_line_and_saves_nothing(backend_db, monkeyp
     user_id = _a_sent_leg_day(database, monkeypatch, tmp_path)
     api = _api()
 
-    lines = save_strength_results(database, SPEEDIANCE_CREDS, user_id, TODAY,
-                                  run=FakeSpeedianceCli(returncode=1, stdout="tool broke"), opener=api)
+    lines = _save(monkeypatch, database, user_id, TODAY,
+                  run=FakeSpeedianceCli(returncode=1, stdout="tool broke"), api=api)
 
     assert lines == ["strength: results read failed (SpeedianceCliError)"]
     assert (api.requests, read_strength_results(database, "day")) == ([], None)
@@ -261,7 +267,7 @@ def test_the_longest_session_with_the_newest_sent_name_is_read(backend_db, monke
     v1 = f"Cadence · {DAY} · Legs"
     machine = _machine_listing(_session_row(7001, v1, 300), _session_row(7002, v1, 1920))
     api = FakeSpeedianceApi({_detail_of(7002): DETAIL_REPLY})
-    assert save_strength_results(database, SPEEDIANCE_CREDS, user_id, TODAY, run=machine, opener=api) == [
+    assert _save(monkeypatch, database, user_id, TODAY, run=machine, api=api) == [
         "strength: results saved for 1 session(s)"]
     assert _requested(api) == ["7002"]
 
@@ -274,7 +280,7 @@ def test_the_longest_session_with_the_newest_sent_name_is_read(backend_db, monke
     [newest] = database.execute("SELECT name FROM strength_pushes WHERE version = 2 AND status = 'sent'")
     machine = _machine_listing(_session_row(7001, v1, 3000), _session_row(7003, newest["name"], 1500))
     api = FakeSpeedianceApi({_detail_of(7003): DETAIL_REPLY})
-    save_strength_results(database, SPEEDIANCE_CREDS, user_id, TODAY, run=machine, opener=api)
+    _save(monkeypatch, database, user_id, TODAY, run=machine, api=api)
     assert _requested(api) == ["7003"]
 
 
@@ -300,13 +306,13 @@ def test_one_sessions_failed_read_never_stops_another_days_save(backend_db, monk
     refused = urllib.error.HTTPError("https://x", 500, "her details", None, None)
     api = FakeSpeedianceApi({DETAIL_PATH: DETAIL_REPLY, _detail_of(OTHER_ID): refused})
 
-    assert save_strength_results(database, SPEEDIANCE_CREDS, user_id, TODAY, run=machine, opener=api) == [
+    assert _save(monkeypatch, database, user_id, TODAY, run=machine, api=api) == [
         "strength: results saved for 1 session(s)", "strength: results read failed for 1 (SpeedianceReadError)"]
     assert read_strength_results(database, "day") == WHAT_SHE_LIFTED
     assert read_strength_results(database, "other") is None
 
     later = FakeSpeedianceApi({_detail_of(OTHER_ID): DETAIL_REPLY})
-    save_strength_results(database, SPEEDIANCE_CREDS, user_id, TODAY, run=machine, opener=later)
+    _save(monkeypatch, database, user_id, TODAY, run=machine, api=later)
     assert _requested(later) == [str(OTHER_ID)]  # only the one still without results
     assert read_strength_results(database, "other") is not None
 
@@ -329,8 +335,7 @@ def test_the_nights_results_step_stops_reading_when_speediance_stops_answering_o
     api = FakeSpeedianceApi({_detail_of(OTHER_ID): first_read, DETAIL_PATH: DETAIL_REPLY})
     times = iter([0] + [clock_after_list] * 3)
 
-    assert save_strength_results(database, SPEEDIANCE_CREDS, user_id, TODAY, run=machine, opener=api,
-                                 clock=lambda: next(times)) == lines
+    assert _save(monkeypatch, database, user_id, TODAY, run=machine, api=api, clock=lambda: next(times)) == lines
     assert len(api.requests) == (1 if clock_after_list == 0 else 0)
     assert read_strength_results(database, "day") is None  # read again on a later night
 
@@ -348,7 +353,6 @@ def test_the_night_reads_sent_days_of_the_last_week_still_planned_or_done(
     user_id = _a_sent_leg_day(database, monkeypatch, tmp_path, day=day)
     database.execute("UPDATE workouts SET status = ? WHERE id = 'day'", (status,))
 
-    save_strength_results(database, SPEEDIANCE_CREDS, user_id, TODAY, run=_machine(f"Cadence · {day} · Legs"),
-                          opener=_api())
+    _save(monkeypatch, database, user_id, TODAY, run=_machine(f"Cadence · {day} · Legs"), api=_api())
 
     assert (read_strength_results(database, "day") is not None) == read

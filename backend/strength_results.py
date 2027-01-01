@@ -29,6 +29,7 @@ from typing import Any
 
 from backend.account_logins import user_credentials
 from backend.db import Database, connect
+from backend.json_numbers import number_or_none
 from backend.secrets import get_secrets
 from backend.speediance_api import SpeedianceReadError, SpeedianceSession, SpeedianceUnreachableError, field_names
 from backend.speediance_client import Runner, SpeedianceCliError, get_workouts
@@ -49,13 +50,9 @@ SPEEDIANCE_WEIGHT_TO_KG = 1.0
 DETAIL_PATH = "app/trainingInfo/cttTrainingInfoDetail/{training_id}"
 
 
-def _number(value: Any) -> float | None:
-    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
-
-
 def majority_weight(weights: list[float]) -> float:
     """The weight most reps were done at; on a tie the lighter one; 0 with none."""
-    counts = Counter(weight for weight in weights if _number(weight) is not None)
+    counts = Counter(weight for weight in weights if number_or_none(weight) is not None)
     return min(counts, key=lambda weight: (-counts[weight], weight), default=0)
 
 
@@ -88,17 +85,17 @@ def sets_from_detail(detail: Any, bodyweight_ids: set[int]) -> tuple[list[dict],
         exercise_sets = _sets(exercise)
         for set_index, one_set in enumerate(exercise_sets):
             weights = _rep_weights(one_set)
-            reps = _number(one_set.get("finishedCount"))
+            reps = number_or_none(one_set.get("finishedCount"))
             if exercise_id in bodyweight_ids and not reps and not weights:
                 reps = None
             sets.append({
                 "exercise_index": exercise_index, "set_index": set_index, "exercise_id": exercise_id,
                 "exercise_name": str(exercise.get("actionLibraryName") or "").strip(),
-                "target_reps": _number(one_set.get("targetCount")), "reps_done": reps,
-                "weight_raw": majority_weight(weights), "volume_raw": _number(one_set.get("capacity")),
+                "target_reps": number_or_none(one_set.get("targetCount")), "reps_done": reps,
+                "weight_raw": majority_weight(weights), "volume_raw": number_or_none(one_set.get("capacity")),
             })
-        total = _number(exercise.get("totalCapacity"))
-        volume += total if total is not None else sum(_number(s.get("capacity")) or 0 for s in exercise_sets)
+        total = number_or_none(exercise.get("totalCapacity"))
+        volume += total if total is not None else sum(number_or_none(s.get("capacity")) or 0 for s in exercise_sets)
     return sets, (volume if sets else None)
 
 
@@ -126,21 +123,17 @@ def _matching_session(day: dict, sessions: list) -> dict | None:
     for name in day["names"]:
         matches = [s for s in sessions if isinstance(s, dict) and s.get("title") == name]
         if matches:
-            return max(matches, key=lambda s: _number(s.get("duration_secs")) or 0)
+            return max(matches, key=lambda s: number_or_none(s.get("duration_secs")) or 0)
     return None
 
 
-def _sent_plan(day: dict) -> dict:
+def _sent_sets(day: dict) -> dict[int, list]:
+    """Exercise id → the sets Cadence sent for it; none when the saved workout is unreadable."""
     try:
         plan = json.loads(day["steps_json"] or "null")
     except ValueError:
         return {}
-    return plan if isinstance(plan, dict) else {}
-
-
-def _sent_sets(day: dict) -> dict[int, list]:
-    """Exercise id → the sets Cadence sent for it."""
-    exercises = _sent_plan(day).get("exercises")
+    exercises = plan.get("exercises") if isinstance(plan, dict) else None
     return {e["id"]: e.get("sets") or [] for e in (exercises if isinstance(exercises, list) else [])
             if isinstance(e, dict) and isinstance(e.get("id"), int)}
 
@@ -151,7 +144,7 @@ def _bodyweight_ids(day: dict) -> set[int]:
 
 
 def _save_statements(user_id: str, day: dict, session: dict, sets: list[dict], volume) -> list[tuple[str, tuple]]:
-    seconds = _number(session.get("duration_secs"))
+    seconds = number_or_none(session.get("duration_secs"))
     return [
         ("UPDATE workouts SET actual_duration_seconds = ?, strength_volume_raw = ? WHERE id = ?"
          " AND NOT EXISTS (SELECT 1 FROM strength_sets WHERE workout_id = ?)",
@@ -175,12 +168,12 @@ def _read_detail(api: SpeedianceSession, session: dict, timeout: float = READ_TI
 
 
 def save_strength_results(database: Database, creds: dict, user_id: str, today: date, dry_run: bool = False,
-                          run: Runner = subprocess.run, opener=None, first_day: date | None = None,
+                          run: Runner = subprocess.run, first_day: date | None = None,
                           budget_s: float = RESULTS_BUDGET_S, list_timeout_s: float = LIST_TIMEOUT_S,
                           clock=time.monotonic) -> list[str]:
     """Save what she lifted in each sent strength session from `first_day` (default: 6 days ago) to today that has
     no results yet; the status lines (counts and error types only). Skips the Speediance login with no such day.
-    `dry_run`: lists the sessions, reads no detail, writes nothing. `opener`: Speediance API's (tests). Never raises.
+    `dry_run`: lists the sessions, reads no detail, writes nothing. Never raises.
     `budget_s`: the whole step's seconds (`math.inf` for the backfill), `list_timeout_s` the session list's share;
     sessions it leaves unread, and every one after Speediance stops answering, wait for a later night.
     """
@@ -196,7 +189,7 @@ def save_strength_results(database: Database, creds: dict, user_id: str, today: 
             return [f"would read {len(matched)} strength session(s)"]
         if not matched:
             return ["strength: results saved for 0 session(s)"]
-        api = SpeedianceSession(creds, opener=opener)
+        api = SpeedianceSession(creds)
     except Exception as error:  # a failed read never fails the night; its text may hold her details
         return [f"strength: results read failed ({type(error).__name__})"]
     saved, failures, left = 0, Counter(), 0
@@ -278,10 +271,11 @@ def describe_session(day: dict, session: dict, detail: Any) -> list[str]:
         lines.append(f"exercise {index + 1}: sets sent {'?' if sent_sets is None else len(sent_sets)},"
                      f" read {len(read_sets)}")
         for read_set, sent_set in zip(read_sets, sent_sets or []):
-            read, kg = majority_weight(_rep_weights(read_set)), _number(sent_set.get("weight"))
+            read, kg = majority_weight(_rep_weights(read_set)), number_or_none(sent_set.get("weight"))
             if read and kg:
                 ratios[weight_ratio_category(read, kg)] += 1
-    short = sum((_number(s.get("finishedCount")) or 0) < (_number(s.get("targetCount")) or 0) for s in sets)
+    short = sum((number_or_none(s.get("finishedCount")) or 0) < (number_or_none(s.get("targetCount")) or 0)
+                for s in sets)
     empty = sum(not s.get("finishedCount") and not _rep_weights(s) for s in sets)
     lines += [f"sets with fewer reps than the target: {short}", f"sets with 0 reps and no weights: {empty}",
               "read weight against sent: " + (", ".join(f"{label} {count}" for label, count in ratios.most_common())
