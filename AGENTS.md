@@ -83,6 +83,7 @@ cadence/
 │   ├── speediance_client.py  # runs speediance-cli (bundled at bin/ in the zip) with the secret's Speediance keys
 │   ├── exercise_catalog.py   # her GM2 exercise shortlist (owned accessories), refreshed from the Mac
 │   ├── speediance_api.py     # Speediance's own API, read with the session speediance-cli left in its token cache
+│   ├── json_numbers.py       # a number in an outside service's reply, or None
 │   ├── speediance_accessories.py  # read-only check, by hand: Speediance's accessory lists and each exercise's equipment
 │   ├── strength_generation.py  # the strength coach: one checked GM2 workout (a new plan stores one per focus; --focus prints a sample)
 │   ├── workout_planner.py    # the coach's reply formats and statuses
