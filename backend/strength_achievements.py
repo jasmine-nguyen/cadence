@@ -2,7 +2,8 @@
 after the night's results are saved, and saved once each in `strength_achievements`. Plain code, no Claude.
 
 - best: a session's best set (`strength_results.best_set`) beats every session of the same exercise she had already
-  done (saved before tonight, whatever its date, or tonight and earlier), at a weight above 0. A first time doing an exercise is never a best.
+  done (saved before tonight, whatever its date, or tonight and earlier), at a weight above 0. A first time doing an
+  exercise is never a best.
 - gain: a session's best weight is 50% (then 100%) above her first week's on that exercise, once that week is at
   least 14 days older than the session.
 - sessions: her done strength days reach 1, 5, 10, 25, 50 or 100 (hand-marked days count too).
@@ -18,9 +19,15 @@ keep it free of COROS and Claude imports.
 import uuid
 from collections import defaultdict
 from datetime import date, timedelta
+from itertools import takewhile
 
 from backend.db import Database
+from backend.planned_workouts import (
+    DONE_STATUS, MISSED_STATUS, PLAIN_MOVE_KINDS, PLANNED_STATUS, REPLACED_STATUS, SKIPPED_STATUS, sql_values,
+)
+from backend.strength_days import strength_sql
 from backend.strength_results import best_set, read_exercise_sets
+from backend.weekly_split import plan_monday
 
 MILESTONES = (1, 5, 10, 25, 50, 100)
 GAIN_STEPS = (50, 100)  # percent over her first week's best weight
@@ -53,26 +60,26 @@ def _set_finds(sets: list[dict], new_ids) -> list[dict]:
     for (exercise_id, day, workout_id), rows in sorted(sessions.items(), key=lambda item: item[0][1:]):
         if workout_id not in new_ids or (this := best_set(rows)) is None or this[0] <= 0:
             continue
-        # What she had already done: every session saved before tonight (a late-saved one can be older than them),
-        # and tonight's other sessions dated before this one.
+        # The sets she had already done: of every session saved before tonight (a late-saved one can be older than
+        # them), and of tonight's other sessions dated before this one.
         earlier = [r for (e, d, w), group in sessions.items()
-                   if e == exercise_id and w != workout_id and (w not in new_ids or d < day) for r in group]
+                   if e == exercise_id and w != workout_id and (w not in new_ids or d < day)
+                   for r in group if r["reps_done"]]
+        first_day = min((r["scheduled_date"] for r in earlier), default=day)
+        if first_day >= day:  # her first time
+            continue
         prior = best_set(earlier)
         name = rows[0]["exercise_name"]
-        done_before = any(r["scheduled_date"] < day and r["reps_done"] for r in earlier)  # else her first time
-        if prior is not None and done_before and this > prior:
+        if this > prior:
             rank = _jump(this[0], prior[0]) if this[0] > prior[0] else _jump(this[1], prior[1])
             found.append(_row("best", f"best:{exercise_id}:{workout_id}", day, rank, workout_id, exercise_id, name,
                               this[0], this[1]))
-        counted = [(r["scheduled_date"], r) for r in earlier if r["reps_done"]]
-        if not counted:
-            continue
-        first = date.fromisoformat(min(d for d, _ in counted))
+        first = date.fromisoformat(first_day)
         if (date.fromisoformat(day) - first).days < GAIN_BASELINE_AGE_DAYS:
             continue
         week_end = (first + timedelta(days=FIRST_WEEK_DAYS)).isoformat()
-        baseline = best_set([r for d, r in counted if d < week_end])
-        if baseline is None or baseline[0] <= 0:
+        baseline = best_set(r for r in earlier if r["scheduled_date"] < week_end)
+        if baseline[0] <= 0:
             continue
         percent = (this[0] - baseline[0]) / baseline[0] * 100
         found += [_row("gain", f"gain:{exercise_id}:{step}", day, RANKS["gain"] + step, workout_id, exercise_id, name,
@@ -81,73 +88,75 @@ def _set_finds(sets: list[dict], new_ids) -> list[dict]:
 
 
 def _session_finds(strength_days: list[dict]) -> list[dict]:
-    done = sorted((d for d in strength_days if d["status"] == "completed"), key=lambda d: (d["scheduled_date"], d["id"]))
+    done = sorted((d for d in strength_days if d["status"] == DONE_STATUS),
+                  key=lambda d: (d["scheduled_date"], d["id"]))
     return [_row("sessions", f"sessions:{n}", day["scheduled_date"], RANKS["sessions"] + n, day["id"], count=n)
             for n, day in enumerate(done, start=1) if n in MILESTONES]
 
 
 def _week_done(days: list[dict]) -> bool:
     """Every strength day of the week done; a skipped one counts when the night moved it and its copy was done."""
-    if any(d["status"] == "planned" for d in days):
+    if any(d["status"] == PLANNED_STATUS for d in days):
         return False
-    let_go = sum(d["status"] in ("skipped", "missed") for d in days)
-    return let_go <= sum(d["status"] == "completed" and d["moved"] for d in days)
+    let_go = sum(d["status"] in (SKIPPED_STATUS, MISSED_STATUS) for d in days)
+    return let_go <= sum(d["status"] == DONE_STATUS and d["moved"] for d in days)
 
 
 def _streak_finds(strength_days: list[dict], today: date) -> list[dict]:
     weeks: dict[date, list[dict]] = defaultdict(list)  # Monday → that week's strength days
     for day in strength_days:
-        when = date.fromisoformat(day["scheduled_date"])
-        weeks[when - timedelta(days=when.weekday())].append(day)
-    last_monday = today - timedelta(days=today.weekday() + 7)  # the last week fully past
-    if not weeks.get(last_monday) or not _week_done(weeks[last_monday]):
+        weeks[plan_monday(date.fromisoformat(day["scheduled_date"]))].append(day)
+    last_monday = plan_monday(today) - timedelta(days=7)  # the last week fully past
+    # A week with no strength day neither continues nor breaks it, but the last one must have one.
+    past = sorted((monday for monday in weeks if monday <= last_monday), reverse=True)
+    done = list(takewhile(lambda monday: _week_done(weeks[monday]), past))
+    if last_monday not in done or len(done) % STREAK_WEEKS:
         return []
-    # A week with no strength day neither continues nor breaks it.
-    done_weeks = 0
-    first_monday = last_monday
-    for monday in sorted((m for m in weeks if m <= last_monday), reverse=True):
-        if not _week_done(weeks[monday]):
-            break
-        done_weeks, first_monday = done_weeks + 1, monday
-    if done_weeks % STREAK_WEEKS:
-        return []
-    return [_row("streak", f"streak:{first_monday}:{done_weeks}", (last_monday + timedelta(days=6)).isoformat(),
-                 RANKS["streak"] + done_weeks, count=done_weeks)]
+    return [_row("streak", f"streak:{done[-1]}:{len(done)}", (last_monday + timedelta(days=6)).isoformat(),
+                 RANKS["streak"] + len(done), count=len(done))]
 
 
 def find_achievements(sets: list[dict], strength_days: list[dict], new_ids, today: date) -> list[dict]:
     """Every achievement her data holds tonight, rarest first, one per key. `sets`: `read_exercise_sets` rows of the
     exercises in the new sessions; `strength_days`: her non-replaced strength days up to today (`{id, scheduled_date,
     status, moved}`, `moved`: a copy the night moved after a skip or miss); `new_ids`: the sessions saved tonight."""
-    found, keys = [], set()
+    by_key: dict[str, dict] = {}
     for row in _session_finds(strength_days) + _streak_finds(strength_days, today) + _set_finds(sets, set(new_ids)):
-        if row["achievement_key"] not in keys:
-            keys.add(row["achievement_key"])
-            found.append(row)
-    return sorted(found, key=lambda row: -row["rank"])
+        by_key.setdefault(row["achievement_key"], row)
+    return sorted(by_key.values(), key=lambda row: -row["rank"])
 
 
-def _read_strength_days(database: Database, user_id: str, today: date) -> list[dict]:
-    return database.execute(
-        "SELECT w.id, w.scheduled_date, w.status,"
-        " COALESCE(a.source = 'nightly' AND a.kind IN ('skip', 'missed'), 0) AS moved"
-        " FROM workouts w LEFT JOIN adjustments a ON a.id = w.adjustment_id"
-        " WHERE w.user_id = ? AND w.type = 'strength' AND w.status != 'replaced' AND w.scheduled_date <= ?",
-        (user_id, today.isoformat()))
+# `moved`: the copy a nightly move made of a skipped or missed day.
+_STRENGTH_DAYS_SQL = (
+    "SELECT w.id, w.scheduled_date, w.status,"
+    f" COALESCE(a.source = 'nightly' AND a.kind IN ({sql_values(PLAIN_MOVE_KINDS)}), 0) AS moved"
+    " FROM workouts w LEFT JOIN adjustments a ON a.id = w.adjustment_id"
+    f" WHERE w.user_id = ? AND {strength_sql('w')} AND w.status != '{REPLACED_STATUS}' AND w.scheduled_date <= ?"
+)
 
 
 def save_new_achievements(database: Database, user_id: str, today: date, workout_ids, dry_run: bool = False
                           ) -> list[str]:
     """Find her achievements tonight (best and gain only in `workout_ids`, the sessions saved tonight) and save each
-    not yet saved, quiet, in one batch; the status line (a count only). `dry_run`: saves nothing."""
+    not yet saved, quiet, in one batch; the status line (a count, or a failure's type, only). `dry_run`: saves
+    nothing. Never raises."""
+    try:
+        return _save_new(database, user_id, today, workout_ids, dry_run)
+    except Exception as error:  # never fails the night; its text may hold her weights
+        return [f"strength: achievements check failed ({type(error).__name__})"]
+
+
+def _save_new(database: Database, user_id: str, today: date, workout_ids, dry_run: bool) -> list[str]:
     ids = sorted(set(workout_ids))
     exercise_ids = [row["exercise_id"] for row in database.execute(
         "SELECT DISTINCT exercise_id FROM strength_sets"
         f" WHERE user_id = ? AND workout_id IN ({', '.join('?' * len(ids))})", (user_id, *ids))] if ids else []
-    found = find_achievements(read_exercise_sets(database, user_id, exercise_ids),
-                              _read_strength_days(database, user_id, today), ids, today)
-    saved = {row["achievement_key"] for row in database.execute(
-        "SELECT achievement_key FROM strength_achievements WHERE user_id = ?", (user_id,))}
+    strength_days, saved_rows = database.read_many([
+        (_STRENGTH_DAYS_SQL, (user_id, today.isoformat())),
+        ("SELECT achievement_key FROM strength_achievements WHERE user_id = ?", (user_id,)),
+    ])
+    found = find_achievements(read_exercise_sets(database, user_id, exercise_ids), strength_days, ids, today)
+    saved = {row["achievement_key"] for row in saved_rows}
     new = [row for row in found if row["achievement_key"] not in saved]
     if dry_run:
         return [f"strength: achievements would save {len(new)}"]

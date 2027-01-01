@@ -13,6 +13,7 @@ from datetime import datetime, time, timedelta
 
 import pytest
 
+from backend import strength_achievements
 from backend.nightly_failure_reasons import FailureReport, Reason
 from backend.secrets import SecretsError
 from tests.support.core_rows import new_id, pause_state, plan_row, planned_dates, save_adjustment, seed_user_with_plan
@@ -952,12 +953,18 @@ def test_achievements_are_looked_for_after_the_nights_results_with_the_sessions_
             saved_ids.append("tonights-session")
         return []
 
-    def broken_achievements(database, user_id, today, workout_ids, dry_run=False):
+    save_achievements = nightly.save_new_achievements
+
+    def recorded_achievements(database, user_id, today, workout_ids, dry_run=False):
         calls.append(("achievements", list(workout_ids), dry_run))
+        return save_achievements(database, user_id, today, workout_ids, dry_run=dry_run)
+
+    def broken_find(*args):
         raise ValueError("held her weights")
 
     monkeypatch.setattr(nightly, "save_strength_results", saved_results)
-    monkeypatch.setattr(nightly, "save_new_achievements", broken_achievements, raising=False)
+    monkeypatch.setattr(nightly, "save_new_achievements", recorded_achievements)
+    monkeypatch.setattr(strength_achievements, "find_achievements", broken_find)
     report = FailureReport()
 
     nightly.main(argv, report=report)  # no SystemExit: the night ends well

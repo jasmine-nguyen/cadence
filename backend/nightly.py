@@ -158,11 +158,9 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
         for line in save_strength_results(database, creds, user_id, today, dry_run=practice,
                                           saved_ids=saved_sessions):
             print(line)
-        try:  # even with no session saved tonight: a hand-marked day can reach a milestone or a streak
-            for line in save_new_achievements(database, user_id, today, saved_sessions, dry_run=practice):
-                print(line)  # a count only
-        except Exception as error:  # never fails the night; its text may hold her weights
-            print(f"strength: achievements check failed ({type(error).__name__})")
+        # Even with no session saved tonight: a hand-marked day can reach a milestone or a streak. Never raises.
+        for line in save_new_achievements(database, user_id, today, saved_sessions, dry_run=practice):
+            print(line)  # a count only
         missed = sum(o.status == "missed" for o in comparison.outcomes)
         runs, walks = len(comparison.unplanned_runs), len(comparison.walks)
         saved = "would save" if practice else "saved"
