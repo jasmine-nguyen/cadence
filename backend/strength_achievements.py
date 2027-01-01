@@ -59,7 +59,8 @@ def _set_finds(sets: list[dict], new_ids) -> list[dict]:
                    if e == exercise_id and w != workout_id and (w not in new_ids or d < day) for r in group]
         prior = best_set(earlier)
         name = rows[0]["exercise_name"]
-        if prior is not None and this > prior:
+        done_before = any(r["scheduled_date"] < day and r["reps_done"] for r in earlier)  # else her first time
+        if prior is not None and done_before and this > prior:
             rank = _jump(this[0], prior[0]) if this[0] > prior[0] else _jump(this[1], prior[1])
             found.append(_row("best", f"best:{exercise_id}:{workout_id}", day, rank, workout_id, exercise_id, name,
                               this[0], this[1]))

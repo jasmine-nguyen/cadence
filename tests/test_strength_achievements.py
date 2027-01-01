@@ -208,7 +208,9 @@ def test_another_persons_sets_never_count_as_her_earlier_sessions(backend_db):
     ([("first", FIRST_DAY, 20), ("later", "2026-12-10", 30)], [("late", "2026-12-08", 25)], []),
     ([("first", FIRST_DAY, 20)], [("mon", "2026-12-07", 25), ("wed", "2026-12-09", 30)],
      [f"best:{ROW}:mon", f"best:{ROW}:wed"]),
-], ids=["saved late", "two tonight"])
+    # [A12] Her first time, saved late after a lighter later session: still her first time, never a best.
+    ([("later", "2026-12-10", 20)], [("late", "2026-12-08", 25)], []),
+], ids=["saved late", "two tonight", "first time saved late"])
 def test_a_best_beats_every_session_she_had_already_done(history, tonight, expected):
     sets = [s for workout_id, day, weight in history + tonight for s in _sets(workout_id, day, [(10, weight)])]
     found = find_achievements(sets, [], [workout_id for workout_id, _, _ in tonight], date(2026, 12, 11))
