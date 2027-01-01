@@ -10,8 +10,9 @@ import StrengthDetail from '../../../app/workout/strength';
 jest.mock('@/components/icons', () => require('@/test-support/nativeMocks').iconsMock);
 jest.mock('react-native-safe-area-context', () => require('@/test-support/nativeMocks').safeAreaMock);
 const mockBack = jest.fn();
+const mockPush = jest.fn();
 jest.mock('expo-router', () => ({
-  useRouter: () => ({ back: mockBack }),
+  useRouter: () => ({ back: mockBack, push: mockPush }),
   useLocalSearchParams: () => ({ id: 'legs-1' }),
 }));
 jest.mock('@/features/useFocusOrForegroundEffect', () => require('@/test-support/nativeMocks').focusEffectMock);
@@ -94,6 +95,20 @@ describe('the strength page', () => {
       '2 × 10 of 10 reps @ 8 kg', '1 × 0 of 10 reps',
     ]) expect(text).toContain(line);
     expect(text).not.toContain('90 s rest'); // the plan's sets give way to hers
+  });
+
+  it("a done exercise opens its history, and the plan's exercises aren't buttons", async () => {
+    const planned = await renderPage(legDay());
+    expect(pressableLabelled(planned.root, 'Barbell Back Squat: your history')).toBeUndefined();
+
+    const results: StrengthDetailReply['results'] = {
+      minutes: 32,
+      volumeKg: 80,
+      exercises: [{ id: 202, title: 'Barbell Back Squat', sets: [{ targetReps: 10, reps: 10, weightKg: 8 }] }],
+    };
+    const done = await renderPage(legDay({ status: 'done', canSkip: false, canMarkDone: false, results }));
+    act(() => pressableLabelled(done.root, 'Barbell Back Squat: your history').props.onPress());
+    expect(mockPush).toHaveBeenCalledWith('/workout/exercise?id=202');
   });
 
   // [A7] Results without a length, volume or target: the planned length stays, no "0 kg lifted", reps alone.

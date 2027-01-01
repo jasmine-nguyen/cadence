@@ -164,11 +164,13 @@ def strength_workout_row(user_id, plan_id, day=DAY, focus="legs", title="Legs an
                        session_type=focus, why_today="Keeps her legs strong for running.", **columns)
 
 
-def strength_set_row(user_id, workout_id, day, exercise_index, set_index, exercise_id, name, reps, weight):
-    """One saved GM2 set (`strength_sets`) of a strength day, as the nightly results step saves it (target 10 reps)."""
+def strength_set_row(user_id, workout_id, day, exercise_index, set_index, exercise_id, name, reps, weight,
+                     target_reps=10, volume=0):
+    """One saved GM2 set (`strength_sets`) of a strength day, as the nightly results step saves it; `reps` None = not
+    counted, `weight` and `volume` in Speediance's own unit."""
     return ("INSERT INTO strength_sets (workout_id, user_id, scheduled_date, exercise_index, set_index, exercise_id,"
-            " exercise_name, target_reps, reps_done, weight_raw, volume_raw) VALUES (?, ?, ?, ?, ?, ?, ?, 10, ?, ?, 0)",
-            (workout_id, user_id, day, exercise_index, set_index, exercise_id, name, reps, weight))
+            " exercise_name, target_reps, reps_done, weight_raw, volume_raw) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (workout_id, user_id, day, exercise_index, set_index, exercise_id, name, target_reps, reps, weight, volume))
 
 
 def paired_sends(database, user_id, columns):

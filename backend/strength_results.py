@@ -250,7 +250,8 @@ def save_strength_results(database: Database, creds: dict, user_id: str, today: 
     return SavedResults(lines, saved_ids)
 
 
-def _kg(value):
+def weight_kg(value):
+    """A saved Speediance weight or volume in kg (`SPEEDIANCE_WEIGHT_TO_KG`), to 0.1; None stays None."""
     return None if value is None else round(value * SPEEDIANCE_WEIGHT_TO_KG, 1)
 
 
@@ -268,10 +269,10 @@ def read_strength_results(database: Database, workout_id: str) -> dict | None:
         exercise = exercises.setdefault(row["exercise_index"], {
             "id": row["exercise_id"], "title": row["exercise_name"], "sets": []})
         exercise["sets"].append({"targetReps": row["target_reps"], "reps": row["reps_done"],
-                                 "weightKg": _kg(row["weight_raw"])})
+                                 "weightKg": weight_kg(row["weight_raw"])})
     seconds = rows[0]["actual_duration_seconds"]
     return {"minutes": None if seconds is None else round(seconds / 60),
-            "volumeKg": _kg(rows[0]["strength_volume_raw"]), "exercises": list(exercises.values())}
+            "volumeKg": weight_kg(rows[0]["strength_volume_raw"]), "exercises": list(exercises.values())}
 
 
 def weight_ratio_category(read: float, sent: float) -> str:

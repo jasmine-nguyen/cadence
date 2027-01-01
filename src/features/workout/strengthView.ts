@@ -1,5 +1,6 @@
 import type { StrengthDetailReply, StrengthExercise, StrengthResults } from '@/api/server';
 import { dayLabels } from '@/state/dates';
+import { kgLifted } from '@/state/strengthProgress';
 import type { WorkoutHeader } from './WorkoutPage';
 
 /** Shown in place of a strength day's exercises until the coach has written them. */
@@ -41,7 +42,7 @@ function setLines(exercise: StrengthExercise): { load: string; rest: string | nu
 }
 
 /** A done exercise's sets, equal ones grouped: "2 × 10 of 10 reps @ 5 kg"; reps the machine didn't count say so. */
-function doneSetLines(sets: DoneSet[]): { load: string; rest: string | null }[] {
+export function doneSetLines(sets: DoneSet[]): { load: string; rest: string | null }[] {
   const alike = (a: DoneSet, b: DoneSet) =>
     a.reps === b.reps && a.targetReps === b.targetReps && a.weightKg === b.weightKg;
   return groupSets(sets, alike).map(({ count, set }) => ({
@@ -58,7 +59,8 @@ export interface StrengthView extends WorkoutHeader {
   why: string | null;
   /** "What you lifted" once the GM2's results are in, else "Exercises" (the plan). */
   exercisesHeading: string;
-  exercises: { title: string; sets: { load: string; rest: string | null }[] }[];
+  /** `exerciseId` on a done exercise only: it opens that exercise's page. */
+  exercises: { title: string; exerciseId?: number; sets: { load: string; rest: string | null }[] }[];
   canSkip: boolean;
   canMarkDone: boolean;
 }
@@ -74,7 +76,7 @@ const STATUS_NOTES: Partial<Record<StrengthDetailReply['status'], string>> = {
 function strengthMeta(reply: StrengthDetailReply): string {
   const results = reply.results;
   const minutes = results?.minutes == null ? `~${reply.minutes} min` : `${results.minutes} min`;
-  const volume = results?.volumeKg ? ` · ${Math.round(results.volumeKg).toLocaleString('en-AU')} kg lifted` : '';
+  const volume = results?.volumeKg ? ` · ${kgLifted(results.volumeKg)}` : '';
   return `Strength · ${minutes}${volume}`;
 }
 
@@ -89,7 +91,11 @@ export function strengthViewFromReply(reply: StrengthDetailReply): StrengthView 
     why: reply.why,
     exercisesHeading: results ? 'What you lifted' : 'Exercises',
     exercises: results
-      ? results.exercises.map((exercise) => ({ title: exercise.title, sets: doneSetLines(exercise.sets) }))
+      ? results.exercises.map((exercise) => ({
+          title: exercise.title,
+          exerciseId: exercise.id,
+          sets: doneSetLines(exercise.sets),
+        }))
       : reply.exercises.map((exercise) => ({ title: exercise.title, sets: setLines(exercise) })),
     canSkip: reply.canSkip,
     canMarkDone: reply.canMarkDone,

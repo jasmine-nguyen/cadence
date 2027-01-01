@@ -62,8 +62,8 @@ from backend.planned_workouts import (
 )
 from backend.secrets import fill_from_env, get_secrets
 from backend.strength_days import (
-    STRENGTH_SQL, copy_workouts_statement, needs_workout_where, plan_session_seconds_sql, strength_day_insert,
-    strength_sql,
+    STRENGTH_SQL, copy_workouts_statement, needs_workout_where, plan_goal_sql, store_workout_statement,
+    strength_day_insert, strength_sql,
 )
 from backend.weekly_split import (
     DEFAULT_STRENGTH_GOAL, DEFAULT_STRENGTH_SESSION_MINUTES, STRENGTH_GOALS, STRENGTH_SESSION_MINUTES,
@@ -417,14 +417,14 @@ def _describe_attempts(result: dict) -> str:
 def write_strength_workouts(database: Database, secrets: dict, user_id: str, plan_id: str, today: date,
                             label: str, client=None, budget_s: float = CLIENT_TIMEOUT_S) -> bool:
     """Give the plan's planned strength days that need a workout (`strength_days.needs_workout_where`: without
-    exercises, or, from the earliest change day an hour from now, unsent days written for another session length:
-    the same first day as the app's change) their GM2 workout: a focus
-    the plan already has a workout for at the plan's session length (its newest such day of that focus) gets a copy;
-    for each other focus the strength coach is asked once, for that length (all foci at the same time), and
-    its workout stored on every such day.
-    A day keeps its old workout until a replacement is stored, and a reply for a length the plan no longer has is
-    dropped. Every call shares `budget_s`; none starts with under MIN_RETRY_S left. Prints each call's time.
-    Never raises: a failed focus leaves its days as they were (without exercises, or at the old length). Returns
+    exercises, or, from the earliest change day an hour from now, unsent days written for another session length or
+    strength goal: the same first day as the app's change) their GM2 workout: a focus the plan already has a workout
+    for at the plan's session length and goal (its newest such day of that focus) gets a copy; for each other focus
+    the strength coach is asked once, for that length and goal (all foci at the same time), and its workout stored on
+    every such day.
+    A day keeps its old workout until a replacement is stored, and a reply for a length or goal the plan no longer has
+    is dropped. Every call shares `budget_s`; none starts with under MIN_RETRY_S left. Prints each call's time.
+    Never raises: a failed focus leaves its days as they were (without exercises, or with their old workout). Returns
     whether every focus got its workout. Prints fixed text only."""
     # Imported here: strength_generation → exercise_catalog reads this module's settings file at import.
     from backend.strength_generation import build_strength_request, generate_strength_workout, to_speediance_plan
@@ -436,16 +436,16 @@ def write_strength_workouts(database: Database, secrets: dict, user_id: str, pla
     rows = database.batch([
         copy_workouts_statement(plan_id, rewrite_from),  # one workout per focus, as a new plan stores it
         ("SELECT DISTINCT session_type, (SELECT strength_session_minutes FROM plans WHERE id = ?) AS session_minutes,"
-         " (SELECT strength_goal FROM plans WHERE id = ?) AS strength_goal FROM workouts"
+         f" {plan_goal_sql('?')} AS strength_goal FROM workouts"
          f" WHERE {needs_sql} ORDER BY session_type", (plan_id, plan_id, *needs_args)),
     ])
-    requests, failed = {}, {}  # focus → (session minutes, its request); focus → why it got no workout
+    requests, failed = {}, {}  # focus → its request; focus → why it got no workout
     for row in rows:
-        focus, session_minutes = row["session_type"], row["session_minutes"]
+        focus = row["session_type"]
         try:  # the database reads stay on this thread
-            requests[focus] = (session_minutes, build_strength_request(
-                database, user_id, focus, today, for_whole_plan=True, session_minutes=session_minutes,
-                strength_goal=row["strength_goal"]))
+            requests[focus] = build_strength_request(
+                database, user_id, focus, today, for_whole_plan=True, session_minutes=row["session_minutes"],
+                strength_goal=row["strength_goal"])
         except Exception as error:  # the type only: a message could quote her data
             failed[focus] = type(error).__name__
     left_s = ends - time.monotonic()
@@ -456,20 +456,19 @@ def write_strength_workouts(database: Database, secrets: dict, user_id: str, pla
         # Each workout is saved as soon as it's back, so a Lambda stopped meanwhile keeps the ones already in.
         with ThreadPoolExecutor(max_workers=len(requests)) as pool:
             calls = {pool.submit(generate_strength_workout, secrets, request, client, left_s): focus
-                     for focus, (_, request) in requests.items()}
+                     for focus, request in requests.items()}
             for call in as_completed(calls):
-                focus, session_minutes = calls[call], requests[calls[call]][0]
+                focus = calls[call]
+                request = requests[focus]
                 try:
                     result = call.result()
                     _print_call(label, f"{focus} strength call", result)
                     if not result["ok"]:
                         failed[focus] = f"planner {result['status']}"
                         continue
-                    database.execute(  # only while the plan still has the length asked for
-                        f"UPDATE workouts SET steps_json = ?, planned_duration_seconds = ? WHERE {needs_sql}"
-                        f" AND session_type = ? AND {plan_session_seconds_sql('workouts.plan_id')} = ?",
-                        (json.dumps(to_speediance_plan(result["workout"])), session_minutes * 60, *needs_args,
-                         focus, session_minutes * 60))
+                    database.execute(*store_workout_statement(
+                        plan_id, rewrite_from, focus, json.dumps(to_speediance_plan(result["workout"])),
+                        request["session_minutes"], request["strength_goal"]))
                 except Exception as error:  # the type only: a message could quote her data
                     failed[focus] = type(error).__name__
     for focus, reason in sorted(failed.items()):
@@ -478,14 +477,15 @@ def write_strength_workouts(database: Database, secrets: dict, user_id: str, pla
 
 
 def fill_strength_days(database: Database, secrets: dict, plan_id: str, today: date, client=None) -> None:
-    """The plan-build Lambda's job after she changed her strength days or session length in the app:
+    """The plan-build Lambda's job after she changed her strength days, session length or strength goal in the app:
     `write_strength_workouts` for the plan while it's still active (its first day worked out now, at job time, as the
     app's change did). A failure leaves
     those days as they were (`--strength-only` tries again). Prints fixed text and the plan id's start only.
 
     New days already copy their focus's workout when saved, so this only asks for a focus the plan has none for at
-    its length. Two changes within its minutes can each ask the coach for the same focus: one paid call too many,
-    never a wrong workout (a reply for a length the plan no longer has is dropped)."""
+    its length and goal, at most once per focus. Two changes within its minutes can each ask the coach for the same
+    focus: one paid call too many, never a wrong workout (a reply for a length or goal the plan no longer has is
+    dropped)."""
     label = f"strength fill {plan_id[:8]}"
     rows = database.execute("SELECT user_id FROM plans WHERE id = ? AND status = 'active'", (plan_id,))
     if not rows:

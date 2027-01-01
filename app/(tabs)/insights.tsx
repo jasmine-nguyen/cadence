@@ -13,6 +13,7 @@ import {
   ShoeCard,
   BenchmarkCard,
 } from '@/features/insights/MetricCards';
+import { StrengthCard } from '@/features/insights/StrengthCard';
 import { fetchInsights } from '@/api/server';
 import { useServerData } from '@/api/useServerData';
 import { reloadFailed, serverLoadState } from '@/api/serverLoadState';
@@ -42,7 +43,7 @@ export default function Insights() {
     );
   }
 
-  const { consistency, weeklyVolume, easyEffort, recovery, benchmark, shoe } = data;
+  const { consistency, weeklyVolume, easyEffort, recovery, benchmark, shoe, strength } = data;
   const card = consistencyCard(consistency);
   return (
     <View style={styles.root}>
@@ -92,6 +93,11 @@ export default function Insights() {
                 <BenchmarkCard data={benchmarkCard(benchmark, settings.units)} />
               ) : (
                 <LockedCard title="5-min benchmark" note="Unlocks after your first benchmark run" />
+              )}
+              {strength?.dataReady ? (
+                <StrengthCard data={strength} />
+              ) : (
+                <LockedCard title="Strength" note="Shows after your first strength session on the Gym Monster" />
               )}
               {shoe.dataReady ? (
                 <ShoeCard name={shoe.name} view={shoeCard(shoe.km, settings.shoeThresholdKm, settings.units)} />
