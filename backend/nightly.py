@@ -32,7 +32,11 @@ A practice run (`--practice`) reads and decides the same way, then prints what a
 resume, ask, change on COROS and send to the GM2 ("would …" lines, the GM2 through the tool's dry run) and writes
 nothing. It never asks the planner.
 
-Run from the repo root:  python -m backend.nightly [--practice]
+The daytime results check (`--results-only`, `run_results_check`, hourly on the schedule) is this job's first step alone:
+it marks today's finished runs and yesterday's late ones done. It never marks one missed, changes the plan, asks the
+coach or writes to COROS or the GM2: closing off the day stays with 22:00.
+
+Run from the repo root:  python -m backend.nightly [--practice | --results-only]
 """
 
 import argparse
@@ -46,14 +50,14 @@ from backend.calendar_sync import sync_calendar
 from backend.cli_errors import CliStage, cli_failures, resolve_user_id, stored_coros_credentials
 from backend.coros_client import MELBOURNE, CorosSession, CorosWriteError
 from backend.db import Database, TursoError, backend_name, connect
-from backend.late_results import find_late_results, save_late_results
+from backend.late_results import find_late_results, read_missed_workouts, save_late_results
 from backend.menstrual_cycle import read_period_starts, summarise_cycle
 from backend.nightly_failure_reasons import FailureReport, Reason, reason_for
 from backend.nightly_plan_changes import apply_nightly_plan_changes
 from backend.plan_adjustment import (
     MONTHLY_LIMIT_REASON, PAUSED_MEANWHILE_REASON, SAVE_CONFLICT_REASON, adjust_tonight, planner_skip_reason,
 )
-from backend.plan_pause import read_pause_state, resume_due, resume_if_due
+from backend.plan_pause import nightly_check_done, read_pause_state, resume_due, resume_if_due
 from backend.planned_workouts import finish_past_plan, read_day_comparison_workouts, read_skipped_workouts
 from backend.recovery_signals import (
     RECOVERY_WINDOW_DAYS, dated_days, read_daily_signals, save_daily_signals, summarise_recovery,
@@ -365,12 +369,46 @@ def _sync_calendar(database: Database, creds: dict, user_id: str, today: date, c
         raise CorosSyncError(f"COROS sync failed ({type(error).__name__})") from error
 
 
-def main(argv: list[str] | None = None, report: FailureReport | None = None) -> NightlyResult:
-    """The command. `report` (the Lambda's) collects every failure's fixed reason, including those before the night
+def results_to_find(database: Database, user_id: str, today: date) -> bool:
+    """Whether a run or added walk sent to the watch isn't done yet: planned today, or missed yesterday. Without a
+    calendar entry (`coros_name`) COROS can't link one, so there's nothing to look for."""
+    open_today = [row for row in read_day_comparison_workouts(database, user_id, today.isoformat())
+                  if row["status"] == "planned"]
+    return any(row["coros_name"]
+               for row in open_today + read_missed_workouts(database, user_id, today - timedelta(days=1)))
+
+
+def run_results_check(database: Database, creds: dict, user_id: str, today: date) -> None:
+    """Mark today's planned runs and added walks COROS has now done, and yesterday's missed ones (`late_results`).
+
+    Done only, by the entry's link only: one COROS doesn't have stays as it was, and runs outside a Cadence entry wait
+    for 22:00, which compares the day again and saves the same values. Before 22:00 only (`main`): after it, a missed
+    run's copy may already be on tomorrow. Prints counts only."""
+    coros = CorosSession(creds)
+    planned = read_day_comparison_workouts(database, user_id, today.isoformat())
+    comparison = compare_day_with_coros(coros, planned, today)
+    _save_late_results(database, coros, user_id, today, comparison, practice=False)
+    open_ids = {row["id"] for row in planned if row["status"] == "planned"}
+
+    def newly_done(outcomes):
+        return [o for o in outcomes if o.activity is not None and o.workout_id in open_ids]
+
+    found = DayComparison(newly_done(comparison.outcomes), [], newly_done(comparison.added_walks))
+    save_day_results(database, user_id, found, today, _read_splits(coros, found))
+    for status in save_benchmark_results(database, coros, user_id, planned, found):
+        print(f"benchmark: {status}")  # never the distance: health data
+    print(f"results check: saved {len(found.outcomes) + len(found.added_walks)} done today")
+
+
+def main(argv: list[str] | None = None, report: FailureReport | None = None) -> NightlyResult | None:
+    """The command; None after a results check (`--results-only`). `report` (the Lambda's) collects every failure's fixed reason, including those before the night
     starts (secret, database, login, user)."""
     parser = argparse.ArgumentParser(description="The nightly check: save today's results, adjust and sync COROS.")
-    parser.add_argument("--practice", action="store_true",
-                        help="print what a real run would change; save and write nothing")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--practice", action="store_true",
+                      help="print what a real run would change; save and write nothing")
+    mode.add_argument("--results-only", action="store_true",
+                      help="only mark finished runs done (today's, yesterday's late ones); before 22:00 Melbourne")
     parser.add_argument("--user-id", help="whose night to run (default: the only user)")
     args = parser.parse_args(argv)
     if args.practice:
@@ -383,6 +421,17 @@ def main(argv: list[str] | None = None, report: FailureReport | None = None) -> 
             database = connect(secrets)
             print(f"database: {backend_name(database)}")
             user_id = report.user_id = resolve_user_id(database, args.user_id, hint=None)
+            if args.results_only:
+                now = datetime.now(MELBOURNE)
+                if nightly_check_done(now):
+                    print("results check: skipped (from 22:00 the nightly check does this)")
+                elif not results_to_find(database, user_id, now.date()):
+                    print("results check: nothing to look for")  # COROS isn't contacted
+                else:
+                    creds = stored_coros_credentials(database, secrets, user_id)
+                    stage.name = "COROS read"
+                    run_results_check(database, creds, user_id, now.date())
+                return None
             creds = stored_coros_credentials(database, secrets, user_id)  # her stored logins, never the secret's
             [user] = database.execute("SELECT email FROM users WHERE id = ?", (user_id,))  # never printed
             limits_exempt = coach_limits.is_exempt(user["email"], coach_limits.exempt_emails(secrets))

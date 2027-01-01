@@ -426,6 +426,48 @@ def test_a_nightly_starter_that_cant_read_who_to_run_starts_nobody_and_fails_wit
     assert "turso-token-value" not in out + err
 
 
+def test_the_hourly_event_starts_and_runs_each_persons_results_check_and_its_failures_only_log(
+    backend_db, monkeypatch, capsys
+):
+    # An outage would otherwise email every hour; the 22:00 night reports it once.
+    from backend.handler import handler, nightly_starter_handler
+
+    database = backend_db[0]
+    db.apply_migrations(database)
+    first, second = sorted((new_id(), new_id()))
+    database.batch([user_row(first), user_row(second), plan_row(new_id(), first), plan_row(new_id(), second)])
+    fake_parameter_store.install_parameters(monkeypatch, [KEY_SECRETS] * 2)
+    monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
+    calls = _install_fake_lambda(monkeypatch, fail_for=lambda payload: payload["user_id"] == first)
+    monkeypatch.setenv("CADENCE_NIGHTLY_FUNCTION", "cadence-nightly")
+    hourly = {"source": "schedule", "results_only": True}
+
+    assert nightly_starter_handler(hourly, None) == {"status": "failed", "started": 1}
+    events = [json.loads(call["Payload"]) for call in calls]
+    assert events == [dict(hourly, user_id=first), dict(hourly, user_id=second)]
+
+    def broken_connect(secrets, *args, **kwargs):
+        raise sqlite3.OperationalError("no such table")
+
+    monkeypatch.setattr(db, "connect", broken_connect)
+    assert nightly_starter_handler(hourly, None) == {"status": "failed", "started": 0}
+
+    seen = []
+    monkeypatch.setattr(nightly, "main", lambda argv=None, report=None: seen.append(argv))
+    assert handler(events[1], None) == {"status": "ok"}
+    assert seen == [["--user-id", second, "--results-only"]]
+    assert capsys.readouterr().out.strip().splitlines()[-1] == f"results check [{second[:8]}]: ok"
+
+    def failing_main(argv=None, report=None):
+        raise SystemExit(1)
+
+    monkeypatch.setattr(nightly, "main", failing_main)
+    publishes = _install_fake_sns(monkeypatch)
+    assert handler(events[1], None) == {"status": "failed"}
+    assert publishes == []
+    assert capsys.readouterr().err.strip().splitlines()[-1] == f"results check [{second[:8]}]: failed"
+
+
 def test_a_speediance_login_check_naming_a_person_uses_only_their_login_and_without_a_name_two_people_fail(
     backend_db, monkeypatch, capsys
 ):

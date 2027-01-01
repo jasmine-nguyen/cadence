@@ -2902,3 +2902,104 @@ def test_a_partly_done_or_unplanned_run_never_asks_the_coach_and_a_week_over_its
     # 30 done today + 40 unplanned leaves 50 of the week's 120 for the two runs still to come.
     assert sum(whole_minutes(row).running for row in live.values()) == 50
     assert all(whole_minutes(row).running > 0 for row in live.values())
+
+
+@pytest.fixture
+def results_check(backend_db, monkeypatch):
+    """`nightly.main --results-only` at an hour of Melbourne's today; (database, coros, check(hour)). Her 30-min easy
+    run is planned today and on the watch."""
+    from backend import nightly
+    from tests.support.account_logins import KEY_SECRETS, STORED_LOGIN_KEYS
+    from tests.support.fake_coros_api import MELBOURNE
+    from tests.support.frozen_clock import frozen_datetime
+
+    database = backend_db[0]
+    user_id, _ = seed_user_with_plan(
+        database, dict(EASY_30, day=melbourne_day(0), workout_id="today", coros_name=RESULTS_NAME),
+        dict(EASY_45, day=melbourne_day(3), workout_id="later"), start_date=melbourne_day(-8))
+    store_logins_from(database, STORED_LOGIN_KEYS, user_id)
+    coros = FakeCorosCalendar()
+    coros.add_existing(0, RESULTS_NAME, 1800)
+    coros.install(monkeypatch)
+    monkeypatch.setattr(nightly, "get_secrets", lambda: dict(KEY_SECRETS))
+    monkeypatch.setattr(nightly, "connect", lambda secrets: database)
+
+    def check(hour):
+        at = datetime.combine(melbourne_today(), time(hour, 5), tzinfo=MELBOURNE)
+        monkeypatch.setattr(nightly, "datetime", frozen_datetime(at))
+        assert nightly.main(["--user-id", user_id, "--results-only"]) is None
+
+    return database, coros, check, user_id
+
+
+RESULTS_NAME = "Cadence · Easy run · 30 min"
+
+
+def _all_rows(database):
+    return {row["id"]: row["status"] for row in database.execute("SELECT id, status FROM workouts")}
+
+
+def test_the_results_check_only_marks_a_finished_run_done_and_leaves_the_rest_of_the_day_to_the_night(
+    results_check, monkeypatch, capsys
+):
+    from backend import nightly
+
+    database, coros, check, user_id = results_check
+    entries = [dict(entry) for entry in coros.entries]
+
+    check(9)  # not run yet: never missed, nothing moved
+    assert _all_rows(database) == {"today": "planned", "later": "planned"}
+
+    linked = coros.add_activity(0, sport_type=101, minutes=30, distance_km=4.0, hour=7)
+    coros.entries[0]["activity_id"] = linked
+    coros.add_activity(0, minutes=20, distance_km=3.0, hour=8)  # outside her plan: waits for 22:00
+    check(18)
+    assert _all_rows(database) == {"today": "completed", "later": "planned"}
+    [row] = database.execute("SELECT coros_activity_id, actual_duration_seconds FROM workouts WHERE id = 'today'")
+    assert row == {"coros_activity_id": str(linked), "actual_duration_seconds": 1800}
+    assert database.execute("SELECT id FROM adjustments") == []
+    assert [entry["name"] for entry in coros.entries] == [entry["name"] for entry in entries]
+    assert "results check: saved 1 done today" in capsys.readouterr().out
+
+    with monkeypatch.context() as patch:  # all done: COROS isn't contacted
+        patch.setattr(nightly, "CorosSession", lambda creds: pytest.fail("nothing to look for"))
+        check(19)
+    assert "results check: nothing to look for" in capsys.readouterr().out
+
+    monkeypatch.setattr(nightly, "needs_planner", lambda today: False)
+    result = nightly.run_nightly(database, SECRET_WITH_OLD_LOGINS, user_id, melbourne_today(), limits_exempt=True)
+    assert [o.status for o in result.comparison.outcomes] == ["full"]  # the night agrees, and saves the other run once
+    assert list(_all_rows(database).values()).count("completed") == 2
+
+
+def test_the_results_check_fixes_last_nights_late_run_by_morning_and_drops_its_moved_copy(results_check):
+    database, coros, check, _ = results_check
+    database.execute("UPDATE workouts SET scheduled_date = ?, status = 'missed' WHERE id = 'today'", (melbourne_day(-1),))
+    [plan] = database.execute("SELECT plan_id, user_id FROM workouts WHERE id = 'today'")
+    database.execute(
+        "INSERT INTO adjustments (id, user_id, plan_id, kind, reason, source, used_ai, created_at)"
+        " VALUES ('moved', ?, ?, 'missed', 'Moved.', 'nightly', 0, '2026-01-01T11:00:00Z')",
+        (plan["user_id"], plan["plan_id"]))
+    database.execute("UPDATE workouts SET scheduled_date = ?, adjustment_id = 'moved' WHERE id = 'later'",
+                     (melbourne_day(0),))
+    coros.entries.clear()
+    coros.add_existing(-1, RESULTS_NAME, 1800, activity_id=coros.add_activity(-1, minutes=30, hour=18))
+
+    check(6)
+
+    assert _all_rows(database) == {"today": "completed", "later": "replaced"}
+
+
+def test_the_results_check_does_nothing_from_22_00_when_a_missed_runs_copy_may_be_on_tomorrow(
+    results_check, monkeypatch, capsys
+):
+    from backend import nightly
+
+    database, coros, check, _ = results_check
+    coros.entries[0]["activity_id"] = coros.add_activity(0, minutes=30)
+    monkeypatch.setattr(nightly, "CorosSession", lambda creds: pytest.fail("the night's job now"))
+
+    check(22)
+
+    assert _all_rows(database)["today"] == "planned"
+    assert "results check: skipped" in capsys.readouterr().out

@@ -4,6 +4,7 @@ Each night compares yesterday's rows still `missed` (runs and walks she added, w
 with COROS again, by the same rule as any day: only the activity linked to the workout's own entry, never by day or
 length. One found now is saved done with its actuals, like tonight's. An activity already saved on another row (a
 one-off) stays there, and the workout stays missed. Yesterday only: a run later than that stays missed.
+The daytime results check (`nightly.run_results_check`) does the same each hour, so it's usually fixed by morning.
 
 Last night may have moved the missed run to today (`missed_run_moves`). Then today's copy is replaced in the same
 save, so it's neither judged missed tonight nor moved again to be run twice. A copy she ran today too keeps its
@@ -35,6 +36,11 @@ _MOVED_COPIES_SQL = (
 )
 
 
+def read_missed_workouts(database: Database, user_id: str, day: date) -> list[dict]:
+    """The runs and walks she added still `missed` on `day`, whatever became of their plan since."""
+    return database.execute(_MISSED_SQL, (user_id, day.isoformat()))
+
+
 @dataclass
 class LateResults:
     comparison: DayComparison = field(default_factory=lambda: DayComparison([], []))  # the found ones only
@@ -54,7 +60,7 @@ def find_late_results(database: Database, coros: CorosSession, user_id: str, yes
                       today_comparison: DayComparison) -> LateResults:
     """Yesterday's missed workouts COROS has now (module docstring). Reads COROS only when one is missed. Saves
     nothing."""
-    workouts = database.execute(_MISSED_SQL, (user_id, yesterday.isoformat()))
+    workouts = read_missed_workouts(database, user_id, yesterday)
     if not workouts:
         return LateResults()
     compared = compare_day_with_coros(coros, workouts, yesterday)

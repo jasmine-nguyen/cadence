@@ -701,9 +701,15 @@ and the night still reports the earlier one.
   adjustment row is set once saved, or when nothing needs changing (a conflict tries again the
   next night). A Sunday coach that night gets `eased_until` (the week back's last day) and
   can't put a hard session back.
+- **Daytime results check** (`run_results_check`, `--results-only`): hourly from 06:00 to 21:00, the same starter and
+  Lambda with `{"results_only": true}` mark today's planned runs and added walks done once COROS has them, and
+  yesterday's late ones (below). Done only: never missed, no plan change, coach, COROS write or GM2 send. Runs outside
+  a Cadence entry wait for 22:00. COROS is contacted only while such a run sent to the watch isn't done yet, else it
+  prints `results check: nothing to look for`. From 22:00 it does nothing. A failure only logs (`results check
+  [ab12cd34]: failed`), with no email: the next hour tries again and a failed night emails.
 - **22:00 cut-off:** an activity that reaches COROS after the 22:00 run (finished late, or the watch synced
   late) counts as missed that night: the night lets the run go or moves it in plain code, never adding running time.
-- **Late results** (`late_results.py`): the next night first compares yesterday's still-missed runs and added walks
+- **Late results** (`late_results.py`): the next morning's results check, or else the next night first, compares yesterday's still-missed runs and added walks
   with COROS again (only when there is one; the entry's link only, never day or length) and saves any found as done
   with its actuals, splits and benchmark distance. The copy the missed-run rule moved to today is replaced in the same
   save, unless she ran it too or skipped it for a reason other than too busy, so it's never run twice; the sessions
@@ -1388,8 +1394,8 @@ a done session inside the transaction:
   sends stay in `strength_push_history`, so a new plan's day on a date it sent goes as
   the next version (or `already sent`), never a second v1.
 
-A run done today isn't a done session until the 22:00 check saves it: a replace
-earlier that day can remove the old plan, and that night's check saves today's run
+A run done today isn't a done session until the hourly results check or the 22:00 check saves it: a replace
+before that can remove the old plan, and that night's check saves today's run
 as a run outside the plan. If the old plan changed meanwhile, nothing is saved, the
 run ends `failed` (the app's usual "Nothing was changed" screen) and only the log
 says `failed (the current plan changed while building)`. A plan `finish_past_plan`
