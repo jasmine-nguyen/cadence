@@ -13,7 +13,7 @@ from datetime import datetime, time, timedelta
 
 import pytest
 
-from backend import strength_achievements
+from backend import strength_achievements, strength_progression
 from backend.nightly_failure_reasons import FailureReport, Reason
 from backend.secrets import SecretsError
 from backend.strength_results import SavedResults
@@ -932,13 +932,12 @@ def test_what_she_lifted_is_saved_then_sets_the_next_weights_before_tomorrows_st
     calls = []
     monkeypatch.setattr(nightly, "save_strength_results",
                         lambda *args, **kwargs: calls.append("results") or SavedResults([], []))
-    monkeypatch.setattr(nightly, "apply_strength_progression",
-                        lambda *args, **kwargs: calls.append(("weights", kwargs["dry_run"])) or [])
+    monkeypatch.setattr(nightly, "try_strength_progression", lambda *args: calls.append("weights") or [])
     monkeypatch.setattr(nightly, "push_strength_workouts", lambda *args, **kwargs: calls.append("push") or [])
 
     nightly.main([])
 
-    assert calls == ["results", ("weights", False), "push"]
+    assert calls == ["results", "weights", "push"]
 
 
 @pytest.mark.parametrize("argv", [[], ["--practice"]], ids=["real", "practice"])
@@ -954,7 +953,8 @@ def test_a_failed_next_weights_step_never_fails_a_real_night_nor_stops_the_push(
     def broken(*args, **kwargs):
         raise ValueError("held her weights")
 
-    monkeypatch.setattr(nightly, "apply_strength_progression", broken)
+    for module in (nightly, strength_progression):  # the practice run calls it directly, the real night guarded
+        monkeypatch.setattr(module, "apply_strength_progression", broken)
     monkeypatch.setattr(nightly, "push_strength_workouts", lambda *args, **kwargs: pushed.append(True) or [])
     report = FailureReport()
 

@@ -262,7 +262,7 @@ session of the same exercise id. Plain code, no Claude; the numbers are in the c
 
 | Last time | Next time |
 | -- | -- |
-| Finished above the planned weight (any size, up to the cap) | Start there, no step (`raised`, or `raised_missed` with reps missed) |
+| Finished above the planned weight (any size, up to the cap) | Start there, no step, reps missed or not (`raised`) |
 | Finished below it | Start there (`lowered`) |
 | Every rep hit at the planned weight | One step harder (`step_weight`; tone: `step_reps`) |
 | Missed reps | Same weight and reps (`held_missed`) |
@@ -272,8 +272,9 @@ session of the same exercise id. Plain code, no Claude; the numbers are in the c
 - **Step** (`STEP_KG`): 0.5 kg on handles and the rope, 1 kg on the barbell. `running` steps the weight; `tone` adds
   one rep a set up to 15 (`TONE_TOP_REPS`), then steps the weight with reps back to 10. Tone reps carry on from last
   time's planned reps only when that workout was written for the same goal and length; after a goal or length change
-  the new workout's reps stand and the weight doesn't step up (`new_reps`). A tone rep rise that makes the session longer than her length (`estimate_strength_seconds`)
-  becomes a weight step with reps unchanged, the last exercise first, until it fits.
+  the new workout's reps stand and the weight doesn't step up (`new_reps`). A tone rep rise that makes the session
+  longer than her length (`estimate_strength_seconds`) becomes a weight step with reps unchanged, the last exercise
+  first, until it fits.
 - **Hit**: every counted set reached its target and no fewer sets were done than planned. A 0-rep set is a miss;
   reps not counted (NULL) never are. The weight she finished on is her last set with reps done (a skipped set can be
   saved at weight 0). Within half a step of the planned weight it counts as the planned weight (the machine's unit
@@ -299,13 +300,11 @@ session of the same exercise id. Plain code, no Claude; the numbers are in the c
 - **Why, in the app**: until a day has results, the strength page shows one line under each exercise from its saved
   reason (`progress_lines`, `progress` on the strength day's reply, left out with none), in kg: e.g. `Up to 5.5 kg:
   you hit every rep last time.`, `Same again: a few reps short last time.`; a held day says only `Same weight: an
-  easier few days.` (never why it's easier). `first_time`, `unreadable` and `new_reps` say nothing, and so does `at_limit`: a step up or down that
-  the cap or the one-step floor left at the weight she finished on (reps unchanged too).
-- **Assumption**: weights are kg per hand, in what's read and in what's sent (`SPEEDIANCE_WEIGHT_TO_KG`). Not
-  confirmed. Worst case: if two-handle weights are read as a total but sent per hand, the next two-handle session after
-  a normal one is sent at about double the weight a hand, up to the 25 kg cap. The 31 Dec `--check` (mostly `other`
-  from her own raises, 2 `≈ same`, 1 `≈ ×2`, 1 `≈ ×2.2`) neither confirms nor rules this out for two-handle exercises
-  alone. The P0 check in `docs/pending-manual-checks.md` settles it.
+  easier few days.` (never why it's easier). `first_time`, `unreadable` and `new_reps` say nothing, and so does
+  `at_limit`: a step up or down that the cap or the one-step floor left at the weight she finished on (reps unchanged
+  too). Storing another workout on a day clears its saved reason.
+- **Assumption**: weights are kg per hand, read and sent (`SPEEDIANCE_WEIGHT_TO_KG`). Not confirmed: see the P0 check
+  in `docs/pending-manual-checks.md`.
 
 A local `python -m backend.nightly --user-id <user id>` now runs the tool too, so her Speediance login must be stored on any
 night with a strength day tomorrow; without it the night fails after the sync.

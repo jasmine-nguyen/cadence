@@ -2316,7 +2316,6 @@ def test_a_strength_day_opens_with_its_exercises_and_says_what_she_can_still_do(
     ({"reason": "step_weight", "weightKg": 5.5, "reps": None}, "Up to 5.5 kg: you hit every rep last time."),
     ({"reason": "step_reps", "weightKg": 8, "reps": 12}, "Up to 12 reps: you hit every rep last time."),
     ({"reason": "raised", "weightKg": 5.5, "reps": None}, "5.5 kg: where you finished last time."),
-    ({"reason": "raised_missed", "weightKg": 5.5, "reps": None}, "5.5 kg: where you finished last time."),
     ({"reason": "lowered", "weightKg": 4, "reps": None}, "4 kg: the weight you dropped to last time."),
     ({"reason": "held_missed", "weightKg": 8, "reps": None}, "Same again: a few reps short last time."),
     ({"reason": "down", "weightKg": 4.5, "reps": None}, "Down to 4.5 kg: reps were short twice in a row."),

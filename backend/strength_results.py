@@ -67,13 +67,15 @@ def read_exercise_sets(database: Database, user_id: str, exercise_ids) -> list[d
     """Her saved sets of these exercises, oldest first: `{workout_id, scheduled_date, exercise_id, exercise_name,
     set_index, target_reps, weight_raw, reps_done}`."""
     ids = sorted(set(exercise_ids))
-    if not ids:
-        return []
-    return database.execute(
-        "SELECT workout_id, scheduled_date, exercise_id, exercise_name, set_index, target_reps, weight_raw, reps_done"
-        " FROM strength_sets"
-        f" WHERE user_id = ? AND exercise_id IN ({', '.join('?' * len(ids))})"
-        " ORDER BY scheduled_date, workout_id, exercise_index, set_index", (user_id, *ids))
+    return database.execute(*exercise_sets_statement(user_id, ids)) if ids else []
+
+
+def exercise_sets_statement(user_id: str, exercise_ids) -> tuple[str, tuple]:
+    """The read behind `read_exercise_sets`, for a caller batching reads."""
+    return ("SELECT workout_id, scheduled_date, exercise_id, exercise_name, set_index, target_reps, weight_raw,"
+            " reps_done FROM strength_sets"
+            f" WHERE user_id = ? AND exercise_id IN ({', '.join('?' * len(exercise_ids))})"
+            " ORDER BY scheduled_date, workout_id, exercise_index, set_index", (user_id, *exercise_ids))
 
 
 def _rep_weights(one_set: dict) -> list:
@@ -147,7 +149,7 @@ def _matching_session(day: dict, sessions: list) -> dict | None:
     return None
 
 
-def _sent_sets(day: dict) -> dict[int, list]:
+def sent_sets(day: dict) -> dict[int, list]:
     """Exercise id → the sets Cadence sent for it; none when the saved workout is unreadable."""
     try:
         plan = json.loads(day["steps_json"] or "null")
@@ -159,7 +161,7 @@ def _sent_sets(day: dict) -> dict[int, list]:
 
 
 def _bodyweight_ids(day: dict) -> set[int]:
-    return {exercise_id for exercise_id, sets in _sent_sets(day).items()
+    return {exercise_id for exercise_id, sets in sent_sets(day).items()
             if sets and all(isinstance(s, dict) and not s.get("weight") for s in sets)}
 
 
@@ -283,7 +285,7 @@ def describe_session(day: dict, session: dict, detail: Any) -> list[str]:
     """`--check`'s lines for one session: field names, counts and weight-ratio categories only."""
     exercises = _exercises(detail)
     sets = [one for exercise in exercises for one in _sets(exercise)]
-    sent = _sent_sets(day)
+    sent = sent_sets(day)
     lines = [f"list row fields: {field_names([session])}",
              f"exercise fields: {field_names(exercises)}",
              f"set fields: {field_names(sets)}",
@@ -292,11 +294,11 @@ def describe_session(day: dict, session: dict, detail: Any) -> list[str]:
              f" ids matching a sent one: {sum(e['actionLibraryGroupId'] in sent for e in exercises)}"]
     ratios = Counter()
     for index, exercise in enumerate(exercises):
-        sent_sets = sent.get(exercise["actionLibraryGroupId"])
+        planned = sent.get(exercise["actionLibraryGroupId"])
         read_sets = _sets(exercise)
-        lines.append(f"exercise {index + 1}: sets sent {'?' if sent_sets is None else len(sent_sets)},"
+        lines.append(f"exercise {index + 1}: sets sent {'?' if planned is None else len(planned)},"
                      f" read {len(read_sets)}")
-        for read_set, sent_set in zip(read_sets, sent_sets or []):
+        for read_set, sent_set in zip(read_sets, planned or []):
             read, kg = majority_weight(_rep_weights(read_set)), number_or_none(sent_set.get("weight"))
             if read and kg:
                 ratios[weight_ratio_category(read, kg)] += 1

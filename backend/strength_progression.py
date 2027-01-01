@@ -1,43 +1,28 @@
 """The next strength session's weights (and, with the tone goal, reps) from what she lifted last time: plain code, no
-Claude (ADR-009).
-
-For each weighted exercise of an upcoming strength day, her last session of the same exercise id decides:
-her own change on the machine is where she starts (raised or lowered, whatever its size, up to the attachment's
-`SAFETY_MAX_KG`); every rep hit at the planned weight is one step harder (`running`: +`STEP_KG`; `tone`: +1 rep a set
-up to `TONE_TOP_REPS`, then +`STEP_KG` with reps back to `TONE_RESET_REPS`); missed reps keep the weight; missed reps
-two sessions in a row go down a step. No step up on a day in an easier few days (poor recovery, her cycle's easy
-window, after "Something hurts": `plan_easing.ease_windows`), and a miss on such a day (`held`) never counts. After
-`BREAK_DAYS` without strength a focus starts a step lower. Sets, rest, mode and order never change; bodyweight
-exercises stay at 0.
-
-The weight she finished on is her last set with reps done (a skipped set can be saved at 0). Within half a step of the
-planned weight it counts as the planned weight; further off it's her own change, kept as read (never rounded onto
-Cadence's step grid, so she never raises it twice). With tone, reps carry on only from a workout written for the same
-goal and length. A reading above the cap is left alone (`unreadable`). Every weight is at least one step, and at most
-the most she has lifted (with reps done) plus one step, under the cap; the coach's checks use the same limit
-(`exercise_ceilings_kg`).
-
-Weights are kg per hand, in what's read and in what's sent, through `strength_results.SPEEDIANCE_WEIGHT_TO_KG`: a
-working assumption until the manual check (docs/pending-manual-checks.md).
+Claude (ADR-009). The rules are in `backend/README.md`, "Next strength weights".
 
 `apply_strength_progression` rewrites upcoming planned strength days of the active plan not yet sent to the GM2,
-saving why on each (`workouts.strength_progress_json`). The app server calls it after a strength change, so this module
-stays free of COROS and Claude imports. Health data: never print or log weights, reps or ids.
+saving why on each (`workouts.strength_progress_json`): nightly before tomorrow's send, and after a coach workout or an
+app strength change is saved. The app server calls it, so this module stays free of COROS and Claude imports.
+Health data: never print or log weights, reps or ids.
 """
 
 import json
-from datetime import date, timedelta
+from datetime import date
 
 from backend.db import Database
-from backend.menstrual_cycle import read_period_starts, summarise_cycle
+from backend.menstrual_cycle import period_starts_statement, summarise_cycle
 from backend.plan_easing import ease_windows
 from backend.plan_validation import estimate_strength_seconds
-from backend.recovery_signals import RECOVERY_WINDOW_DAYS, read_daily_signals, summarise_recovery
+from backend.recovery_signals import (
+    daily_signals_from_rows, daily_signals_statement, recovery_window_start, summarise_recovery,
+)
 from backend.strength_days import strength_sql, unsent_sql
-from backend.strength_results import read_exercise_sets, weight_kg
-from backend.workout_feedback import read_pain_ease_until
+from backend.strength_progress import sessions_by_exercise
+from backend.strength_results import exercise_sets_statement, sent_sets, weight_kg
+from backend.workout_feedback import pain_ease_until, pain_report_statement
 
-# kg per hand (a working assumption, above). One step harder, or easier.
+# kg per hand: a working assumption until the manual check (docs/pending-manual-checks.md). One step harder, or easier.
 STEP_KG = {"barbell": 1.0, "dual_handles": 0.5, "single_handle": 0.5, "tricep_rope": 0.5}
 # The only sanity limit: nothing is ever sent above it, and a reading above it is ignored.
 SAFETY_MAX_KG = {"barbell": 40, "dual_handles": 25, "single_handle": 15, "tricep_rope": 25}
@@ -47,11 +32,10 @@ BREAK_DAYS = 14  # this long since her last session: start a step lower
 
 FIRST_TIME, UNREADABLE = "first_time", "unreadable"
 STEP_WEIGHT, STEP_REPS = "step_weight", "step_reps"
-RAISED, RAISED_MISSED, LOWERED = "raised", "raised_missed", "lowered"
+RAISED, LOWERED = "raised", "lowered"
 HELD_MISSED, DOWN, HELD_EASY, AFTER_BREAK = "held_missed", "down", "held_easy", "after_break"
 NEW_REPS = "new_reps"  # tone after a goal or length change: the new workout's reps, no step up
 AT_LIMIT = "at_limit"  # a step up or down the cap or the floor left at the weight she finished on
-_STEPS_UP = (STEP_WEIGHT, STEP_REPS)
 
 
 def _kg(weight: float) -> float:
@@ -60,20 +44,22 @@ def _kg(weight: float) -> float:
     return int(value) if value == int(value) else value
 
 
-def most_lifted_kg(weights_kg, accessory: str) -> float | None:
-    """The heaviest of these weights (sets with reps done), readings above the cap left out; None with none."""
-    return max((w for w in weights_kg if w is not None and 0 < w <= SAFETY_MAX_KG[accessory]), default=None)
-
-
-def ceiling_kg(most: float | None, accessory: str) -> float:
-    """The most Cadence may plan: what she has lifted plus one step, never above the cap."""
+def ceiling_kg(weights_kg, accessory: str) -> float | None:
+    """The most Cadence may plan: the heaviest of these weights (sets with reps done) plus one step, never above the
+    cap. Readings above the cap are left out; None with none left."""
     cap = SAFETY_MAX_KG[accessory]
-    return cap if most is None else _kg(min(most + STEP_KG[accessory], cap))
+    lifted = [weight for weight in weights_kg if 0 < weight <= cap]
+    return _kg(min(max(lifted) + STEP_KG[accessory], cap)) if lifted else None
 
 
 def _finished_kg(session: dict) -> float | None:
     done = [s["weight_kg"] for s in session["sets"] if s["reps_done"]]
     return done[-1] if done else None
+
+
+def _planned_reps(planned_sets: list[dict], index: int) -> int:
+    """The planned reps of set `index`; a set past the last planned one takes the last one's."""
+    return planned_sets[min(index, len(planned_sets) - 1)]["reps"]
 
 
 def _hit(session: dict) -> bool:
@@ -85,7 +71,7 @@ def _hit(session: dict) -> bool:
     for index, one in enumerate(sets):
         target = one["target_reps"]
         if target is None and planned:
-            target = planned[min(index, len(planned) - 1)]["reps"]
+            target = _planned_reps(planned, index)
         if one["reps_done"] is not None and one["reps_done"] < (target or 0):
             return False
     return True
@@ -93,20 +79,14 @@ def _hit(session: dict) -> bool:
 
 def next_exercise(history: list[dict], planned: dict, accessory: str | None, goal: str, held: bool,
                   after_break: bool, rep_rise: bool = True,
-                  session_seconds: int | None = None) -> tuple[list[dict], str | None]:
+                  written_seconds: int | None = None) -> tuple[list[dict], str | None]:
     """An upcoming exercise's sets and why (a reason code; None for a bodyweight or unknown attachment, left as is).
 
-    `history`: her sessions of this exercise id, newest first: `{date, held, planned_sets, sets: [{target_reps,
-    reps_done, weight_kg}]}`, `planned_sets` as that day's workout held them and `held` that day's saved
-    `strength_progress_json.held` (missing or unreadable: not held), and `goal` and `seconds` the strength goal and
-    session length that day's workout was written for. `planned`: the upcoming exercise (`{id, title, sets}`), written
-    for `goal` and `session_seconds`. `held`: the upcoming day is in an easier few days. `rep_rise` False turns a tone
-    rep rise into a weight step with reps unchanged (the session-length fit).
-
-    A finished weight within half a step of the planned one counts as the planned weight (the machine's unit
-    rounding); further off, it's her own change and kept as read. Tone reps carry on from last time's plan only when
-    that workout was written for the same goal and length; otherwise (a goal or length change) the upcoming workout's
-    reps stand and the weight doesn't step up (`new_reps`). Pure."""
+    `history`: her sessions of this exercise id, newest first: `{held, goal, seconds, planned_sets, sets: [{target_reps,
+    reps_done, weight_kg}]}`, where `planned_sets`, `goal` and `seconds` are that day's workout and the goal and length
+    it was written for, and `held` whether that day was in an easier few days. `planned`: the upcoming exercise
+    (`{id, title, sets}`), written for `goal` and `written_seconds`. `held`: the upcoming day is in an easier few days.
+    `rep_rise` False turns a tone rep rise into a weight step with reps unchanged (the session-length fit). Pure."""
     sets = planned["sets"]
     step = STEP_KG.get(accessory)
     if step is None or not any(s["weight"] for s in sets):
@@ -119,10 +99,9 @@ def next_exercise(history: list[dict], planned: dict, accessory: str | None, goa
     if finished is None or planned_kg is None or finished > SAFETY_MAX_KG[accessory]:
         return [dict(s) for s in sets], UNREADABLE
     hit = _hit(last)
-    same_workout = last.get("goal") == goal and last.get("seconds") == session_seconds
+    same_workout = last["goal"] == goal and last["seconds"] == written_seconds
     if goal == "tone" and same_workout:  # reps carry on from last time's plan, not the standing workout's copy
-        last_planned = last["planned_sets"]
-        base_reps = [last_planned[min(i, len(last_planned) - 1)]["reps"] for i in range(len(sets))]
+        base_reps = [_planned_reps(last["planned_sets"], index) for index in range(len(sets))]
     else:
         base_reps = [s["reps"] for s in sets]
     reps = base_reps
@@ -131,7 +110,7 @@ def next_exercise(history: list[dict], planned: dict, accessory: str | None, goa
     if finished < planned_kg:
         weight, reason = finished, LOWERED
     elif finished > planned_kg:
-        weight, reason = finished, RAISED if hit else RAISED_MISSED
+        weight, reason = finished, RAISED
     elif not hit:
         previous = history[1] if len(history) > 1 else None
         twice = not last["held"] and previous is not None and not previous["held"] and not _hit(previous)
@@ -148,12 +127,11 @@ def next_exercise(history: list[dict], planned: dict, accessory: str | None, goa
         if goal == "tone" and rep_rise:  # every set at the top: heavier, and back to the reset
             reps = [TONE_RESET_REPS] * len(sets)
     if after_break:
-        weight = (finished if reason in _STEPS_UP else weight) - step
+        weight = min(weight, finished) - step
         reps, reason = base_reps, AFTER_BREAK
     # Her finished weight counts as lifted as snapped, so a rounded read never holds the step back.
-    most = most_lifted_kg([finished] + [s["weight_kg"] for session in history for s in session["sets"]
-                                        if s["reps_done"]], accessory)
-    weight = _kg(max(min(weight, ceiling_kg(most, accessory)), step))
+    lifted = [finished, *(s["weight_kg"] for session in history for s in session["sets"] if s["reps_done"])]
+    weight = _kg(max(min(weight, ceiling_kg(lifted, accessory) or step), step))
     if reason in (STEP_WEIGHT, DOWN, AFTER_BREAK) and weight == _kg(finished):  # the limits undid the step
         reps, reason = base_reps, AT_LIMIT
     return [{**s, "weight": weight if s["weight"] else s["weight"], "reps": reps[i]} for i, s in enumerate(sets)], reason
@@ -162,23 +140,14 @@ def next_exercise(history: list[dict], planned: dict, accessory: str | None, goa
 def exercise_ceilings_kg(database: Database, user_id: str) -> dict[int, float]:
     """Exercise id → the most Cadence may plan for an exercise she has done (with reps), for the coach's request
     and checks. Bodyweight and unknown attachments are left out, as are readings above the cap."""
-    accessories = _accessories(database, user_id)
-    weights: dict[int, list] = {}
-    for row in database.execute("SELECT exercise_id, weight_raw FROM strength_sets WHERE user_id = ?"
-                                " AND reps_done > 0", (user_id,)):
-        weights.setdefault(row["exercise_id"], []).append(weight_kg(row["weight_raw"]))
-    ceilings = {}
-    for exercise_id, lifted in weights.items():
-        accessory = accessories.get(exercise_id)
-        if accessory in STEP_KG and (most := most_lifted_kg(lifted, accessory)) is not None:
-            ceilings[exercise_id] = ceiling_kg(most, accessory)
-    return ceilings
-
-
-def _accessories(database: Database, user_id: str) -> dict[int, str]:
-    # Not `exercise_catalog.read_exercise_catalog`: importing that module loads COROS, and the app server calls this.
-    return {row["exercise_id"]: row["accessory"] for row in database.execute(
-        "SELECT exercise_id, accessory FROM exercise_catalog WHERE user_id = ?", (user_id,))}
+    weights: dict[tuple, list] = {}
+    for row in database.execute(
+            "SELECT DISTINCT s.exercise_id, s.weight_raw, c.accessory FROM strength_sets s JOIN exercise_catalog c"
+            " ON c.user_id = s.user_id AND c.exercise_id = s.exercise_id WHERE s.user_id = ? AND s.reps_done > 0",
+            (user_id,)):
+        weights.setdefault((row["exercise_id"], row["accessory"]), []).append(weight_kg(row["weight_raw"]))
+    return {exercise_id: most for (exercise_id, accessory), lifted in weights.items()
+            if accessory in STEP_KG and (most := ceiling_kg(lifted, accessory)) is not None}
 
 
 def _json(text: str | None):
@@ -189,54 +158,68 @@ def _json(text: str | None):
 
 
 def _upcoming_days(database: Database, user_id: str, today: date) -> list[dict]:
+    # The plan's user and IN ('active', 'paused') change no row: they let SQLite use the `one_active_plan` index
+    # rather than read every strength day.
     return database.execute(
         "SELECT w.id, w.scheduled_date, w.session_type, w.steps_json, w.strength_progress_json,"
         " COALESCE(w.strength_goal, p.strength_goal) AS strength_goal, w.planned_duration_seconds,"
         " p.strength_session_minutes"
         " FROM workouts w JOIN plans p ON p.id = w.plan_id"
         f" WHERE w.user_id = ? AND {strength_sql('w')} AND w.status = 'planned' AND p.status = 'active'"
+        " AND p.user_id = ? AND p.status IN ('active', 'paused')"
         f" AND w.scheduled_date > ? AND w.steps_json IS NOT NULL AND {unsent_sql('w')}"
-        " ORDER BY w.scheduled_date, w.id", (user_id, today.isoformat()))
+        " ORDER BY w.scheduled_date, w.id", (user_id, user_id, today.isoformat()))
 
 
-def _histories(database: Database, user_id: str, exercise_ids) -> dict[int, list[dict]]:
-    """Exercise id → her sessions of it, newest first, in `next_exercise`'s shape."""
-    rows = read_exercise_sets(database, user_id, exercise_ids)
-    workout_ids = sorted({row["workout_id"] for row in rows})
-    workouts = {row["id"]: row for row in database.execute(
-        "SELECT w.id, w.steps_json, w.strength_progress_json, w.planned_duration_seconds,"
-        " COALESCE(w.strength_goal, p.strength_goal) AS strength_goal FROM workouts w LEFT JOIN plans p"
-        f" ON p.id = w.plan_id WHERE w.id IN ({', '.join('?' * len(workout_ids))})",
-        tuple(workout_ids))} if workout_ids else {}
-    sessions: dict[tuple, dict] = {}
-    for row in rows:
-        key = (row["exercise_id"], row["scheduled_date"], row["workout_id"])
-        if key not in sessions:
-            workout = workouts.get(row["workout_id"], {})
-            plan = _json(workout.get("steps_json")) or {}
-            exercise = next((e for e in plan.get("exercises") or [] if isinstance(e, dict)
-                             and e.get("id") == row["exercise_id"]), {})
-            progress = _json(workout.get("strength_progress_json"))
-            sessions[key] = {"date": row["scheduled_date"], "planned_sets": exercise.get("sets") or [],
-                             "held": isinstance(progress, dict) and progress.get("held") is True,
-                             "goal": workout.get("strength_goal"), "seconds": workout.get("planned_duration_seconds"),
-                             "sets": []}
-        sessions[key]["sets"].append({"target_reps": row["target_reps"], "reps_done": row["reps_done"],
-                                      "weight_kg": weight_kg(row["weight_raw"])})
-    histories: dict[int, list[dict]] = {}
-    for key in sorted(sessions, key=lambda k: (k[1], k[2]), reverse=True):
-        histories.setdefault(key[0], []).append(sessions[key])
-    return histories
+def _read_lifted(database: Database, user_id: str, exercise_ids: list[int], today: date) -> dict:
+    """What the next weights depend on, in one trip: `histories` (exercise id → her sessions of it, newest first, in
+    `next_exercise`'s shape), `accessories` (exercise id → attachment), `last_session` (her last session's date, any
+    exercise, or None) and `held_until` (the last day of her easier few days, or None)."""
+    sets_sql, sets_args = exercise_sets_statement(user_id, exercise_ids)
+    set_rows, workout_rows, catalog_rows, [last], signal_rows, period_starts, [pain] = database.read_many([
+        (sets_sql, sets_args),
+        ("SELECT w.id, w.steps_json, w.strength_progress_json, w.planned_duration_seconds,"
+         " COALESCE(w.strength_goal, p.strength_goal) AS strength_goal FROM workouts w LEFT JOIN plans p"
+         f" ON p.id = w.plan_id WHERE w.id IN (SELECT workout_id FROM ({sets_sql}))", sets_args),
+        # Not `exercise_catalog.read_exercise_catalog`: importing that module loads COROS.
+        ("SELECT exercise_id, accessory FROM exercise_catalog WHERE user_id = ?", (user_id,)),
+        ("SELECT MAX(scheduled_date) AS day FROM strength_sets WHERE user_id = ?", (user_id,)),
+        daily_signals_statement(user_id, recovery_window_start(today), today),
+        period_starts_statement(user_id),
+        pain_report_statement(user_id),
+    ])
+    windows = ease_windows(today, summarise_recovery(daily_signals_from_rows(signal_rows), today),
+                           summarise_cycle(period_starts, today), [], pain_ease_until(pain["hurts_at"]))
+    return {"histories": _histories(set_rows, workout_rows),
+            "accessories": {row["exercise_id"]: row["accessory"] for row in catalog_rows},
+            "last_session": date.fromisoformat(last["day"]) if last["day"] else None,
+            "held_until": max((window["last_day"] for window in windows.values()), default=None)}
 
 
-def _progressed(exercises: list[dict], histories, accessories, goal: str, held: bool, after_break: bool,
-                session_seconds: int, written_seconds: int | None) -> tuple[list[dict], dict]:
-    """The day's exercises with their next sets, and the reasons by exercise id. A tone rep rise that makes the
-    session too long becomes a weight step, the last exercise first, until it fits. `written_seconds`: the length the
-    day's workout was written for."""
+def _histories(set_rows: list[dict], workout_rows: list[dict]) -> dict[int, list[dict]]:
+    planned, written_for = {}, {}
+    for row in workout_rows:
+        progress = _json(row["strength_progress_json"])
+        planned[row["id"]] = sent_sets(row)
+        written_for[row["id"]] = {"goal": row["strength_goal"], "seconds": row["planned_duration_seconds"],
+                                  "held": isinstance(progress, dict) and progress.get("held") is True}
+    return {exercise_id: [{**written_for[session["workout_id"]],
+                           "planned_sets": planned[session["workout_id"]].get(exercise_id, []),
+                           "sets": [{**one, "weight_kg": weight_kg(one["weight_raw"])} for one in session["sets"]]}
+                          for session in reversed(exercise["sessions"])]
+            for exercise_id, exercise in sessions_by_exercise(set_rows).items()}
+
+
+def _progressed(row: dict, exercises: list[dict], lifted: dict, held: bool,
+                after_break: bool) -> tuple[list[dict], dict]:
+    """The upcoming day `row`'s exercises with their next sets, and the reasons by exercise id. A tone rep rise that
+    makes the session longer than the plan's length becomes a weight step, the last exercise first, until it fits."""
+    goal, session_seconds = row["strength_goal"], row["strength_session_minutes"] * 60
+
     def one(exercise, rep_rise=True):
-        return next_exercise(histories.get(exercise["id"], []), exercise, accessories.get(exercise["id"]), goal, held,
-                             after_break, rep_rise, written_seconds)
+        return next_exercise(lifted["histories"].get(exercise["id"], []), exercise,
+                             lifted["accessories"].get(exercise["id"]), goal, held, after_break, rep_rise,
+                             row["planned_duration_seconds"])
 
     results = [one(exercise) for exercise in exercises]
     for index in reversed(range(len(exercises))):
@@ -245,8 +228,8 @@ def _progressed(exercises: list[dict], histories, accessories, goal: str, held: 
         if results[index][1] == STEP_REPS:
             results[index] = one(exercises[index], rep_rise=False)
     new = [{**exercise, "sets": sets} for exercise, (sets, _) in zip(exercises, results)]
-    reasons = {str(exercise["id"]): {"reason": reason, "weightKg": sets[-1]["weight"] if sets else None,
-                                     "reps": sets[-1]["reps"] if goal == "tone" and sets else None}
+    reasons = {str(exercise["id"]): {"reason": reason, "weightKg": sets[-1]["weight"],
+                                     "reps": sets[-1]["reps"] if goal == "tone" else None}
                for exercise, (sets, reason) in zip(exercises, results) if reason is not None}
     return new, reasons
 
@@ -260,17 +243,10 @@ def apply_strength_progression(database: Database, user_id: str, today: date | s
     today = date.fromisoformat(str(today))
     days = [(row, plan) for row in _upcoming_days(database, user_id, today)
             if isinstance(plan := _json(row["steps_json"]), dict) and isinstance(plan.get("exercises"), list)]
-    exercise_ids = {e["id"] for _, plan in days for e in plan["exercises"] if isinstance(e, dict) and "id" in e}
     if not days:
         return []
-    histories = _histories(database, user_id, exercise_ids) if exercise_ids else {}
-    accessories = _accessories(database, user_id)
-    [last] = database.execute("SELECT MAX(scheduled_date) AS day FROM strength_sets WHERE user_id = ?", (user_id,))
-    last_session = date.fromisoformat(last["day"]) if last["day"] else None
-    windows = ease_windows(
-        today, summarise_recovery(read_daily_signals(
-            database, user_id, today - timedelta(days=RECOVERY_WINDOW_DAYS - 1), today), today),
-        summarise_cycle(read_period_starts(database, user_id), today), [], read_pain_ease_until(database, user_id))
+    lifted = _read_lifted(database, user_id, sorted({e["id"] for _, plan in days for e in plan["exercises"]}), today)
+    last_session, held_until = lifted["last_session"], lifted["held_until"]
     first_by_focus: dict[str, date] = {}
     for row, _ in days:  # by date: the first is each focus's earliest
         first_by_focus.setdefault(row["session_type"], date.fromisoformat(row["scheduled_date"]))
@@ -278,12 +254,10 @@ def apply_strength_progression(database: Database, user_id: str, today: date | s
     statements = []
     for row, plan in days:
         day = date.fromisoformat(row["scheduled_date"])
-        held = any(day <= window["last_day"] for window in windows.values())
+        held = held_until is not None and day <= held_until
         after_break = (last_session is not None
                        and (first_by_focus[row["session_type"]] - last_session).days >= BREAK_DAYS)
-        exercises, reasons = _progressed(plan["exercises"], histories, accessories, row["strength_goal"], held,
-                                         after_break, row["strength_session_minutes"] * 60,
-                                         row["planned_duration_seconds"])
+        exercises, reasons = _progressed(row, plan["exercises"], lifted, held, after_break)
         new_plan, progress = {**plan, "exercises": exercises}, {"held": held, "exercises": reasons}
         if new_plan == plan and progress == _json(row["strength_progress_json"]):
             continue
@@ -298,11 +272,20 @@ def apply_strength_progression(database: Database, user_id: str, today: date | s
     return [f"strength: next weights set on {len(statements)} day(s)"]
 
 
+def try_strength_progression(database: Database, user_id: str, today: date | str, label: str) -> list[str]:
+    """`apply_strength_progression` for a caller its failure must never fail: it prints the error's type only, and the
+    next night tries again."""
+    try:
+        return apply_strength_progression(database, user_id, today)
+    except Exception as error:  # the type only: a message could quote her data
+        print(f"{label}: strength next weights failed ({type(error).__name__})")
+        return []
+
+
 _LINES = {  # why an upcoming exercise's weight or reps changed; first_time, unreadable, new_reps and at_limit say nothing
     STEP_WEIGHT: "Up to {kg} kg: you hit every rep last time.",
     STEP_REPS: "Up to {reps} reps: you hit every rep last time.",
     RAISED: "{kg} kg: where you finished last time.",
-    RAISED_MISSED: "{kg} kg: where you finished last time.",
     LOWERED: "{kg} kg: the weight you dropped to last time.",
     HELD_MISSED: "Same again: a few reps short last time.",
     DOWN: "Down to {kg} kg: reps were short twice in a row.",

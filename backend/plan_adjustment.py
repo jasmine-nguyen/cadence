@@ -36,7 +36,7 @@ from backend.planned_workouts import (
     sql_values, whole_minutes,
 )
 from backend.plan_validation import NON_RUN_SESSION_TYPES, RULE_REACH_DAYS
-from backend.recovery_signals import RECOVERY_WINDOW_DAYS, read_daily_signals, summarise_recovery
+from backend.recovery_signals import read_recovery_summary, summarise_recovery
 from backend.weekly_split import check_weekly_split
 from backend.workout_comparison import DayComparison
 from backend.workout_feedback import read_recent_feedback
@@ -279,8 +279,7 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
         "today_outcomes": today_outcomes,
         "week_so_far": week_so_far,
         "upcoming": upcoming,
-        "recovery": summarise_recovery(read_daily_signals(
-            database, user_id, today - timedelta(days=RECOVERY_WINDOW_DAYS - 1), today), today),
+        "recovery": read_recovery_summary(database, user_id, today),
         "life_events": life_events,
         "unplanned_runs": [{"date": run["date"], "sport_name": run["sport_name"], "minutes": run["minutes"]}
                            for run in comparison.unplanned_runs],

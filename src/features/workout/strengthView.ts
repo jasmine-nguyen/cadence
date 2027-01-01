@@ -59,8 +59,8 @@ export interface StrengthView extends WorkoutHeader {
   why: string | null;
   /** "What you lifted" once the GM2's results are in, else "Exercises" (the plan). */
   exercisesHeading: string;
-  /** `exerciseId` on a done exercise only: it opens that exercise's page. */
-  /** `note`: why a planned exercise's weight or reps changed since last time. */
+  /** `exerciseId` on a done exercise only: it opens that exercise's page. `note`: why a planned exercise's weight or
+   * reps changed since last time. */
   exercises: {
     title: string;
     exerciseId?: number;

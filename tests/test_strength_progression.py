@@ -10,21 +10,23 @@ from backend.strength_progression import (
 from tests.support.core_rows import (
     feedback_row, seed_user_with_plan, strength_push_rows, strength_workout_row, workout_row,
 )
-from tests.support.strength_replies import sample_strength_workout, save_shortlist_and_strength_day
 from tests.support.health_summaries import LUTEAL_CYCLE, POOR_RECOVERY
-from tests.support.strength_sets import save_sets, save_session
+from tests.support.strength_replies import (
+    exercise_sets, planned_sets, sample_strength_workout, save_shortlist_and_strength_day,
+)
+from tests.support.strength_sets import save_session, save_sets, squat_sets
 
 
 def _rope(weight=5, reps=10, sets=3):
     """A rope exercise as a strength day's `steps_json` holds it (speediance-cli's plan format)."""
     return {"id": 301, "title": "Tricep Rope Pushdown",
-            "sets": [{"reps": reps, "weight": weight, "mode": 1, "rest": 60} for _ in range(sets)]}
+            "sets": exercise_sets(sets, reps, weight, 60)}
 
 
-def _session(day, done, planned_weight=5, planned_reps=10, held=False, planned_sets=None, goal="running"):
+def _session(done, planned_weight=5, planned_reps=10, held=False, planned_sets=None, goal="running"):
     """One past session of the rope exercise: `done` is (reps_done, weight_kg) a set, planned at `planned_weight`
     (`planned_sets` of them, default one a set done), in a workout written for `goal`."""
-    return {"date": day, "held": held, "goal": goal,
+    return {"held": held, "goal": goal, "seconds": None,
             "planned_sets": _rope(planned_weight, planned_reps, planned_sets or len(done))["sets"],
             "sets": [{"target_reps": planned_reps, "reps_done": reps, "weight_kg": weight} for reps, weight in done]}
 
@@ -35,42 +37,44 @@ MISSED = [(10, 5), (8, 5), (6, 5)]
 
 @pytest.mark.parametrize("goal, planned_reps, history, held, after_break, weight, reps, reason", [
     ("running", 10, [], False, False, 5, 10, "first_time"),
-    ("running", 10, [_session("2026-12-30", HIT)], False, False, 5.5, 10, "step_weight"),
+    ("running", 10, [_session(HIT)], False, False, 5.5, 10, "step_weight"),
     # Her own raise to more than double is kept, with no step on top.
-    ("running", 10, [_session("2026-12-30", [(10, 5), (10, 11), (10, 11)])], False, False, 11, 10, "raised"),
-    ("running", 10, [_session("2026-12-30", [(10, 5), (10, 6), (7, 6)])], False, False, 6, 10, "raised_missed"),
+    ("running", 10, [_session([(10, 5), (10, 11), (10, 11)])], False, False, 11, 10, "raised"),
+    # ... and kept off Cadence's 0.5 kg steps, so she never has to raise it again.
+    ("running", 10, [_session([(10, 5.3)] * 3)], False, False, 5.3, 10, "raised"),
+    ("running", 10, [_session([(10, 5), (10, 6), (7, 6)])], False, False, 6, 10, "raised"),
     # The weight she finished on is her last set with reps done, never a skipped set saved at 0.
-    ("running", 10, [_session("2026-12-30", [(10, 6), (10, 6), (0, 0)])], False, False, 6, 10, "raised_missed"),
-    ("running", 10, [_session("2026-12-30", [(10, 5), (10, 4), (10, 4)])], False, False, 4, 10, "lowered"),
-    ("running", 10, [_session("2026-12-30", MISSED)], False, False, 5, 10, "held_missed"),
-    ("running", 10, [_session("2026-12-30", MISSED), _session("2026-12-27", MISSED)], False, False, 4.5, 10, "down"),
+    ("running", 10, [_session([(10, 6), (10, 6), (0, 0)])], False, False, 6, 10, "raised"),
+    ("running", 10, [_session([(10, 5), (10, 4), (10, 4)])], False, False, 4, 10, "lowered"),
+    ("running", 10, [_session(MISSED)], False, False, 5, 10, "held_missed"),
+    ("running", 10, [_session(MISSED), _session(MISSED)], False, False, 4.5, 10, "down"),
     # A miss on an eased session never counts towards two in a row.
-    ("running", 10, [_session("2026-12-30", MISSED), _session("2026-12-27", MISSED, held=True)], False, False,
+    ("running", 10, [_session(MISSED), _session(MISSED, held=True)], False, False,
      5, 10, "held_missed"),
     # Reps not counted (NULL) are never a miss.
-    ("running", 10, [_session("2026-12-30", [(10, 5), (None, 5), (10, 5)])], False, False, 5.5, 10, "step_weight"),
-    ("running", 10, [_session("2026-12-30", HIT)], True, False, 5, 10, "held_easy"),
-    ("running", 10, [_session("2026-12-30", HIT)], False, True, 4.5, 10, "after_break"),
+    ("running", 10, [_session([(10, 5), (None, 5), (10, 5)])], False, False, 5.5, 10, "step_weight"),
+    ("running", 10, [_session(HIT)], True, False, 5, 10, "held_easy"),
+    ("running", 10, [_session(HIT)], False, True, 4.5, 10, "after_break"),
     # A reading above the rope's 25 kg cap changes nothing.
-    ("running", 10, [_session("2026-12-30", [(10, 30), (10, 30), (10, 30)])], False, False, 5, 10, "unreadable"),
-    ("tone", 12, [_session("2026-12-30", [(12, 5)] * 3, planned_reps=12, goal="tone")], False, False, 5, 13, "step_reps"),
-    ("tone", 15, [_session("2026-12-30", [(15, 5)] * 3, planned_reps=15, goal="tone")], False, False, 5.5, 10, "step_weight"),
+    ("running", 10, [_session([(10, 30), (10, 30), (10, 30)])], False, False, 5, 10, "unreadable"),
+    ("tone", 12, [_session([(12, 5)] * 3, planned_reps=12, goal="tone")], False, False, 5, 13, "step_reps"),
+    ("tone", 15, [_session([(15, 5)] * 3, planned_reps=15, goal="tone")], False, False, 5.5, 10, "step_weight"),
     # A coach workout past the top: heavier and back to 10, never more reps.
-    ("tone", 20, [_session("2026-12-30", [(20, 5)] * 3, planned_reps=20, goal="tone")], False, False, 5.5, 10, "step_weight"),
+    ("tone", 20, [_session([(20, 5)] * 3, planned_reps=20, goal="tone")], False, False, 5.5, 10, "step_weight"),
     # Fewer sets done than planned is a miss.
-    ("running", 10, [_session("2026-12-30", [(10, 5), (10, 5)], planned_sets=3)], False, False, 5, 10,
+    ("running", 10, [_session([(10, 5), (10, 5)], planned_sets=3)], False, False, 5, 10,
      "held_missed"),
     # Never above the rope's 25 kg cap, and never under one step; a step the limits undo isn't called a step.
-    ("running", 10, [_session("2026-12-30", [(10, 25)] * 3, planned_weight=25)], False, False, 25, 10, "at_limit"),
-    ("running", 10, [_session("2026-12-30", [(10, 0.5)] * 3, planned_weight=0.5)], False, True, 0.5, 10, "at_limit"),
+    ("running", 10, [_session([(10, 25)] * 3, planned_weight=25)], False, False, 25, 10, "at_limit"),
+    ("running", 10, [_session([(10, 0.5)] * 3, planned_weight=0.5)], False, True, 0.5, 10, "at_limit"),
     # Tone at the cap with every set at the top: no heavier, so reps stay at 15 rather than dropping to 10.
-    ("tone", 15, [_session("2026-12-30", [(15, 25)] * 3, planned_weight=25, planned_reps=15, goal="tone")], False,
+    ("tone", 15, [_session([(15, 25)] * 3, planned_weight=25, planned_reps=15, goal="tone")], False,
      False, 25, 15, "at_limit"),
-    ("running", 10, [_session("2026-12-30", [(10, 0.3)] * 3)], False, False, 0.5, 10, "lowered"),
+    ("running", 10, [_session([(10, 0.3)] * 3)], False, False, 0.5, 10, "lowered"),
     # A read within half a step of the planned weight (the machine's unit rounding) is the planned weight.
-    ("running", 10, [_session("2026-12-30", [(10, 4.9)] * 3)], False, False, 5.5, 10, "step_weight"),
+    ("running", 10, [_session([(10, 4.9)] * 3)], False, False, 5.5, 10, "step_weight"),
     # Tone after a switch from a running workout (3 × 8): the upcoming tone workout's 12 reps stand, no step up.
-    ("tone", 12, [_session("2026-12-30", [(8, 5)] * 3, planned_reps=8)], False, False,
+    ("tone", 12, [_session([(8, 5)] * 3, planned_reps=8)], False, False,
      5, 12, "new_reps"),
 ])
 def test_next_session_follows_what_she_lifted_last_time(goal, planned_reps, history, held, after_break,
@@ -107,7 +111,7 @@ def test_upcoming_unsent_strength_days_get_her_next_weights_once(backend_db):
     ])
     save_sets(database, user_id, "last-time", "2026-12-30", [
         (0, 0, 201, "Jumping Jack", 20, 20, 0, 0),
-        *[(1, i, 202, "Barbell Back Squat", 10, 10, 8, 80) for i in range(3)],
+        *squat_sets(),
         (2, 0, 203, "Single-Arm Romanian Deadlift", 10, 10, 3, 30),
         (2, 1, 203, "Single-Arm Romanian Deadlift", 10, 10, 7, 70),
         (2, 2, 203, "Single-Arm Romanian Deadlift", 10, 10, 7, 70),
@@ -134,12 +138,10 @@ def test_upcoming_unsent_strength_days_get_her_next_weights_once(backend_db):
 
 def _legs(squat_weight=8, squat_reps=10, warm_up_rest=30):
     """A leg day in speediance-cli's plan format: a bodyweight warm-up, then 3 sets of squats and deadlifts."""
-    def sets(count, reps, weight, rest):
-        return [{"reps": reps, "weight": weight, "mode": 1, "rest": rest} for _ in range(count)]
     return {"name": "Cadence · Legs", "exercises": [
-        {"id": 201, "title": "Jumping Jack", "sets": sets(1, 20, 0, warm_up_rest)},
-        {"id": 202, "title": "Barbell Back Squat", "sets": sets(3, squat_reps, squat_weight, 90)},
-        {"id": 203, "title": "Single-Arm Romanian Deadlift", "sets": sets(3, 10, 3, 90)}]}
+        {"id": 201, "title": "Jumping Jack", "sets": exercise_sets(1, 20, 0, warm_up_rest)},
+        {"id": 202, "title": "Barbell Back Squat", "sets": exercise_sets(3, squat_reps, squat_weight, 90)},
+        {"id": 203, "title": "Single-Arm Romanian Deadlift", "sets": exercise_sets(3, 10, 3, 90)}]}
 
 
 def _hit_every_rep(database, user_id, plan_id, day, workout):
@@ -154,8 +156,7 @@ def _hit_every_rep(database, user_id, plan_id, day, workout):
 
 def _sets_of(database, workout_id, exercise_id):
     [row] = database.execute("SELECT steps_json FROM workouts WHERE id = ?", (workout_id,))
-    [exercise] = [e for e in json.loads(row["steps_json"])["exercises"] if e["id"] == exercise_id]
-    return {(one["weight"], one["reps"]) for one in exercise["sets"]}
+    return set(planned_sets(row["steps_json"], exercise_id))
 
 
 @pytest.mark.parametrize("last_session, hurt_on, squat_each_day", [
@@ -211,33 +212,6 @@ def test_a_tone_rep_rise_that_no_longer_fits_the_session_steps_the_weight_instea
     [row] = database.execute("SELECT strength_progress_json FROM workouts WHERE id = 'next'")  # [A4]
     lines = progress_lines(row["strength_progress_json"])
     assert (lines.get("202"), lines.get("203")) == ("Up to 11 reps: you hit every rep last time.", deadlift_line)
-
-
-def _barbell(weight=10, reps=10):
-    return {"id": 202, "title": "Barbell Back Squat",
-            "sets": [{"reps": reps, "weight": weight, "mode": 1, "rest": 90} for _ in range(3)]}
-
-
-def test_a_half_kilo_raise_on_the_barbell_is_where_she_starts_next_time():  # [A2]
-    """She raised the barbell from 10 to 12.5 kg herself and hit every rep: the next session starts at 12.5 kg, so she
-    never has to raise it again (the card's goal). Cadence's own step is 1 kg; her raise needn't be on that grid."""
-    last = {"date": "2026-12-30", "held": False, "planned_sets": _barbell()["sets"],
-            "sets": [{"target_reps": 10, "reps_done": 10, "weight_kg": 12.5}] * 3}
-
-    sets, reason = next_exercise([last], _barbell(), "barbell", "running", False, False)
-
-    assert (reason, {s["weight"] for s in sets}) == ("raised", {12.5})
-
-
-def test_after_switching_to_tone_the_coach_workouts_reps_are_not_dropped_to_last_running_sessions():  # [A3]
-    """Her last squat session was a running-goal 6-rep workout, all hit. She switched to tone, and the coach rewrote the
-    upcoming day at 12 reps: progression must not pull it back to 7 reps (last time's plus one)."""
-    last = {"date": "2026-12-30", "held": False, "planned_sets": _barbell(reps=6)["sets"],
-            "sets": [{"target_reps": 6, "reps_done": 6, "weight_kg": 10}] * 3}
-
-    sets, _ = next_exercise([last], _barbell(weight=8, reps=12), "barbell", "tone", False, False)
-
-    assert min(s["reps"] for s in sets) >= 12
 
 
 @pytest.mark.parametrize("summary_reader, summary", [
@@ -309,7 +283,7 @@ def test_an_eased_first_session_missed_never_counts_towards_two_misses_in_a_row(
                                            steps_json=json.dumps(_legs())))
     database.execute(*strength_workout_row(user_id, plan_id, day="2027-01-10", strength_id="third",
                                            steps_json=json.dumps(_legs())))
-    short = [(1, i, 202, "Barbell Back Squat", 10, 6, 8, 48) for i in range(3)]
+    short = squat_sets(done=6)
     with monkeypatch.context() as patch:  # the night before her first leg day: poor recovery
         patch.setattr("backend.strength_progression.summarise_recovery", lambda *args, **kwargs: POOR_RECOVERY)
         apply_strength_progression(database, user_id, "2027-01-01")
@@ -341,8 +315,7 @@ def test_tone_reps_carry_on_only_from_a_saved_workout_of_the_same_goal_and_lengt
     database.execute(*strength_workout_row(user_id, plan_id, day="2026-12-28", strength_id="done", status="completed",
                                            session_minutes=last_minutes, strength_goal=last_goal,
                                            steps_json=json.dumps(_legs(squat_reps=8))))
-    save_sets(database, user_id, "done", "2026-12-28", [(1, i, 202, "Barbell Back Squat", 8, 8, 8, 64)
-                                                         for i in range(3)])
+    save_sets(database, user_id, "done", "2026-12-28", squat_sets(reps=8, done=8))
 
     apply_strength_progression(database, user_id, "2026-12-31")
 

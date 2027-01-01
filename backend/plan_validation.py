@@ -1014,7 +1014,7 @@ def check_strength_workout(reply, request: dict) -> list[str]:
             problems.append(f"{name}: {len(exercise['sets'])} sets; {STRENGTH_SETS[0]} to {STRENGTH_SETS[1]}")
         ceiling = None if row is None else ceilings.get(row["accessory"])
         if ceiling:  # an exercise she has done: what she lifted plus one step
-            ceiling = request.get("exercise_ceilings_kg", {}).get(exercise["id"], ceiling)
+            ceiling = request["exercise_ceilings_kg"].get(exercise["id"], ceiling)
         for number, one_set in enumerate(exercise["sets"], start=1):
             where = f"{name} set {number}"
             if _outside(one_set["reps"], STRENGTH_REPS):

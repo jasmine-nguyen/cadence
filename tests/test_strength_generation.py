@@ -18,10 +18,10 @@ from backend.plan_validation import check_strength_workout
 from backend.recovery_signals import save_daily_signals
 from backend.workout_planner import STRENGTH_WORKOUT_JSON_SCHEMA
 from tests.support.commands import command_exit_code
-from tests.support.core_rows import new_user, strength_workout_row
+from tests.support.core_rows import new_user
 from tests.support.fake_claude_client import FakeClient, sent_strength_request, use_claude_client
 from tests.support.strength_replies import LIBRARY, OWNED, sample_strength_reply, strength_request
-from tests.support.strength_sets import save_sets
+from tests.support.strength_sets import save_session
 
 SECRET_USER_ID = "4242-secret-user-id"
 CREDS = {"CLAUDE_API_KEY": "sk-test", "SPEEDIANCE_EMAIL": "jas@example.com", "SPEEDIANCE_PASSWORD": "gm2-password"}
@@ -57,9 +57,8 @@ def test_command_prints_a_checked_leg_workout_eased_for_poor_recovery_and_passes
     today = now.astimezone(ZoneInfo("Australia/Melbourne")).date()
     refresh_exercise_catalog(database, user_id, LIBRARY, OWNED, now)
     # She has squatted 12 kg (a reading over the barbell's 40 kg cap is left out).
-    database.execute(*strength_workout_row(user_id, None, day="2026-12-30", strength_id="done", status="completed"))
-    save_sets(database, user_id, "done", "2026-12-30", [(1, 0, 202, "Barbell Back Squat", 10, 10, 12, 120),
-                                                        (1, 1, 202, "Barbell Back Squat", 10, 10, 90, 900)])
+    save_session(database, user_id, None, "2026-12-30", [(1, 0, 202, "Barbell Back Squat", 10, 10, 12, 120),
+                                                         (1, 1, 202, "Barbell Back Squat", 10, 10, 90, 900)])
     save_daily_signals(database, user_id, [{"date": (today - timedelta(days=back)).isoformat(), "rhr": 58,
                                             "load_ratio": 1.87} for back in range(-1, 7)], now)
     add_period_start(database, user_id, today - timedelta(days=1), now)
@@ -153,10 +152,6 @@ def test_the_session_is_eased_when_asked_on_poor_recovery_or_in_her_cycles_easy_
     user_id = new_user(database)
     today, now = date(2026, 12, 4), datetime(2026, 12, 4, 9, tzinfo=timezone.utc)
     refresh_exercise_catalog(database, user_id, LIBRARY, OWNED, now)
-    # She has squatted 12 kg (a reading over the barbell's 40 kg cap is left out).
-    database.execute(*strength_workout_row(user_id, None, day="2026-12-30", strength_id="done", status="completed"))
-    save_sets(database, user_id, "done", "2026-12-30", [(1, 0, 202, "Barbell Back Squat", 10, 10, 12, 120),
-                                                        (1, 1, 202, "Barbell Back Squat", 10, 10, 90, 900)])
     save_daily_signals(database, user_id, [{"date": today.isoformat(), "load_ratio": load_ratio}], now)
     if period_started_days_ago is not None:
         add_period_start(database, user_id, today - timedelta(days=period_started_days_ago), now)

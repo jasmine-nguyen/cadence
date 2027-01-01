@@ -31,9 +31,10 @@ from tests.support.plan_goals import onboarding_body, sample_goal
 from tests.support.plan_replies import (
     HABIT_RUN_MINUTES, TEN_PERCENT_IN_WEEK_2, plan_with_strength, plan_with_workout, sample_plan,
 )
-from tests.support.strength_replies import LIBRARY, OWNED, sample_strength_reply, sample_upper_core_reply
-from tests.support.strength_replies import sample_strength_workout
-from tests.support.strength_sets import save_sets
+from tests.support.strength_replies import (
+    LIBRARY, OWNED, planned_sets, sample_strength_reply, sample_strength_workout, sample_upper_core_reply,
+)
+from tests.support.strength_sets import save_sets, squat_sets
 
 CREDS = {"CLAUDE_API_KEY": "sk-test-not-real"}
 
@@ -1172,15 +1173,12 @@ def test_write_strength_workouts_gives_the_coachs_workout_her_next_weights(backe
     plan_id = _saved_plan_with_a_leg_and_an_upper_core_day(database, user_id)
     database.execute(*strength_workout_row(user_id, None, day="2026-11-20", strength_id="last", status="completed",
                                            steps_json=json.dumps(sample_strength_workout())))
-    save_sets(database, user_id, "last", "2026-11-20", [(1, i, 202, "Barbell Back Squat", 10, 10, 8, 80)
-                                                        for i in range(3)])
+    save_sets(database, user_id, "last", "2026-11-20", squat_sets())
 
     plan_generation.write_strength_workouts(database, CREDS, user_id, plan_id, date(2026, 11, 18), "build",
                                             _FocusClient())
 
-    [squat] = [e for e in json.loads(_strength_rows(database, user_id)["2026-11-24"]["steps_json"])["exercises"]
-               if e["id"] == 202]
-    assert [one["weight"] for one in squat["sets"]] == [9, 9, 9]
+    assert planned_sets(_strength_rows(database, user_id)["2026-11-24"]["steps_json"], 202) == [(9, 10)] * 3
 
 
 def _before_strength(monkeypatch, record):

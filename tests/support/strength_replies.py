@@ -60,7 +60,8 @@ def strength_request(focus="legs", ease_off=False, recovery=CALM_RECOVERY, cycle
     }
 
 
-def _sets(count, reps, weight, rest):
+def exercise_sets(count, reps, weight, rest):
+    """`count` sets in speediance-cli's plan format."""
     return [{"reps": reps, "weight": weight, "mode": 1, "rest": rest} for _ in range(count)]
 
 
@@ -69,10 +70,10 @@ def sample_strength_reply(sets_per_exercise=3) -> dict:
     return {
         "title": "Legs and glutes",
         "exercises": [
-            {"id": 201, "title": "Jumping Jack", "sets": _sets(1, 20, 0, 30)},
-            {"id": 202, "title": "Barbell Back Squat", "sets": _sets(sets_per_exercise, 10, 8, 90)},
-            {"id": 203, "title": "Single-Arm Romanian Deadlift", "sets": _sets(sets_per_exercise, 10, 3, 90)},
-            {"id": 206, "title": "Plank", "sets": _sets(sets_per_exercise, 10, 0, 60)},
+            {"id": 201, "title": "Jumping Jack", "sets": exercise_sets(1, 20, 0, 30)},
+            {"id": 202, "title": "Barbell Back Squat", "sets": exercise_sets(sets_per_exercise, 10, 8, 90)},
+            {"id": 203, "title": "Single-Arm Romanian Deadlift", "sets": exercise_sets(sets_per_exercise, 10, 3, 90)},
+            {"id": 206, "title": "Plank", "sets": exercise_sets(sets_per_exercise, 10, 0, 60)},
         ],
         "rationale": "Starts light so the movements settle in before any load goes up.",
     }
@@ -84,9 +85,9 @@ def sample_upper_core_reply() -> dict:
     return {
         "title": "Upper body and core",
         "exercises": [
-            {"id": 206, "title": "Plank", "sets": _sets(3, 10, 0, 60)},
-            {"id": 204, "title": "Dual-Handle Lat Pulldown", "sets": _sets(3, 10, 4, 120)},
-            {"id": 205, "title": "Dual-Handle Chest Press", "sets": _sets(3, 10, 4, 120)},
+            {"id": 206, "title": "Plank", "sets": exercise_sets(3, 10, 0, 60)},
+            {"id": 204, "title": "Dual-Handle Lat Pulldown", "sets": exercise_sets(3, 10, 4, 120)},
+            {"id": 205, "title": "Dual-Handle Chest Press", "sets": exercise_sets(3, 10, 4, 120)},
         ],
         "rationale": "Keeps her legs fresh for tomorrow's run.",
     }
@@ -95,6 +96,12 @@ def sample_upper_core_reply() -> dict:
 def sample_strength_workout(sets_per_exercise=3) -> dict:
     """`sample_strength_reply` in speediance-cli's plan format, as a strength day's `steps_json` holds it."""
     return to_speediance_plan(sample_strength_reply(sets_per_exercise))
+
+
+def planned_sets(steps_json, exercise_id) -> list[tuple]:
+    """A saved workout's (weight, reps) for each set of one exercise."""
+    [exercise] = [e for e in json.loads(steps_json)["exercises"] if e["id"] == exercise_id]
+    return [(one["weight"], one["reps"]) for one in exercise["sets"]]
 
 
 _SAMPLE = object()

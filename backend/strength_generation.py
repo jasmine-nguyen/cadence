@@ -16,7 +16,7 @@ workout through `speediance-cli push --dry-run`, which checks the format without
 
 import argparse
 import sys
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from itertools import groupby
 
 from backend.account_logins import user_credentials
@@ -27,7 +27,7 @@ from backend.db import Database, backend_name, connect
 from backend.exercise_catalog import format_catalog_for_prompt, read_exercise_catalog
 from backend.menstrual_cycle import read_period_starts, summarise_cycle
 from backend.plan_validation import STRENGTH_SESSION_ESTIMATE, TONE_SETS_PER_MUSCLE
-from backend.recovery_signals import RECOVERY_WINDOW_DAYS, read_daily_signals, summarise_recovery
+from backend.recovery_signals import read_recovery_summary
 from backend.secrets import get_secrets
 from backend.speediance_client import SpeedianceCliError, push_plan
 from backend.strength_progression import exercise_ceilings_kg
@@ -60,8 +60,7 @@ def build_strength_request(database: Database, user_id: str, focus: str, today: 
         raise EmptyShortlistError("no exercise shortlist saved; run python -m backend.exercise_catalog first")
     recovery = cycle = None
     if not for_whole_plan:
-        signals = read_daily_signals(database, user_id, today - timedelta(days=RECOVERY_WINDOW_DAYS - 1), today)
-        recovery = summarise_recovery(signals, today)
+        recovery = read_recovery_summary(database, user_id, today)
         cycle = summarise_cycle(read_period_starts(database, user_id), today)
     return {
         "focus": focus,
