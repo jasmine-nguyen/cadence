@@ -216,12 +216,13 @@ def test_new_strength_days_start_after_her_local_today_in_her_saved_time_zone(ba
     assert change_strength_days(database, user_id, 1, now, limits_exempt=True)["firstDay"] == first_day
 
 
-def _placed(run_days, rows=(), strength_days=1, first_day="2026-12-07"):
-    """`plan_strength_change` for one plan week, Mon 7 to Sun 13 Dec."""
+def _placed(run_days, rows=(), strength_days=1, first_day="2026-12-07", light_leg_copy=False):
+    """`plan_strength_change` for one plan week, Mon 7 to Sun 13 Dec, with easy runs on `run_days`."""
     from backend.strength_schedule import plan_strength_change
 
     return plan_strength_change(date(2026, 12, 7), strength_days, date.fromisoformat(first_day),
-                                date(2026, 12, 13), {date(2026, 12, day): "easy_run" for day in run_days}, list(rows))
+                                date(2026, 12, 13), {date(2026, 12, day): "easy_run" for day in run_days}, list(rows),
+                                light_leg_copy=light_leg_copy)
 
 
 def _row(day, focus, status="planned", row_id=None):
@@ -244,6 +245,17 @@ def test_a_new_strength_days_focus_follows_the_leg_day_rules(rows, strength_days
 def test_a_new_strength_day_next_to_a_run_or_a_leg_day_is_upper_core(run_days, rows, first_day):
     inserts = _placed(run_days, rows, 1 + len(rows), first_day)["inserts"]
     assert inserts and all(item["focus"] == "upper_core" for item in inserts), inserts
+
+
+# [A2] With a light leg workout to copy and easy runs only: a free day whose next day has no run comes first (Sat 12,
+# not Wed 9), and at most one leg day a week has a run beside it (Mon 7 is legs, so Fri 11 is upper & core).
+@pytest.mark.parametrize("run_days, strength_days, inserts", [
+    ({7, 8, 10, 11}, 1, [("2026-12-12", "legs")]),
+    ({8, 10, 12, 13}, 3, [("2026-12-07", "legs"), ("2026-12-09", "upper_core"), ("2026-12-11", "upper_core")]),
+], ids=["prefers_a_day_with_no_run_after_it", "one_leg_day_beside_a_run_a_week"])
+def test_a_leg_day_between_easy_runs_prefers_a_free_next_day_and_comes_once_a_week(run_days, strength_days, inserts):
+    change = _placed(run_days, strength_days=strength_days, light_leg_copy=True)
+    assert [(item["date"], item["focus"]) for item in change["inserts"]] == inserts
 
 
 # [A4] Fewer days replaces the week's latest planned days from the earliest change day; done days and days before it
@@ -633,7 +645,12 @@ def test_a_strength_change_claims_a_place_only_when_it_needs_the_coach_and_at_he
     assert len(usage_kinds(database, user_id)) == 4
 
 
-def test_changing_only_the_strength_goal_keeps_every_strength_day_and_rewrites_only_upcoming_unsent_days(backend_db):
+# Switching back copies the sent leg day's running workout onto the upcoming leg day only when it's light: a full-size
+# one could land beside an easy run moved there meanwhile, so that day waits for the fill job, which writes it light.
+@pytest.mark.parametrize("sent_legs, legs_copied", [(LIGHT_LEGS, True), (FULL_LEGS, False)],
+                         ids=["light_legs_copied", "full_size_legs_left_to_the_fill"])
+def test_changing_only_the_strength_goal_keeps_every_strength_day_and_rewrites_only_upcoming_unsent_days(
+        backend_db, sent_legs, legs_copied):
     # Monday 7 Dec, 10:00 Melbourne: the earliest change day is Tue 8. Done days before it (`saved_strength_workout_rows`),
     # today's day (Mon 7), a day already sent to the GM2 (Thu 10) and two upcoming days (Wed 9, Sun 13), all written
     # for `running`.
@@ -645,7 +662,7 @@ def test_changing_only_the_strength_goal_keeps_every_strength_day_and_rewrites_o
                              steps_json="upper today"),
         strength_workout_row(user_id, plan_id, day="2026-12-09", focus="upper_core", title=UPPER,
                              steps_json="upper upcoming"),
-        strength_workout_row(user_id, plan_id, day="2026-12-10", steps_json="legs sent", strength_id=(sent := new_id())),
+        strength_workout_row(user_id, plan_id, day="2026-12-10", steps_json=sent_legs, strength_id=(sent := new_id())),
         strength_workout_row(user_id, plan_id, day="2026-12-13", steps_json="legs upcoming"),
         *strength_push_rows(user_id, sent, "2026-12-10"),
         ("UPDATE workouts SET strength_goal = 'running' WHERE type = 'strength' AND steps_json IS NOT NULL", ()),
@@ -677,9 +694,10 @@ def test_changing_only_the_strength_goal_keeps_every_strength_day_and_rewrites_o
                      (plan_id,))
     back = strength_schedule.change_strength_goal(database, user_id, "running", MONDAY_10AM, limits_exempt=False)
 
-    assert (back["changed"], back["fillNeeded"]) == (True, False)
-    assert len(usage_kinds(database, user_id)) == 1
-    copied = {"2026-12-09": ("upper today", "running"), "2026-12-13": ("legs sent", "running")}
+    assert (back["changed"], back["fillNeeded"]) == (True, not legs_copied)
+    assert len(usage_kinds(database, user_id)) == (1 if legs_copied else 2)
+    copied = {"2026-12-09": ("upper today", "running"),
+              "2026-12-13": (sent_legs, "running") if legs_copied else ("legs tone", "tone")}
     assert _strength(database, plan_id) == [
         {**row, "steps_json": copied[row["scheduled_date"]][0], "strength_goal": copied[row["scheduled_date"]][1]}
         if row["scheduled_date"] in copied and row["status"] == "planned" else row for row in before]

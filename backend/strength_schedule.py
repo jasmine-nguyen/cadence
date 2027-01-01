@@ -19,10 +19,10 @@ from backend.db import Database, TursoSqlError
 from backend.plan_overview import PlanChangeError, busy_plan_refusal, plan_last_day, read_plan_state
 from backend.plan_pause import BUILD_ALLOWANCE, earliest_change_day
 from backend.planned_workouts import RUNS_TABLE, fail_batch_unless_exists, plan_week_start
-from backend.plan_validation import is_light_leg_workout, run_allowed_beside_leg_day
+from backend.plan_validation import run_allowed_beside_leg_day
 from backend.strength_days import (
-    STRENGTH_SQL, STRENGTH_TITLES, beside_leg_refused_sql, copy_workouts_statement, needs_workout_where,
-    newest_focus_workout_sql, strength_day_insert,
+    STRENGTH_SQL, STRENGTH_TITLES, beside_leg_refused_sql, copy_workouts_statement, light_legs_id,
+    light_legs_source_id, needs_workout_where, newest_legs_sql, strength_day_insert,
 )
 from backend.user_time_zone import utc_stamp
 from backend.weekly_split import (
@@ -126,23 +126,24 @@ def _strength_insert(user_id: str, plan_id: str, day: str, focus: str, created_a
 
 
 def _read_runs_and_strength_days(database: Database, user_id: str, plan_id: str, reach_from: str, strength_from: str,
-                                 reach_to: str) -> tuple[dict[date, str | None], list[dict], str | None]:
+                                 reach_to: str, session_minutes: int | None = None, strength_goal: str | None = None,
+                                 ) -> tuple[dict[date, str | None], list[dict], str | None]:
     """In one call: the days with a run (hers or the plan's) from reach_from to reach_to with its session type (one
     a leg day may not sit beside wins a day with two), the plan's live (not replaced) strength days {id,
-    scheduled_date, focus, status} from strength_from to reach_to, by date, and the id of the plan's newest live leg
-    workout at its length and goal when it is light (else None)."""
-    legs_copy_id, legs_copy_steps = (newest_focus_workout_sql("?", "'legs'", column) for column in ("id", "steps_json"))
+    scheduled_date, focus, status} from strength_from to reach_to, by date, and the plan's light leg workout for
+    `session_minutes` and `strength_goal` (None: the plan's own; `light_legs_id`)."""
+    legs_sql, legs_args = newest_legs_sql(plan_id, session_minutes, strength_goal)
     rows = database.execute(
         "SELECT 'run' AS kind, NULL AS id, scheduled_date, session_type AS focus, NULL AS status, NULL AS created_at,"
-        " NULL AS steps_json"
+        " NULL AS legs_id, NULL AS legs_steps"
         f" FROM {RUNS_TABLE} WHERE user_id = ? AND (plan_id = ? OR plan_id IS NULL)"
         f" AND status IN ({', '.join('?' * len(_RUN_STATUSES))}) AND scheduled_date BETWEEN ? AND ?"
-        " UNION ALL SELECT 'strength', id, scheduled_date, session_type, status, created_at, NULL FROM workouts"
+        " UNION ALL SELECT 'strength', id, scheduled_date, session_type, status, created_at, NULL, NULL FROM workouts"
         f" WHERE {STRENGTH_SQL} AND user_id = ? AND plan_id = ? AND status != 'replaced' AND scheduled_date BETWEEN ? AND ?"
-        f" UNION ALL SELECT 'leg_copy', {legs_copy_id}, NULL, NULL, NULL, NULL, {legs_copy_steps}"
+        f" UNION ALL SELECT 'legs', NULL, NULL, NULL, NULL, NULL, {legs_sql}"
         " ORDER BY scheduled_date, created_at, id",
         (user_id, plan_id, *_RUN_STATUSES, reach_from, reach_to, user_id, plan_id, strength_from, reach_to,
-         plan_id, plan_id))
+         *legs_args))
     runs = {}
     for row in rows:
         day = row["kind"] == "run" and date.fromisoformat(row["scheduled_date"])
@@ -150,9 +151,8 @@ def _read_runs_and_strength_days(database: Database, user_id: str, plan_id: str,
             runs[day] = row["focus"]
     strength = [{key: row[key] for key in ("id", "scheduled_date", "focus", "status")}
                 for row in rows if row["kind"] == "strength"]
-    [copy] = [row for row in rows if row["kind"] == "leg_copy"]
-    light = copy["id"] is not None and is_light_leg_workout(copy["steps_json"])
-    return runs, strength, copy["id"] if light else None
+    [legs] = [row for row in rows if row["kind"] == "legs"]
+    return runs, strength, light_legs_id(legs)
 
 
 def added_weeks_strength_statements(database: Database, user_id: str, plan: dict, first_added_day: date,
@@ -185,13 +185,14 @@ def _first_change_day(plan: dict, now: datetime) -> date:
 
 
 def _save_and_claim_fill(database: Database, user_id: str, plan_id: str, statements: list, first_day: date,
-                         now: datetime, limits_exempt: bool) -> tuple[bool, str]:
+                         now: datetime, limits_exempt: bool, legs_source_id: str | None) -> tuple[bool, str]:
     """Save `statements` with, after them, every day that needs a workout copying one of the plan's length and goal
     when there is one (switching back to a length or goal needs no coach call), in one transaction (a failure saves
     nothing). Then whether any planned day of the plan (past ones too) still has no exercises, or an unsent one from
     first_day on was written for another length or goal: only then is a `strength_fill` place claimed, as only those
-    start the fill job. Returns (whether the job is needed, the claim's id)."""
-    statements = [*statements, copy_workouts_statement(plan_id, first_day.isoformat())]
+    start the fill job. A leg day copies only `legs_source_id` (`light_legs_source_id`). Returns (whether the job is
+    needed, the claim's id)."""
+    statements = [*statements, copy_workouts_statement(plan_id, first_day.isoformat(), legs_source_id)]
     needs_sql, needs_args = needs_workout_where(plan_id, first_day.isoformat())
     needed_sql = f"EXISTS (SELECT 1 FROM workouts WHERE {needs_sql})"
     claim_id = str(uuid.uuid4())
@@ -213,7 +214,8 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, n
     `plan_building`, `check_in_running`, `pace_change_running`, or `plan_changed` (a run landed on a new day meanwhile).
     The app sets a goal here only with the plan's first strength days; a later one goes through `change_strength_goal`.
     New days copy the plan's newest live workout of their focus at the plan's (new) length and goal. Three database calls:
-    the plan with her time zone and its refusals, its runs and strength days, and the save (which also reads
+    the plan with her time zone and its refusals, its runs, strength days and light leg workout, and the save (which
+    also reads
     `fillNeeded`). Returns {planId, added, removed, weeksShort, firstDay, fillNeeded, sessionMinutes, lengthChanged}:
     `fillNeeded` while any planned day still has no exercises (a focus the plan has none for), or a day from firstDay
     on not yet sent to the GM2 holds a workout for another length or goal (it keeps it until
@@ -245,11 +247,10 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, n
     # Strength days from first_day's whole week (the days she already has count), plus the day before (a leg day).
     first_week = plan_week_start(start, first_day)
     strength_from = first_week - timedelta(days=1)
-    runs, strength_rows, leg_copy_id = _read_runs_and_strength_days(database, user_id, plan["id"], reach_from,
-                                                                    strength_from.isoformat(), reach_to)
     saved_minutes = plan["strength_session_minutes"] if session_minutes is None else session_minutes
-    if saved_minutes != plan["strength_session_minutes"] or strength_goal not in (None, plan["strength_goal"]):
-        leg_copy_id = None  # the light leg workout read was written for the old length or goal
+    # With the light leg workout for the length and goal the plan has once saved.
+    runs, strength_rows, leg_copy_id = _read_runs_and_strength_days(
+        database, user_id, plan["id"], reach_from, strength_from.isoformat(), reach_to, saved_minutes, strength_goal)
     # A mid-week start's short week 1 holds only its share, as the new plan's checks held it (a Monday start: all).
     week_caps = {start: first_week_split(WeeklySplit(plan["days_per_week"], strength_days), first_plan_day).strength_days}
     change = plan_strength_change(first_week, strength_days, first_day, last_day, runs, strength_rows, week_caps,
@@ -267,7 +268,7 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, n
                    for item in change["inserts"]]
     try:
         fill_needed, claim_id = _save_and_claim_fill(database, user_id, plan["id"], statements, first_day, now,
-                                                     limits_exempt)
+                                                     limits_exempt, leg_copy_id)
     except (sqlite3.IntegrityError, TursoSqlError):
         raise StrengthDaysError("plan_changed") from None
     return {"planId": plan["id"], "added": len(change["inserts"]), "removed": len(change["replaced_ids"]),
@@ -304,8 +305,9 @@ def change_strength_goal(database: Database, user_id: str, strength_goal: str, n
                                  (plan["id"],)),
     ]
     try:
-        fill_needed, claim_id = _save_and_claim_fill(database, user_id, plan["id"], statements, first_day, now,
-                                                     limits_exempt)
+        fill_needed, claim_id = _save_and_claim_fill(
+            database, user_id, plan["id"], statements, first_day, now, limits_exempt,
+            light_legs_source_id(database, plan["id"], plan["strength_session_minutes"], strength_goal))
     except (sqlite3.IntegrityError, TursoSqlError):
         raise StrengthDaysError("no_active_plan") from None
     return {**reply, "changed": True, "fillNeeded": fill_needed, "claimId": claim_id}

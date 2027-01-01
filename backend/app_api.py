@@ -376,8 +376,9 @@ def post_plan_pause(database: Database, request: Request) -> Response:
 def post_plan_resume(database: Database, request: Request) -> Response:
     """Resume the paused plan from tomorrow (the day after from 22:00 Melbourne).
 
-    Replies with `resumedFrom` (the first day back), `today` and `firstPlanDay` (the plan's first day); the app
-    reloads the plan itself.
+    Replies with `resumedFrom` (the first day back), `today` and `firstPlanDay` (the plan's first day), plus
+    `legDays` ({madeUpperCore, removed, alreadySent}: ISO dates) when a moved run changed a leg day; the app reloads
+    the plan itself.
     """
     user_id = request.user_id
     today = _user_today(database, user_id)
@@ -386,8 +387,13 @@ def post_plan_resume(database: Database, request: Request) -> Response:
         summary = resume_plan(database, user_id, today, first_day)
     except PlanPauseError:
         return Response(409, {"error": "can't resume"})
-    return Response(200, {"status": "active", "resumedFrom": summary.first_day, "today": today.isoformat(),
-                          "firstPlanDay": summary.plan_start})
+    reply = {"status": "active", "resumedFrom": summary.first_day, "today": today.isoformat(),
+             "firstPlanDay": summary.plan_start}
+    leg_days = {"madeUpperCore": list(summary.legs_to_upper_core), "removed": list(summary.legs_removed),
+                "alreadySent": list(summary.legs_sent_kept)}
+    if any(leg_days.values()):  # only when a moved run changed one, so the app's message can name them
+        reply["legDays"] = leg_days
+    return Response(200, reply)
 
 
 def _start_worker(database: Database, start: Callable[[str], None], table: str, job_id: str,

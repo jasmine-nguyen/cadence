@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 
 from backend.db import Database
-from backend.plan_validation import RULE_REACH_DAYS, check_reschedule, strength_item_light
+from backend.plan_validation import RULE_REACH_DAYS, check_reschedule, leg_days_breaking_rule, strength_item_light
 from backend.planned_workouts import plan_week, plan_week_start, read_held_workouts
 from backend.strength_days import read_strength_days
 from backend.weekly_split import WeeklySplit, first_week_split
@@ -38,21 +38,28 @@ class WeekRules:
         new day) and adding each `(row, day)` in `added` (a row with `session_type` and `title`, or a strength row
         with `type` 'strength': e.g. a missed or skipped session the nightly check moves, as the held runs and strength
         items leave out missed and skipped rows), or None."""
-        def item(row: dict, day: date) -> dict:
-            strength = row.get("type") == "strength"
-            found = {"date": day.isoformat(), "week": plan_week(self.start, day),
-                     "session_type": "strength" if strength else row["session_type"], "title": row["title"] or ""}
-            if strength:  # a row without its workout read counts as a full-size leg day (cautious)
-                found["light"] = "steps_json" in row and strength_item_light(found["title"], row["steps_json"])
-            return found
-
-        def items(moved: dict[str, date]) -> list[dict]:
-            return [item(row, moved.get(row["id"], date.fromisoformat(row["scheduled_date"])))
-                    for row in self.held + self.strength]
-
-        after = items(moves) + [item(row, day) for row, day in added]
-        broken = check_reschedule(items({}), after, self.split, self.week1_split)
+        after = self._items(moves) + [self._item(row, day) for row, day in added]
+        broken = check_reschedule(self._items({}), after, self.split, self.week1_split)
         return broken[0][0] if broken else None
+
+    def leg_day_broken_by_adding(self, row: dict, day: date) -> bool:
+        """Whether adding `row` (a run she adds outside the plan, with `session_type` and `title`) on `day` newly breaks
+        the leg-day rule (`plan_validation.leg_days_breaking_rule`) for a strength day read. Only that rule: an added
+        run sits outside the plan's split."""
+        before = self._items({})
+        return bool(leg_days_breaking_rule(before + [self._item(row, day)]) - leg_days_breaking_rule(before))
+
+    def _item(self, row: dict, day: date) -> dict:
+        strength = row.get("type") == "strength"
+        found = {"date": day.isoformat(), "week": plan_week(self.start, day),
+                 "session_type": "strength" if strength else row["session_type"], "title": row["title"] or ""}
+        if strength:  # a row without its workout read counts as a full-size leg day (cautious)
+            found["light"] = "steps_json" in row and strength_item_light(found["title"], row["steps_json"])
+        return found
+
+    def _items(self, moved: dict[str, date]) -> list[dict]:
+        return [self._item(row, moved.get(row["id"], date.fromisoformat(row["scheduled_date"])))
+                for row in self.held + self.strength]
 
     def seen_strength(self) -> list[dict]:
         """The strength days read, as the `{date, title}` items `strength_clash_guard` leaves out."""
