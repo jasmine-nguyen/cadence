@@ -187,7 +187,7 @@ def read_her_strength_day(database: Database, user_id: str, strength_id: str) ->
     """Her live (not replaced) strength day with its plan's id, status, weeks and pause day, or None."""
     rows = database.execute(
         "SELECT s.id, s.plan_id, s.scheduled_date, s.title, s.why_today, s.steps_json, s.planned_duration_seconds,"
-        " s.status, p.status AS plan_status, p.start_date, p.weeks_total, p.paused_on"
+        " s.status, s.strength_progress_json, p.status AS plan_status, p.start_date, p.weeks_total, p.paused_on"
         " FROM workouts s JOIN plans p ON p.id = s.plan_id"
         f" WHERE s.id = ? AND s.user_id = ? AND {strength_sql('s')} AND s.status != 'replaced'",
         (strength_id, user_id))

@@ -60,7 +60,13 @@ export interface StrengthView extends WorkoutHeader {
   /** "What you lifted" once the GM2's results are in, else "Exercises" (the plan). */
   exercisesHeading: string;
   /** `exerciseId` on a done exercise only: it opens that exercise's page. */
-  exercises: { title: string; exerciseId?: number; sets: { load: string; rest: string | null }[] }[];
+  /** `note`: why a planned exercise's weight or reps changed since last time. */
+  exercises: {
+    title: string;
+    exerciseId?: number;
+    sets: { load: string; rest: string | null }[];
+    note?: string;
+  }[];
   canSkip: boolean;
   canMarkDone: boolean;
 }
@@ -96,7 +102,11 @@ export function strengthViewFromReply(reply: StrengthDetailReply): StrengthView 
           exerciseId: exercise.id,
           sets: doneSetLines(exercise.sets),
         }))
-      : reply.exercises.map((exercise) => ({ title: exercise.title, sets: setLines(exercise) })),
+      : reply.exercises.map((exercise) => ({
+          title: exercise.title,
+          sets: setLines(exercise),
+          note: reply.progress?.[String(exercise.id)],
+        })),
     canSkip: reply.canSkip,
     canMarkDone: reply.canMarkDone,
   };

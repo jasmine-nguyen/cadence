@@ -294,3 +294,35 @@ def apply_strength_progression(database: Database, user_id: str, today: date | s
     if statements:
         database.batch(statements)
     return [f"strength: next weights set on {len(statements)} day(s)"]
+
+
+_LINES = {  # why an upcoming exercise's weight or reps changed; first_time, unreadable and new_reps say nothing
+    STEP_WEIGHT: "Up to {kg} kg: you hit every rep last time.",
+    STEP_REPS: "Up to {reps} reps: you hit every rep last time.",
+    RAISED: "{kg} kg: where you finished last time.",
+    RAISED_MISSED: "{kg} kg: where you finished last time.",
+    LOWERED: "{kg} kg: the weight you dropped to last time.",
+    HELD_MISSED: "Same again: a few reps short last time.",
+    DOWN: "Down to {kg} kg: reps were short twice in a row.",
+    HELD_EASY: "Same weight: an easier few days.",
+    AFTER_BREAK: "Down to {kg} kg: easing back in after a break.",
+}
+
+
+def progress_lines(progress_json: str | None) -> dict[str, str]:
+    """Exercise id → the strength page's line on why its weight or reps changed, from a day's saved
+    `strength_progress_json` (missing or unreadable: none)."""
+    progress = _json(progress_json)
+    exercises = progress.get("exercises") if isinstance(progress, dict) else None
+    if not isinstance(exercises, dict):
+        return {}
+    lines = {}
+    for exercise_id, entry in exercises.items():
+        line = _LINES.get(entry.get("reason")) if isinstance(entry, dict) else None
+        if line is None:
+            continue
+        weight, reps = entry.get("weightKg"), entry.get("reps")
+        if ("{kg}" in line and not isinstance(weight, (int, float))) or ("{reps}" in line and not isinstance(reps, int)):
+            continue
+        lines[exercise_id] = line.format(kg=_kg(weight) if "{kg}" in line else None, reps=reps)
+    return lines

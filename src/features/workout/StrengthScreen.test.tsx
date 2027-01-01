@@ -72,6 +72,22 @@ describe('the strength page', () => {
     ]) expect(text).toContain(line);
   });
 
+  it("an upcoming day says under an exercise why its weight changed, and the others say nothing", async () => {
+    const reply = {
+      ...legDay({ status: 'upcoming', canMarkDone: false }),
+      progress: { '202': 'Up to 5.5 kg: you hit every rep last time.' },
+    } as StrengthDetailReply;
+    const text = labels(await renderPage(reply));
+    const line = 'Up to 5.5 kg: you hit every rep last time.';
+    expect(text).toContain(line);
+    expect(text.indexOf(line)).toBeGreaterThan(text.indexOf('Barbell Back Squat')); // under its own exercise
+    // Once, like an exercise's title (textIn lists each text once per render layer): not under Jumping Jack too.
+    expect(text.split(line)).toHaveLength(text.split('Barbell Back Squat').length);
+
+    const plain = labels(await renderPage(legDay({ status: 'upcoming', canMarkDone: false })));
+    expect(plain).not.toContain('last time');
+  });
+
   it('a done day shows what she lifted against the target, with the length and volume', async () => {
     const results: StrengthDetailReply['results'] = {
       minutes: 32,
