@@ -271,18 +271,21 @@ session of the same exercise id. Plain code, no Claude; the numbers are in the c
 
 - **Step** (`STEP_KG`): 0.5 kg on handles and the rope, 1 kg on the barbell. `running` steps the weight; `tone` adds
   one rep a set up to 15 (`TONE_TOP_REPS`), then steps the weight with reps back to 10. Tone reps carry on from last
-  time's planned reps. A tone rep rise that makes the session longer than her length (`estimate_strength_seconds`)
+  time's planned reps only when that workout was written for the same goal and length; after a goal or length change
+  the new workout's reps stand and the weight doesn't step up (`new_reps`). A tone rep rise that makes the session longer than her length (`estimate_strength_seconds`)
   becomes a weight step with reps unchanged, the last exercise first, until it fits.
 - **Hit**: every counted set reached its target and no fewer sets were done than planned. A 0-rep set is a miss;
   reps not counted (NULL) never are. The weight she finished on is her last set with reps done (a skipped set can be
-  saved at weight 0).
+  saved at weight 0). Within half a step of the planned weight it counts as the planned weight (the machine's unit
+  rounding); further off it's her own change, kept exactly as read (never put onto Cadence's step grid).
 - **Held**: a day on or before the last day of any of tonight's recovery, cycle or pain windows
   (`plan_easing.ease_windows`) gets no step up (`held_easy`). It's saved as `held` in `workouts.strength_progress_json`
   (migration 0046), and a miss on a held day never counts towards two in a row. A missing or unreadable value, as on
-  days from before this, counts as not held.
+  days from before this, counts as not held. `held` is saved even on a day with no exercise done before, so an eased
+  first session's miss never counts.
 - **Break**: judged once per focus, from her last saved session (any exercise) to that focus's earliest upcoming
   unsent day: 14 days or more (`BREAK_DAYS`) starts every day of that focus a step lower (`after_break`).
-- **Limits**: on the step grid (rounded down), at least one step, at most what she has lifted (with reps done) plus
+- **Limits**: at least one step, at most what she has lifted (with reps done) plus
   one step, and never above `SAFETY_MAX_KG` (barbell 40, two handles 25, one handle 15, rope 25 kg). The cap is the
   only sanity limit: a reading above it changes nothing (`unreadable`). The coach gets the same limit per exercise
   (`exercise_ceilings_kg`) and `check_strength_workout` holds it to it, so a rewrite never drops back to

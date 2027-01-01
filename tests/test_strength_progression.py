@@ -4,12 +4,13 @@ import json
 
 import pytest
 
-from backend.strength_progression import apply_strength_progression, next_exercise
+from backend.strength_progression import apply_strength_progression, exercise_ceilings_kg, next_exercise
 from tests.support.core_rows import (
     feedback_row, seed_user_with_plan, strength_push_rows, strength_workout_row, workout_row,
 )
 from tests.support.strength_replies import sample_strength_workout, save_shortlist_and_strength_day
-from tests.support.strength_sets import save_sets
+from tests.support.health_summaries import LUTEAL_CYCLE, POOR_RECOVERY
+from tests.support.strength_sets import save_sets, save_session
 
 
 def _rope(weight=5, reps=10, sets=3):
@@ -18,10 +19,10 @@ def _rope(weight=5, reps=10, sets=3):
             "sets": [{"reps": reps, "weight": weight, "mode": 1, "rest": 60} for _ in range(sets)]}
 
 
-def _session(day, done, planned_weight=5, planned_reps=10, held=False, planned_sets=None):
+def _session(day, done, planned_weight=5, planned_reps=10, held=False, planned_sets=None, goal="running"):
     """One past session of the rope exercise: `done` is (reps_done, weight_kg) a set, planned at `planned_weight`
-    (`planned_sets` of them, default one a set done)."""
-    return {"date": day, "held": held,
+    (`planned_sets` of them, default one a set done), in a workout written for `goal`."""
+    return {"date": day, "held": held, "goal": goal,
             "planned_sets": _rope(planned_weight, planned_reps, planned_sets or len(done))["sets"],
             "sets": [{"target_reps": planned_reps, "reps_done": reps, "weight_kg": weight} for reps, weight in done]}
 
@@ -50,16 +51,21 @@ MISSED = [(10, 5), (8, 5), (6, 5)]
     ("running", 10, [_session("2026-12-30", HIT)], False, True, 4.5, 10, "after_break"),
     # A reading above the rope's 25 kg cap changes nothing.
     ("running", 10, [_session("2026-12-30", [(10, 30), (10, 30), (10, 30)])], False, False, 5, 10, "unreadable"),
-    ("tone", 12, [_session("2026-12-30", [(12, 5)] * 3, planned_reps=12)], False, False, 5, 13, "step_reps"),
-    ("tone", 15, [_session("2026-12-30", [(15, 5)] * 3, planned_reps=15)], False, False, 5.5, 10, "step_weight"),
+    ("tone", 12, [_session("2026-12-30", [(12, 5)] * 3, planned_reps=12, goal="tone")], False, False, 5, 13, "step_reps"),
+    ("tone", 15, [_session("2026-12-30", [(15, 5)] * 3, planned_reps=15, goal="tone")], False, False, 5.5, 10, "step_weight"),
     # A coach workout past the top: heavier and back to 10, never more reps.
-    ("tone", 20, [_session("2026-12-30", [(20, 5)] * 3, planned_reps=20)], False, False, 5.5, 10, "step_weight"),
+    ("tone", 20, [_session("2026-12-30", [(20, 5)] * 3, planned_reps=20, goal="tone")], False, False, 5.5, 10, "step_weight"),
     # Fewer sets done than planned is a miss.
     ("running", 10, [_session("2026-12-30", [(10, 5), (10, 5)], planned_sets=3)], False, False, 5, 10,
      "held_missed"),
     # Never above the rope's 25 kg cap, and never under one step.
     ("running", 10, [_session("2026-12-30", [(10, 25)] * 3, planned_weight=25)], False, False, 25, 10, "step_weight"),
     ("running", 10, [_session("2026-12-30", [(10, 0.3)] * 3)], False, False, 0.5, 10, "lowered"),
+    # A read within half a step of the planned weight (the machine's unit rounding) is the planned weight.
+    ("running", 10, [_session("2026-12-30", [(10, 4.9)] * 3)], False, False, 5.5, 10, "step_weight"),
+    # Tone after a switch from a running workout (3 × 8): the upcoming tone workout's 12 reps stand, no step up.
+    ("tone", 12, [_session("2026-12-30", [(8, 5)] * 3, planned_reps=8)], False, False,
+     5, 12, "new_reps"),
 ])
 def test_next_session_follows_what_she_lifted_last_time(goal, planned_reps, history, held, after_break,
                                                         weight, reps, reason):
@@ -188,3 +194,114 @@ def test_a_tone_rep_rise_that_no_longer_fits_the_session_steps_the_weight_instea
     apply_strength_progression(database, user_id, "2026-12-31")
 
     assert (_sets_of(database, "next", 202), _sets_of(database, "next", 203)) == ({(8, 11)}, {(3.5, 10)})
+
+
+def _barbell(weight=10, reps=10):
+    return {"id": 202, "title": "Barbell Back Squat",
+            "sets": [{"reps": reps, "weight": weight, "mode": 1, "rest": 90} for _ in range(3)]}
+
+
+def test_a_half_kilo_raise_on_the_barbell_is_where_she_starts_next_time():  # [A2]
+    """She raised the barbell from 10 to 12.5 kg herself and hit every rep: the next session starts at 12.5 kg, so she
+    never has to raise it again (the card's goal). Cadence's own step is 1 kg; her raise needn't be on that grid."""
+    last = {"date": "2026-12-30", "held": False, "planned_sets": _barbell()["sets"],
+            "sets": [{"target_reps": 10, "reps_done": 10, "weight_kg": 12.5}] * 3}
+
+    sets, reason = next_exercise([last], _barbell(), "barbell", "running", False, False)
+
+    assert (reason, {s["weight"] for s in sets}) == ("raised", {12.5})
+
+
+def test_after_switching_to_tone_the_coach_workouts_reps_are_not_dropped_to_last_running_sessions():  # [A3]
+    """Her last squat session was a running-goal 6-rep workout, all hit. She switched to tone, and the coach rewrote the
+    upcoming day at 12 reps: progression must not pull it back to 7 reps (last time's plus one)."""
+    last = {"date": "2026-12-30", "held": False, "planned_sets": _barbell(reps=6)["sets"],
+            "sets": [{"target_reps": 6, "reps_done": 6, "weight_kg": 10}] * 3}
+
+    sets, _ = next_exercise([last], _barbell(weight=8, reps=12), "barbell", "tone", False, False)
+
+    assert min(s["reps"] for s in sets) >= 12
+
+
+@pytest.mark.parametrize("summary_reader, summary", [
+    ("summarise_recovery", POOR_RECOVERY),
+    ("summarise_cycle", LUTEAL_CYCLE),
+])
+def test_poor_recovery_or_her_cycles_easy_days_hold_the_next_weights(backend_db, monkeypatch, summary_reader,
+                                                                     summary):  # [A1]
+    """Every squat rep hit at 8 kg, but tonight she's in poor recovery or her cycle's easy window (3 days): the day
+    inside it stays at 8 kg and is saved held; the day after the window still steps up."""
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(database)
+    save_shortlist_and_strength_day(database, user_id, plan_id, "2027-01-02", strength_id="soon",
+                                    steps_json=json.dumps(_legs()))
+    database.execute(*strength_workout_row(user_id, plan_id, day="2027-01-06", strength_id="later",
+                                           steps_json=json.dumps(_legs())))
+    _hit_every_rep(database, user_id, plan_id, "2026-12-28", _legs())
+    monkeypatch.setattr(f"backend.strength_progression.{summary_reader}", lambda *args, **kwargs: summary)
+
+    apply_strength_progression(database, user_id, "2026-12-31")
+
+    assert (_sets_of(database, "soon", 202), _sets_of(database, "later", 202)) == ({(8, 10)}, {(9, 10)})
+    [soon] = database.execute("SELECT strength_progress_json FROM workouts WHERE id = 'soon'")
+    assert json.loads(soon["strength_progress_json"])["held"] is True
+
+
+@pytest.mark.parametrize("day, status, plan_status", [
+    ("2026-12-31", "planned", "active"),  # today's
+    ("2027-01-02", "skipped", "active"),
+    ("2027-01-02", "planned", "paused"),
+])
+def test_todays_skipped_and_paused_plans_strength_days_keep_their_weights(backend_db, day, status,
+                                                                         plan_status):  # [A6]
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(database, status=plan_status)
+    save_shortlist_and_strength_day(database, user_id, plan_id, day, strength_id="kept", status=status,
+                                    steps_json=json.dumps(_legs()))
+    _hit_every_rep(database, user_id, plan_id, "2026-12-28", _legs())
+
+    apply_strength_progression(database, user_id, "2026-12-31")
+
+    assert _sets_of(database, "kept", 202) == {(8, 10)}
+
+
+def test_a_reading_above_the_cap_or_a_set_with_no_reps_never_raises_the_coachs_ceiling(backend_db):  # [A13]
+    """Squats done at 8 kg, plus a 60 kg barbell reading (over the 40 kg cap) and a 20 kg set with 0 reps: the coach may
+    plan the squat at 9 kg at most. A deadlift known only from a bad reading gets no ceiling of its own."""
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(database)
+    save_shortlist_and_strength_day(database, user_id, plan_id, "2027-01-02")
+    save_session(database, user_id, plan_id, "2026-12-30", [
+        (0, 0, 202, "Barbell Back Squat", 10, 10, 8, 80),
+        (0, 1, 202, "Barbell Back Squat", 10, 10, 60, 600),
+        (0, 2, 202, "Barbell Back Squat", 10, 0, 20, 0),
+        (1, 0, 203, "Single-Arm Romanian Deadlift", 10, 10, 90, 900),
+    ])
+
+    assert exercise_ceilings_kg(database, user_id) == {202: 9}
+
+
+def test_an_eased_first_session_missed_never_counts_towards_two_misses_in_a_row(backend_db, monkeypatch):  # [A7]
+    """Her very first leg day fell in poor recovery and she missed reps; the next (not eased) she missed too. That's one
+    counted miss, so the squat stays at 8 kg rather than dropping a step."""
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(database)
+    save_shortlist_and_strength_day(database, user_id, plan_id, "2027-01-02", strength_id="first",
+                                    steps_json=json.dumps(_legs()))
+    database.execute(*strength_workout_row(user_id, plan_id, day="2027-01-06", strength_id="second",
+                                           steps_json=json.dumps(_legs())))
+    database.execute(*strength_workout_row(user_id, plan_id, day="2027-01-10", strength_id="third",
+                                           steps_json=json.dumps(_legs())))
+    short = [(1, i, 202, "Barbell Back Squat", 10, 6, 8, 48) for i in range(3)]
+    with monkeypatch.context() as patch:  # the night before her first leg day: poor recovery
+        patch.setattr("backend.strength_progression.summarise_recovery", lambda *args, **kwargs: POOR_RECOVERY)
+        apply_strength_progression(database, user_id, "2027-01-01")
+    database.execute("UPDATE workouts SET status = 'completed' WHERE id = 'first'")
+    save_sets(database, user_id, "first", "2027-01-02", short)
+    apply_strength_progression(database, user_id, "2027-01-05")
+    database.execute("UPDATE workouts SET status = 'completed' WHERE id = 'second'")
+    save_sets(database, user_id, "second", "2027-01-06", short)
+
+    apply_strength_progression(database, user_id, "2027-01-09")
+
+    assert _sets_of(database, "third", 202) == {(8, 10)}
