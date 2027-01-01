@@ -24,7 +24,6 @@ from backend.planned_workouts import (
     planned_minutes,
     reply_status,
 )
-from backend.strength_results import read_strength_results
 from backend.strength_days import (
     can_mark_strength_done,
     mark_strength_done,
@@ -32,6 +31,7 @@ from backend.strength_days import (
     skip_strength_day,
     strength_reply,
 )
+from backend.strength_results import read_strength_results
 
 _WORKOUT_SQL = (
     "SELECT w.id, w.plan_id, w.type, w.title, w.scheduled_date, w.session_type, w.status, w.skip_reason,"

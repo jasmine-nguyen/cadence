@@ -26,7 +26,13 @@ TODAY = date(2026, 12, 5)
 DAY = "2026-12-04"  # yesterday's leg day, sent to the GM2 the night before
 TRAINING_ID = 7001
 TOKEN = "session-token-1"
-DETAIL_PATH = f"app/trainingInfo/cttTrainingInfoDetail/{TRAINING_ID}"
+
+
+def _detail_of(training_id):
+    return f"app/trainingInfo/cttTrainingInfoDetail/{training_id}"
+
+
+DETAIL_PATH = _detail_of(TRAINING_ID)
 
 
 def _set(target, done, weights, capacity):
@@ -47,6 +53,7 @@ SESSION_DETAIL = [
      "finishedReps": [_set(10, 10, [3] * 10, 30), _set(10, 0, [], 0)]},
     "not an exercise",
 ]
+DETAIL_REPLY = {"code": 0, "data": SESSION_DETAIL}
 WHAT_SHE_LIFTED = {
     "minutes": 32,
     "volumeKg": 196,
@@ -75,22 +82,27 @@ def _a_sent_leg_day(database, monkeypatch, tmp_path, day=DAY):
     return user_id
 
 
+def _session_row(training_id, title, seconds, volume=0):
+    """One of `speediance-cli workouts --json`'s rows; its date is the machine's UTC one, a day behind."""
+    return {"training_id": training_id, "title": title, "date": "2026-12-03", "duration_secs": seconds,
+            "volume": volume, "kind": "program"}
+
+
 def _sessions(title):
-    """`speediance-cli workouts --json`'s rows: a walk and her session called `title`."""
-    return json.dumps([
-        {"training_id": 7000, "title": "Morning walk", "date": "2026-12-03", "duration_secs": 900, "volume": 0,
-         "kind": "program"},
-        {"training_id": TRAINING_ID, "title": title, "date": "2026-12-03", "duration_secs": 1920,
-         "volume": 196, "kind": "program"},
-    ], ensure_ascii=False)
+    """The tool's rows: a walk and her session called `title`."""
+    return [_session_row(7000, "Morning walk", 900), _session_row(TRAINING_ID, title, 1920, volume=196)]
+
+
+def _machine_listing(*rows):
+    return FakeSpeedianceCli(stdout=json.dumps(rows, ensure_ascii=False))
 
 
 def _machine(title=f"Cadence · {DAY} · Legs"):
-    return FakeSpeedianceCli(stdout=_sessions(title))
+    return _machine_listing(*_sessions(title))
 
 
 def _api(detail=None):
-    return FakeSpeedianceApi({DETAIL_PATH: detail or {"code": 0, "data": SESSION_DETAIL}})
+    return FakeSpeedianceApi({DETAIL_PATH: detail or DETAIL_REPLY})
 
 
 @pytest.mark.parametrize("status", ["planned", "completed"], ids=["still planned", "marked done by hand"])
@@ -151,7 +163,8 @@ def test_only_a_session_with_the_exact_sent_name_is_read(backend_db, monkeypatch
 
 def _run_command(monkeypatch, tmp_path, database, title, argv):
     """`python -m backend.strength_results` on TODAY, the tool listing her session called `title`; the exit code."""
-    install_fake_tool(monkeypatch, tmp_path, script=f"cat <<'EOF'\n{_sessions(title)}\nEOF\n")
+    listing = json.dumps(_sessions(title), ensure_ascii=False)
+    install_fake_tool(monkeypatch, tmp_path, script=f"cat <<'EOF'\n{listing}\nEOF\n")
     monkeypatch.setattr(speediance_api, "NO_REDIRECT_OPENER", _api())
     monkeypatch.setattr(strength_results, "local_today", lambda *_: TODAY)
     monkeypatch.setattr(strength_results, "get_secrets", dict)
@@ -236,15 +249,6 @@ def test_a_failed_session_list_is_one_line_and_saves_nothing(backend_db, monkeyp
     assert (api.requests, read_strength_results(database, "day")) == ([], None)
 
 
-def _detail_of(training_id):
-    return f"app/trainingInfo/cttTrainingInfoDetail/{training_id}"
-
-
-def _session_row(training_id, title, seconds):
-    return {"training_id": training_id, "title": title, "date": DAY, "duration_secs": seconds, "volume": 0,
-            "kind": "program"}
-
-
 def _requested(api):
     return [urllib.parse.urlsplit(request.full_url).path.rsplit("/", 1)[1] for request in api.requests]
 
@@ -255,9 +259,8 @@ def test_the_longest_session_with_the_newest_sent_name_is_read(backend_db, monke
     database = backend_db[0]
     user_id = _a_sent_leg_day(database, monkeypatch, tmp_path)
     v1 = f"Cadence · {DAY} · Legs"
-    machine = FakeSpeedianceCli(stdout=json.dumps([_session_row(7001, v1, 300), _session_row(7002, v1, 1920)],
-                                                  ensure_ascii=False))
-    api = FakeSpeedianceApi({_detail_of(7002): {"code": 0, "data": SESSION_DETAIL}})
+    machine = _machine_listing(_session_row(7001, v1, 300), _session_row(7002, v1, 1920))
+    api = FakeSpeedianceApi({_detail_of(7002): DETAIL_REPLY})
     assert save_strength_results(database, SPEEDIANCE_CREDS, user_id, TODAY, run=machine, opener=api) == [
         "strength: results saved for 1 session(s)"]
     assert _requested(api) == ["7002"]
@@ -269,9 +272,8 @@ def test_the_longest_session_with_the_newest_sent_name_is_read(backend_db, monke
     push_strength_workouts(database, SPEEDIANCE_CREDS, user_id, date.fromisoformat(DAY) - timedelta(days=1),
                            run=FakeSpeedianceCli(stdout="null"))
     [newest] = database.execute("SELECT name FROM strength_pushes WHERE version = 2 AND status = 'sent'")
-    machine = FakeSpeedianceCli(stdout=json.dumps(
-        [_session_row(7001, v1, 3000), _session_row(7003, newest["name"], 1500)], ensure_ascii=False))
-    api = FakeSpeedianceApi({_detail_of(7003): {"code": 0, "data": SESSION_DETAIL}})
+    machine = _machine_listing(_session_row(7001, v1, 3000), _session_row(7003, newest["name"], 1500))
+    api = FakeSpeedianceApi({_detail_of(7003): DETAIL_REPLY})
     save_strength_results(database, SPEEDIANCE_CREDS, user_id, TODAY, run=machine, opener=api)
     assert _requested(api) == ["7003"]
 
@@ -286,9 +288,8 @@ def _a_second_sent_day(database, user_id):
     database.batch([strength_workout_row(user_id, plan["plan_id"], day=OTHER_DAY, strength_id="other",
                                          steps_json=json.dumps(sample_strength_workout(sets_per_exercise=2))),
                     *strength_push_rows(user_id, "other", OTHER_DAY)])
-    sessions = json.loads(_sessions(f"Cadence · {DAY} · Legs")) + [
-        _session_row(OTHER_ID, f"Cadence · {OTHER_DAY} · Legs", 1800)]
-    return FakeSpeedianceCli(stdout=json.dumps(sessions, ensure_ascii=False))
+    return _machine_listing(*_sessions(f"Cadence · {DAY} · Legs"),
+                            _session_row(OTHER_ID, f"Cadence · {OTHER_DAY} · Legs", 1800))
 
 
 # [A5] One session's refused detail read leaves the other days' results saved; only the failed one is read again.
@@ -297,14 +298,14 @@ def test_one_sessions_failed_read_never_stops_another_days_save(backend_db, monk
     user_id = _a_sent_leg_day(database, monkeypatch, tmp_path)
     machine = _a_second_sent_day(database, user_id)
     refused = urllib.error.HTTPError("https://x", 500, "her details", None, None)
-    api = FakeSpeedianceApi({DETAIL_PATH: {"code": 0, "data": SESSION_DETAIL}, _detail_of(OTHER_ID): refused})
+    api = FakeSpeedianceApi({DETAIL_PATH: DETAIL_REPLY, _detail_of(OTHER_ID): refused})
 
     assert save_strength_results(database, SPEEDIANCE_CREDS, user_id, TODAY, run=machine, opener=api) == [
         "strength: results saved for 1 session(s)", "strength: results read failed for 1 (SpeedianceReadError)"]
     assert read_strength_results(database, "day") == WHAT_SHE_LIFTED
     assert read_strength_results(database, "other") is None
 
-    later = FakeSpeedianceApi({_detail_of(OTHER_ID): {"code": 0, "data": SESSION_DETAIL}})
+    later = FakeSpeedianceApi({_detail_of(OTHER_ID): DETAIL_REPLY})
     save_strength_results(database, SPEEDIANCE_CREDS, user_id, TODAY, run=machine, opener=later)
     assert _requested(later) == [str(OTHER_ID)]  # only the one still without results
     assert read_strength_results(database, "other") is not None
@@ -316,7 +317,7 @@ def test_one_sessions_failed_read_never_stops_another_days_save(backend_db, monk
     (TimeoutError("slow"), 0, ["strength: results saved for 0 session(s)",
                               "strength: results read failed for 1 (SpeedianceUnreachableError)",
                               "strength: results left for a later night: 1"]),
-    ({"code": 0, "data": SESSION_DETAIL}, strength_results.RESULTS_BUDGET_S - strength_results.MIN_READ_S + 1,
+    (DETAIL_REPLY, strength_results.RESULTS_BUDGET_S - strength_results.MIN_READ_S + 1,
      ["strength: results saved for 0 session(s)", "strength: results left for a later night: 2"]),
 ], ids=["Speediance stops answering", "the budget is used up"])
 def test_the_nights_results_step_stops_reading_when_speediance_stops_answering_or_its_time_is_used_up(
@@ -325,7 +326,7 @@ def test_the_nights_results_step_stops_reading_when_speediance_stops_answering_o
     database = backend_db[0]
     user_id = _a_sent_leg_day(database, monkeypatch, tmp_path)
     machine = _a_second_sent_day(database, user_id)
-    api = FakeSpeedianceApi({_detail_of(OTHER_ID): first_read, DETAIL_PATH: {"code": 0, "data": SESSION_DETAIL}})
+    api = FakeSpeedianceApi({_detail_of(OTHER_ID): first_read, DETAIL_PATH: DETAIL_REPLY})
     times = iter([0] + [clock_after_list] * 3)
 
     assert save_strength_results(database, SPEEDIANCE_CREDS, user_id, TODAY, run=machine, opener=api,

@@ -20,6 +20,7 @@ this module (`read_strength_results`): keep it free of COROS and Claude imports.
 
 import argparse
 import json
+import math
 import subprocess
 import time
 from collections import Counter
@@ -29,8 +30,8 @@ from typing import Any
 from backend.account_logins import user_credentials
 from backend.db import Database, connect
 from backend.secrets import get_secrets
-from backend.speediance_api import SpeedianceReadError, SpeedianceSession, SpeedianceUnreachableError
-from backend.speediance_client import MACHINE_READ_TIMEOUT_S, Runner, SpeedianceCliError, get_workouts
+from backend.speediance_api import SpeedianceReadError, SpeedianceSession, SpeedianceUnreachableError, field_names
+from backend.speediance_client import Runner, SpeedianceCliError, get_workouts
 from backend.user_time_zone import local_today
 
 RESULTS_DAYS = 7  # today and the 6 days before: a failed read is retried for a week
@@ -39,6 +40,7 @@ BACKFILL_DAYS = 180
 # counts it in the night's worst case). Details left unread wait for the next night, like a failed read.
 RESULTS_BUDGET_S = 45
 LIST_TIMEOUT_S = 25  # the nightly session list, within the budget
+MANUAL_LIST_TIMEOUT_S = 45  # the commands' session list, with no night to fit
 READ_TIMEOUT_S = 20  # at most, each session's detail
 MIN_READ_S = 5  # with less of the budget left, no further detail is read
 # Speediance's weight unit isn't confirmed: the pinned tool says "Speediance stores lb; the tool converts"
@@ -54,10 +56,7 @@ def _number(value: Any) -> float | None:
 def majority_weight(weights: list[float]) -> float:
     """The weight most reps were done at; on a tie the lighter one; 0 with none."""
     counts = Counter(weight for weight in weights if _number(weight) is not None)
-    if not counts:
-        return 0
-    top = max(counts.values())
-    return min(weight for weight, count in counts.items() if count == top)
+    return min(counts, key=lambda weight: (-counts[weight], weight), default=0)
 
 
 def _rep_weights(one_set: dict) -> list:
@@ -171,40 +170,43 @@ def _list_days(today: date, first_day: date) -> int:
     return (today - first_day).days + 2
 
 
+def _read_detail(api: SpeedianceSession, session: dict, timeout: float = READ_TIMEOUT_S) -> Any:
+    return api.get(DETAIL_PATH.format(training_id=session.get("training_id")), timeout=timeout)
+
+
 def save_strength_results(database: Database, creds: dict, user_id: str, today: date, dry_run: bool = False,
                           run: Runner = subprocess.run, opener=None, first_day: date | None = None,
-                          budget_s: float | None = RESULTS_BUDGET_S, clock=time.monotonic) -> list[str]:
+                          budget_s: float = RESULTS_BUDGET_S, list_timeout_s: float = LIST_TIMEOUT_S,
+                          clock=time.monotonic) -> list[str]:
     """Save what she lifted in each sent strength session from `first_day` (default: 6 days ago) to today that has
     no results yet; the status lines (counts and error types only). Skips the Speediance login with no such day.
     `dry_run`: lists the sessions, reads no detail, writes nothing. `opener`: Speediance API's (tests). Never raises.
-    `budget_s`: the whole step's seconds (None: no limit, for the backfill); sessions it leaves unread, and every
-    one after Speediance stops answering, wait for a later night.
+    `budget_s`: the whole step's seconds (`math.inf` for the backfill), `list_timeout_s` the session list's share;
+    sessions it leaves unread, and every one after Speediance stops answering, wait for a later night.
     """
     first_day = first_day or today - timedelta(days=RESULTS_DAYS - 1)
-    deadline = None if budget_s is None else clock() + budget_s
+    deadline = clock() + budget_s
     try:
         days = _sent_days(database, user_id, first_day, today)
         if not days:
             return []
-        list_timeout = MACHINE_READ_TIMEOUT_S if budget_s is None else LIST_TIMEOUT_S
-        sessions = get_workouts(creds, _list_days(today, first_day), run=run, timeout=list_timeout) or []
+        sessions = get_workouts(creds, _list_days(today, first_day), run=run, timeout=list_timeout_s) or []
         matched = [(day, session) for day in days if (session := _matching_session(day, sessions))]
         if dry_run:
             return [f"would read {len(matched)} strength session(s)"]
         if not matched:
             return ["strength: results saved for 0 session(s)"]
-        api = SpeedianceSession(creds, timeout=READ_TIMEOUT_S, opener=opener)
+        api = SpeedianceSession(creds, opener=opener)
     except Exception as error:  # a failed read never fails the night; its text may hold her details
         return [f"strength: results read failed ({type(error).__name__})"]
     saved, failures, left = 0, Counter(), 0
     for index, (day, session) in enumerate(matched):
-        remaining = None if deadline is None else deadline - clock()
-        if remaining is not None and remaining < MIN_READ_S:
+        remaining = deadline - clock()
+        if remaining < MIN_READ_S:
             left = len(matched) - index
             break
         try:
-            detail = api.get(DETAIL_PATH.format(training_id=session.get("training_id")),
-                             timeout=READ_TIMEOUT_S if remaining is None else min(READ_TIMEOUT_S, remaining))
+            detail = _read_detail(api, session, timeout=min(READ_TIMEOUT_S, remaining))
             sets, volume = sets_from_detail(detail, _bodyweight_ids(day))
             if sets:  # nothing readable: left to retry
                 database.batch(_save_statements(user_id, day, session, sets, volume))
@@ -232,21 +234,20 @@ def read_strength_results(database: Database, workout_id: str) -> dict | None:
     """What she lifted in a strength session, in kg, for the app: `{minutes, volumeKg, exercises: [{id, title,
     sets: [{targetReps, reps, weightKg}]}]}` (`reps` None: not counted); None with nothing saved."""
     rows = database.execute(
-        "SELECT exercise_index, exercise_id, exercise_name, target_reps, reps_done, weight_raw FROM strength_sets"
-        " WHERE workout_id = ? ORDER BY exercise_index, set_index", (workout_id,))
+        "SELECT r.exercise_index, r.exercise_id, r.exercise_name, r.target_reps, r.reps_done, r.weight_raw,"
+        " s.actual_duration_seconds, s.strength_volume_raw FROM strength_sets r JOIN workouts s ON s.id = r.workout_id"
+        " WHERE r.workout_id = ? ORDER BY r.exercise_index, r.set_index", (workout_id,))
     if not rows:
         return None
-    [session] = database.execute(
-        "SELECT actual_duration_seconds, strength_volume_raw FROM workouts WHERE id = ?", (workout_id,))
     exercises: dict[int, dict] = {}
     for row in rows:
         exercise = exercises.setdefault(row["exercise_index"], {
             "id": row["exercise_id"], "title": row["exercise_name"], "sets": []})
         exercise["sets"].append({"targetReps": row["target_reps"], "reps": row["reps_done"],
                                  "weightKg": _kg(row["weight_raw"])})
-    seconds = session["actual_duration_seconds"]
+    seconds = rows[0]["actual_duration_seconds"]
     return {"minutes": None if seconds is None else round(seconds / 60),
-            "volumeKg": _kg(session["strength_volume_raw"]), "exercises": list(exercises.values())}
+            "volumeKg": _kg(rows[0]["strength_volume_raw"]), "exercises": list(exercises.values())}
 
 
 def weight_ratio_category(read: float, sent: float) -> str:
@@ -259,19 +260,15 @@ def weight_ratio_category(read: float, sent: float) -> str:
     return "other"
 
 
-def _fields(rows) -> str:
-    return ", ".join(sorted({key for row in rows if isinstance(row, dict) for key in row})) or "(none)"
-
-
 def describe_session(day: dict, session: dict, detail: Any) -> list[str]:
     """`--check`'s lines for one session: field names, counts and weight-ratio categories only."""
     exercises = _exercises(detail)
     sets = [one for exercise in exercises for one in _sets(exercise)]
     sent = _sent_sets(day)
-    lines = [f"list row fields: {_fields([session])}",
-             f"exercise fields: {_fields(exercises)}",
-             f"set fields: {_fields(sets)}",
-             f"trainingInfoDetail fields: {_fields(one.get('trainingInfoDetail') for one in sets)}",
+    lines = [f"list row fields: {field_names([session])}",
+             f"exercise fields: {field_names(exercises)}",
+             f"set fields: {field_names(sets)}",
+             f"trainingInfoDetail fields: {field_names(one.get('trainingInfoDetail') for one in sets)}",
              f"exercises read: {len(exercises)}, sent: {len(sent)},"
              f" ids matching a sent one: {sum(e['actionLibraryGroupId'] in sent for e in exercises)}"]
     ratios = Counter()
@@ -315,18 +312,16 @@ def main(argv: list[str] | None = None) -> None:
         if args.backfill:
             for line in save_strength_results(database, creds, user_id, today, dry_run=args.dry_run,
                                               first_day=today - timedelta(days=BACKFILL_DAYS - 1),
-                                              budget_s=None):  # by hand: no night's budget to keep
+                                              budget_s=math.inf, list_timeout_s=MANUAL_LIST_TIMEOUT_S):
                 print(line)
             return
         days = _sent_days(database, user_id, args.date, args.date, needing_results=False)
-        sessions = get_workouts(creds, _list_days(today, args.date), timeout=MACHINE_READ_TIMEOUT_S) or [] \
-            if days else []
-        session = _matching_session(days[0], sessions) if days else None
+        session = _matching_session(days[0], get_workouts(
+            creds, _list_days(today, args.date), timeout=MANUAL_LIST_TIMEOUT_S) or []) if days else None
         if session is None:
             print("no sent session found on the GM2 for that day")
             return
-        detail = SpeedianceSession(creds, timeout=READ_TIMEOUT_S).get(
-            DETAIL_PATH.format(training_id=session.get("training_id")))
+        detail = _read_detail(SpeedianceSession(creds), session)
         for line in describe_session(days[0], session, detail):
             print(line)
 

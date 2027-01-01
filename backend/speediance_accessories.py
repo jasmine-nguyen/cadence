@@ -20,7 +20,7 @@ from backend.account_logins import user_credentials
 from backend.cli_errors import cli_failures, resolve_user_id
 from backend.db import connect
 from backend.secrets import get_secrets
-from backend.speediance_api import SpeedianceReadError, SpeedianceSession
+from backend.speediance_api import SpeedianceReadError, SpeedianceSession, field_names
 from backend.speediance_client import SpeedianceCliError, get_library
 
 _CHUNK_SIZE = 50  # ids per exercise read, as the tool does
@@ -74,7 +74,7 @@ def _print_accessory_list(session: SpeedianceSession, label: str, path: str, par
     for accessory_id, name in names.items():
         print(f"  {accessory_id}: {name}{flags.get(accessory_id, '')}")
     if flags:
-        print(f"  fields: {', '.join(sorted({key for row in data if isinstance(row, dict) for key in row}))}")
+        print(f"  fields: {field_names(data)}")
     if not names and data:  # another shape: its field names say how to read it
         row = data[0] if isinstance(data, list) else data
         print(f"  other shape, fields: {', '.join(sorted(row)) if isinstance(row, dict) else type(row).__name__}")

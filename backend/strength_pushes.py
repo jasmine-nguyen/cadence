@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from backend.coros_client import CADENCE_WORKOUT_PREFIX
 from backend.db import Database
 from backend.fingerprints import content_hash
-from backend.speediance_client import MACHINE_READ_TIMEOUT_S, Runner, SpeedianceCliError, get_workouts, push_plan
+from backend.speediance_client import Runner, SpeedianceCliError, get_workouts, push_plan
 from backend.strength_days import strength_sql
 
 FOCUS_NAMES = {"legs": "Legs", "upper_core": "Upper-Core"}
@@ -33,6 +33,7 @@ NOTHING_CREATED_EXITS = {2, 64, 65, 78, 127}
 # Of those, the ones a rerun that evening can fix (after she reconnects Speediance): a refused login, a missing one.
 # A usage error, a refused workout or a missing tool fails the same way again until a code fix.
 RERUN_FIXES_EXITS = {2, 78}
+MACHINE_READ_TIMEOUT_S = 45  # part of the night's 900 s budget (`backend/coach_calls.py`)
 
 
 class StrengthPushError(Exception):

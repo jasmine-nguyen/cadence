@@ -25,7 +25,6 @@ from typing import Any, Callable, TypedDict
 SPEEDIANCE_CLI_PATH = Path(__file__).resolve().parent.parent / "bin" / "speediance-cli"
 DEFAULT_REGION = "Global"
 DEFAULT_DEVICE_TYPE = "1"  # the GM2's catalogue; 2 is a different, smaller one
-MACHINE_READ_TIMEOUT_S = 45  # a nightly read of her GM2 sessions, part of the night's 900 s (`backend/coach_calls.py`)
 _PASSED_FROM_ENV = ("PATH", "HOME", "TMPDIR", "SPEEDIANCE_TOKEN_CACHE")
 Runner = Callable[..., subprocess.CompletedProcess]  # subprocess.run, or a test stand-in
 

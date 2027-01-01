@@ -34,16 +34,20 @@ class SpeedianceUnreachableError(SpeedianceReadError):
     """Speediance didn't answer (no connection or a time-out): the next read would most likely wait as long."""
 
 
+def field_names(rows) -> str:
+    """Every field name across the rows, sorted; never a value. Anything but an object is passed over."""
+    return ", ".join(sorted({key for row in rows if isinstance(row, dict) for key in row})) or "(none)"
+
+
 class SpeedianceSession:
     """GETs with the session speediance-cli left in its token cache.
 
     `opener` opens each request; by default this module's `NO_REDIRECT_OPENER`, looked up at each read."""
 
-    def __init__(self, creds: dict[str, str], timeout: float = 30, opener=None):
+    def __init__(self, creds: dict[str, str], opener=None):
         environment = cli_environment(creds)
         self._base_url = _BASE_URLS.get(environment["SPEEDIANCE_REGION"], _BASE_URLS["Global"])
         self.device_type = environment["SPEEDIANCE_DEVICE_TYPE"]
-        self._timeout = timeout
         self._opener = opener
         try:
             cached = json.loads(Path(environment["SPEEDIANCE_TOKEN_CACHE"]).read_text(encoding="utf-8"))
@@ -51,14 +55,14 @@ class SpeedianceSession:
         except (OSError, ValueError, KeyError, TypeError):
             raise SpeedianceReadError("no Speediance session in the token cache") from None
 
-    def get(self, path: str, params: list[tuple[str, Any]] | None = None, timeout: float | None = None) -> Any:
-        """The reply's `data`; `timeout` (seconds) replaces the session's for this read."""
+    def get(self, path: str, params: list[tuple[str, Any]] | None = None, timeout: float = 30) -> Any:
+        """The reply's `data`; `timeout` is in seconds."""
         query = f"?{urllib.parse.urlencode(params)}" if params else ""
         headers = {**_HEADERS, **self._session_headers, "Timestamp": str(int(time.time() * 1000))}
         request = urllib.request.Request(f"{self._base_url}/{path}{query}", headers=headers)
         opener = self._opener or NO_REDIRECT_OPENER
         try:
-            with opener.open(request, timeout=self._timeout if timeout is None else timeout) as response:
+            with opener.open(request, timeout=timeout) as response:
                 reply = json.loads(response.read())
         except urllib.error.HTTPError as error:
             raise SpeedianceReadError(f"HTTP {error.code}") from None

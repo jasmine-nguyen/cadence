@@ -58,7 +58,7 @@ export interface StrengthView extends WorkoutHeader {
   why: string | null;
   /** "What you lifted" once the GM2's results are in, else "Exercises" (the plan). */
   exercisesHeading: string;
-  exercises:{ title: string; sets: { load: string; rest: string | null }[] }[];
+  exercises: { title: string; sets: { load: string; rest: string | null }[] }[];
   canSkip: boolean;
   canMarkDone: boolean;
 }
@@ -73,9 +73,8 @@ const STATUS_NOTES: Partial<Record<StrengthDetailReply['status'], string>> = {
 /** "Strength · 32 min · 1,240 kg lifted" once the GM2's results are in, else the planned "Strength · ~30 min". */
 function strengthMeta(reply: StrengthDetailReply): string {
   const results = reply.results;
-  if (!results) return `Strength · ~${reply.minutes} min`;
-  const minutes = results.minutes === null ? `~${reply.minutes} min` : `${results.minutes} min`;
-  const volume = results.volumeKg ? ` · ${Math.round(results.volumeKg).toLocaleString('en-AU')} kg lifted` : '';
+  const minutes = results?.minutes == null ? `~${reply.minutes} min` : `${results.minutes} min`;
+  const volume = results?.volumeKg ? ` · ${Math.round(results.volumeKg).toLocaleString('en-AU')} kg lifted` : '';
   return `Strength · ${minutes}${volume}`;
 }
 
