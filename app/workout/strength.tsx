@@ -44,7 +44,7 @@ export default function StrengthDetail() {
         />
       ) : null}
 
-      <WorkoutListHeading icon={Dumbbell} label="Exercises" />
+      <WorkoutListHeading icon={Dumbbell} label={view.exercisesHeading} />
       <View style={styles.exercises}>
         {view.exercises.length ? (
           view.exercises.map((exercise, index) => (

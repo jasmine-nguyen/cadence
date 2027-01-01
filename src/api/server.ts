@@ -442,6 +442,22 @@ export interface StrengthDetailReply extends StrengthDay {
   canSkip: boolean;
   /** Planned, today or the last 7 days, active plan. */
   canMarkDone: boolean;
+  /** What she lifted, once the nightly check read it from the GM2; null before (older servers leave it out). */
+  results?: StrengthResults | null;
+}
+
+/** What she did in a strength session on the GM2, in kg, exercises and sets in order. */
+export interface StrengthResults {
+  /** The session's length; null when the GM2 didn't say. */
+  minutes: number | null;
+  /** The session's total volume. */
+  volumeKg: number | null;
+  exercises: {
+    id: number;
+    title: string;
+    /** `reps` null: the machine didn't count them (a bodyweight exercise). */
+    sets: { targetReps: number | null; reps: number | null; weightKg: number }[];
+  }[];
 }
 
 export function fetchStrengthDay(id: string): Promise<StrengthDetailReply> {
