@@ -305,3 +305,28 @@ def test_an_eased_first_session_missed_never_counts_towards_two_misses_in_a_row(
     apply_strength_progression(database, user_id, "2027-01-09")
 
     assert _sets_of(database, "third", 202) == {(8, 10)}
+
+
+@pytest.mark.parametrize("last_goal, last_minutes, squat_reps", [
+    ("running", 30, {12}),  # a goal switch: the new tone workout's 12 reps stand
+    ("tone", 45, {12}),  # a length change: likewise
+    ("tone", 30, {9}),  # same goal and length: last time's 8 reps plus one
+])
+def test_tone_reps_carry_on_only_from_a_saved_workout_of_the_same_goal_and_length(backend_db, last_goal,
+                                                                                  last_minutes, squat_reps):  # [A4]
+    """Her last leg day (8 reps, all hit) was saved with its goal and length; the upcoming tone day (30 min) holds a
+    12-rep squat. Only a workout saved for tone and 30 min carries its reps on."""
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(database)
+    database.execute("UPDATE plans SET strength_goal = 'tone', strength_session_minutes = 30 WHERE id = ?", (plan_id,))
+    save_shortlist_and_strength_day(database, user_id, plan_id, "2027-01-02", strength_id="next", session_minutes=30,
+                                    strength_goal="tone", steps_json=json.dumps(_legs(squat_reps=12)))
+    database.execute(*strength_workout_row(user_id, plan_id, day="2026-12-28", strength_id="done", status="completed",
+                                           session_minutes=last_minutes, strength_goal=last_goal,
+                                           steps_json=json.dumps(_legs(squat_reps=8))))
+    save_sets(database, user_id, "done", "2026-12-28", [(1, i, 202, "Barbell Back Squat", 8, 8, 8, 64)
+                                                         for i in range(3)])
+
+    apply_strength_progression(database, user_id, "2026-12-31")
+
+    assert {reps for _, reps in _sets_of(database, "next", 202)} == squat_reps
