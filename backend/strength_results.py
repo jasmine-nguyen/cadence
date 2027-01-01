@@ -44,8 +44,8 @@ LIST_TIMEOUT_S = 25  # the nightly session list, within the budget
 MANUAL_LIST_TIMEOUT_S = 45  # the commands' session list, with no night to fit
 READ_TIMEOUT_S = 20  # at most, each session's detail
 MIN_READ_S = 5  # with less of the budget left, no further detail is read
-# Speediance's weight unit isn't confirmed: the pinned tool says "Speediance stores lb; the tool converts"
-# (`speediance_client.push_plan`). Assumed kg until `--check` (docs/pending-manual-checks.md) shows the ratio.
+# Session details read back in kg, per hand on a two-handle exercise (confirmed on her 31 Dec 2026 session), although
+# the pinned tool converts to lb when it sends a workout (`speediance_client.push_plan`).
 SPEEDIANCE_WEIGHT_TO_KG = 1.0
 DETAIL_PATH = "app/trainingInfo/cttTrainingInfoDetail/{training_id}"
 
