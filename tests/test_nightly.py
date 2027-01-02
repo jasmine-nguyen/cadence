@@ -410,6 +410,31 @@ def test_a_done_run_and_an_unplanned_run_are_saved_with_their_melbourne_start_ti
     assert started_at() == expected
 
 
+def test_tonights_done_and_unplanned_runs_get_their_watch_rating_and_a_failed_read_never_fails_the_night(
+    backend_db, monkeypatch, capsys
+):
+    # The watch's effort rating (feelType, lightest first) lands on tonight's runs before the coach is asked. A night
+    # whose detail read fails still saves the runs (no rating) and ends normally; the next night fills them in.
+    database, backend_name, _, _ = backend_db
+    user_id, today, coros, easy, extra_run = _a_planned_and_an_unplanned_run_today(database, monkeypatch)
+    from backend.nightly import run_nightly
+
+    coros.activity_detail_error = RuntimeError(f"detail broke for {CREDS['COROS_PASSWORD']}")
+    run_nightly(database, CREDS, user_id, today, client=_no_change_coach(), limits_exempt=True)
+    assert _saved_by_activity(database, user_id, "effort_rating") == {easy: None, extra_run: None}, backend_name
+    assert _saved_by_activity(database, user_id, "status") == {easy: "completed", extra_run: "completed"}
+
+    coros.activity_detail_error = None
+    coros.activity_details[easy] = {**RUN_LAP_DETAIL, "sportFeelInfo": {"feelType": 4}}
+    coros.activity_details[extra_run] = {**RUN_LAP_DETAIL, "sportFeelInfo": {"feelType": 2}}
+    run_nightly(database, CREDS, user_id, today, client=_no_change_coach(), limits_exempt=True)
+    assert _saved_by_activity(database, user_id, "effort_rating") == {easy: "hard", extra_run: "light"}
+
+    out, err = capsys.readouterr()
+    assert "watch ratings" in out
+    assert "hard" not in out + err and "detail broke" not in out + err
+
+
 def test_done_and_unplanned_runs_get_their_per_km_splits_and_a_failed_lap_read_never_loses_them(
     backend_db, monkeypatch, capsys
 ):
@@ -2971,11 +2996,13 @@ def test_the_results_check_only_marks_a_finished_run_done_and_leaves_the_rest_of
 
     linked = coros.add_activity(0, sport_type=101, minutes=30, distance_km=4.0, hour=7)
     coros.entries[0]["activity_id"] = linked
+    coros.activity_details[str(linked)] = {**RUN_LAP_DETAIL, "sportFeelInfo": {"feelType": 3}}  # rated on the watch
     coros.add_activity(0, minutes=20, distance_km=3.0, hour=8)  # outside her plan: waits for 22:00
     check(18)
     assert day_statuses(database) == {"today": "completed", "later": "planned"}
-    [row] = database.execute("SELECT coros_activity_id, actual_duration_seconds FROM workouts WHERE id = 'today'")
-    assert row == {"coros_activity_id": str(linked), "actual_duration_seconds": 1800}
+    [row] = database.execute("SELECT coros_activity_id, actual_duration_seconds, effort_rating FROM workouts"
+                             " WHERE id = 'today'")
+    assert row == {"coros_activity_id": str(linked), "actual_duration_seconds": 1800, "effort_rating": "moderate"}
     assert database.execute("SELECT id FROM adjustments") == []
     assert [entry["name"] for entry in coros.entries] == names
     assert "results check: saved 1 done today" in capsys.readouterr().out

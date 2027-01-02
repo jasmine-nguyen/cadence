@@ -72,10 +72,29 @@ def test_recent_feedback_leaves_out_another_users_ratings(backend_db):
         workout_row(other_id, None, day="2026-11-24", status="completed", workout_id="theirs"),
         feedback_row(user_id, "hers", "just_right"),
         feedback_row(other_id, "theirs", "hard", note="Not hers."),
+        # Rated on the watch only (no feedback row): listed too. A done run with no rating at all isn't.
+        workout_row(user_id, None, day="2026-11-23", status="completed", workout_id="watch-rated", effort_rating="hard"),
+        workout_row(user_id, None, day="2026-11-22", status="completed", workout_id="unrated"),
     ])
 
-    assert [row["effort_rating"] for row in read_recent_feedback(database, user_id, "2026-11-18", "2026-11-24")] == [
-        "moderate"]
+    rows = read_recent_feedback(database, user_id, "2026-11-18", "2026-11-24")
+    assert [(row["effort_rating"], row["note"], row["hurts_at"]) for row in rows] == [
+        ("hard", None, None), ("moderate", None, None)]
+
+
+def test_her_app_save_changes_a_watch_rating_and_an_older_apps_same_nearest_rating_keeps_it(backend_db):
+    # A watch-imported rating (no feedback row yet) behaves like her own: an old app's "hard" keeps Max Effort, and
+    # a new rating overwrites it.
+    database = backend_db[0]
+    user_id = new_user(database)
+    database.execute(*workout_row(user_id, None, day="2026-11-25", status="completed", workout_id="run",
+                                  effort_rating="max_effort"))
+
+    assert save_feedback(database, user_id, "run", "hard", None, FIRST_SAVE, from_old_app=True) == (
+        "saved", "max_effort")
+    assert [(row["effort_rating"], row["felt"]) for row in _feedback(database)] == [("max_effort", "hard")]
+    assert save_feedback(database, user_id, "run", "light", "fine", LATER_SAVE) == ("saved", "light")
+    assert [(row["effort_rating"], row["felt"]) for row in _feedback(database)] == [("light", "easy")]
 
 
 def test_something_hurts_eases_3_days_from_the_report_not_the_run_until_she_clears_it(backend_db):

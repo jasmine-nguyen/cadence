@@ -18,7 +18,8 @@ HARD_TO_OFFER = 2  # 2 of 2 counts too: coaching leans towards holding back
 HARD_TO_RETURN = 2  # more hard ratings since the dismissal before it shows again
 
 # Her hard ratings (Hard and Max Effort), ever: what a dismissal saves and the offer compares against. Read from the
-# workouts_by_user_effort index alone: a rating is only saved on a done run (`save_feedback`), and a done run is
+# workouts_by_user_effort index alone: a rating is only saved on a done run (`save_feedback`, or the nightly and hourly
+# watch import, `watch_effort_ratings`), and a done run is
 # never replaced (only planned ones are). A dismissal saved before the five-step rating counted `feedback.felt =
 # 'hard'`; migration 0040 made each of those Hard, so its stored count still compares.
 _HARD_IN = sql_values(HARD_EFFORT_RATINGS)

@@ -437,3 +437,39 @@ def test_activity_splits_are_per_km_in_km_and_seconds_from_the_watchs_laps(monke
 
     assert CorosSession(CREDS).list_activity_splits("act-1", 101) == expected
     assert coros.detail_calls == [("act-1", 101)]
+
+
+def test_the_watch_feel_type_is_a_whole_number_or_none_and_one_detail_read_serves_laps_too(monkeypatch):
+    coros = FakeCorosCalendar()
+    cases = {"three": {"feelType": 3}, "float-whole": {"feelType": 2.0}, "text": {"feelType": "3"},
+             "half": {"feelType": 2.5}, "bool": {"feelType": True}, "empty": {}, "not-a-dict": [3]}
+    for activity_id, feel_info in cases.items():
+        coros.activity_details[activity_id] = {**RUN_LAP_DETAIL, "sportFeelInfo": feel_info}
+    coros.activity_details["no-feel-info"] = dict(RUN_LAP_DETAIL)
+    coros.install(monkeypatch)
+
+    from backend.coros_client import CorosSession
+
+    session = CorosSession(CREDS)
+    read = {activity_id: session.read_activity_feel_type(activity_id, 100) for activity_id in [*cases, "no-feel-info"]}
+    assert read == {"three": 3, "float-whole": 2, "text": None, "half": None, "bool": None, "empty": None,
+                    "not-a-dict": None, "no-feel-info": None}
+
+    coros.detail_calls.clear()
+    assert session.read_activity_laps("three", 100) == RUN_LAP_DETAIL["lapList"]
+    assert coros.detail_calls == []  # the session already read it
+
+
+def test_a_failed_detail_read_is_not_kept_so_the_next_read_asks_coros_again(monkeypatch):
+    coros = FakeCorosCalendar()
+    coros.activity_details["act-1"] = RuntimeError("COROS down")
+    coros.install(monkeypatch)
+
+    from backend.coros_client import CorosSession
+
+    session = CorosSession(CREDS)
+    with pytest.raises(RuntimeError):
+        session.read_activity_feel_type("act-1", 100)
+    coros.activity_details["act-1"] = {**RUN_LAP_DETAIL, "sportFeelInfo": {"feelType": 3}}
+    assert session.read_activity_feel_type("act-1", 100) == 3
+    assert coros.detail_calls == [("act-1", 100), ("act-1", 100)]

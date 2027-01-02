@@ -11,6 +11,8 @@ login: the mobile login may log her COROS phone app out.
   from the watch's automatic 1 km laps (COROS sends cm and hundredths of a second).
 - `CorosSession.read_activity_laps(activity_id, sport_type)`: a finished activity's raw lap groups
   (the splits and the 5-min benchmark result are read from them).
+- `CorosSession.read_activity_feel_type(activity_id, sport_type)`: the watch's raw effort rating number
+  (`sportFeelInfo.feelType`). A session reads each activity's detail from COROS once, shared by these reads.
 - `CorosSession.list_linked_activity_ids(day)`: that day's Cadence entries that
   COROS tied to a finished activity (entry name → activity id), so the nightly
   check pairs runs with workouts the way COROS did.
@@ -31,6 +33,7 @@ from datetime import date, datetime, timedelta
 from typing import TypedDict
 from zoneinfo import ZoneInfo
 
+from backend.json_numbers import number_or_none
 from backend.run_splits import cut_into_splits
 
 MELBOURNE = ZoneInfo("Australia/Melbourne")
@@ -323,6 +326,7 @@ class CorosSession:
         self._creds = creds
         self._coros_api = _import_coros_api()
         self._auth = None  # plain token data, so it survives across asyncio.run calls
+        self._details = {}  # activity id → fetch_activity_detail reply, stored only once a read worked
 
     async def _signed_in(self):
         if self._auth is None:
@@ -362,15 +366,31 @@ class CorosSession:
 
         return [_daily(record) for record in asyncio.run(run())]
 
+    def _activity_detail(self, activity_id: str, sport_type: int | None) -> dict:
+        """A finished activity's detail reply ({} when empty), read from COROS once a session. A failed read raises
+        and isn't stored, so the next read asks COROS again."""
+        key = str(activity_id)
+        if key not in self._details:
+            coros_api = self._coros_api
+
+            async def run():
+                auth = await self._signed_in()
+                return await coros_api.fetch_activity_detail(auth, key, sport_type or 0)
+
+            self._details[key] = asyncio.run(run()) or {}
+        return self._details[key]
+
     def read_activity_laps(self, activity_id: str, sport_type: int | None) -> list[dict]:
         """A finished activity's raw lap groups (COROS's `lapList`), or [] without lap data. Health data: never log."""
-        coros_api = self._coros_api
+        return self._activity_detail(activity_id, sport_type).get("lapList") or []
 
-        async def run():
-            auth = await self._signed_in()
-            return await coros_api.fetch_activity_detail(auth, str(activity_id), sport_type or 0)
-
-        return (asyncio.run(run()) or {}).get("lapList") or []
+    def read_activity_feel_type(self, activity_id: str, sport_type: int | None) -> int | None:
+        """The watch's effort rating number (`sportFeelInfo.feelType`), or None when missing or not a whole number.
+        Health data: never print or log it."""
+        feel_info = self._activity_detail(activity_id, sport_type).get("sportFeelInfo")
+        value = number_or_none(feel_info.get("feelType")) if isinstance(feel_info, dict) else None
+        whole = isinstance(value, int) or (isinstance(value, float) and value.is_integer())
+        return int(value) if whole else None
 
     def list_activity_splits(self, activity_id: str, sport_type: int | None) -> list[dict]:
         """A finished activity's per-km splits ([{"km", "seconds"}]), or [] without 1 km laps."""
