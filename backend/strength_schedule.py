@@ -195,15 +195,15 @@ def _strength_insert(user_id: str, plan_id: str, day: str, focus: str, created_a
 def _read_runs_and_strength_days(database: Database, user_id: str, plan_id: str, reach_from: str, strength_from: str,
                                  reach_to: str, session_minutes: int | None = None, strength_goal: str | None = None,
                                  ) -> tuple[dict[date, str | None], list[dict], bool]:
-    """In one call: the days with a run (hers or the plan's) from reach_from to reach_to with its session type (one
-    a leg day may not sit beside wins a day with two), the plan's live (not replaced) strength days {id,
+    """In one call: the days with a run (the plan's, one she added, or any done one, as the save's guards count) from
+    reach_from to reach_to with its session type (one a leg day may not sit beside wins a day with two), the plan's live (not replaced) strength days {id,
     scheduled_date, focus, status, sent (to the GM2)} from strength_from to reach_to, by date, and whether the plan
     has a light leg workout to copy for `session_minutes` and `strength_goal` (`has_light_legs_sql`)."""
     legs_sql, legs_args = has_light_legs_sql(plan_id, session_minutes, strength_goal)
     rows = database.execute(
         "SELECT 'run' AS kind, NULL AS id, scheduled_date, session_type AS focus, NULL AS status, NULL AS created_at,"
         " NULL AS has_light_legs, NULL AS sent"
-        f" FROM {RUNS_TABLE} WHERE user_id = ? AND (plan_id = ? OR plan_id IS NULL)"
+        f" FROM {RUNS_TABLE} WHERE user_id = ? AND (plan_id = ? OR plan_id IS NULL OR status = 'completed')"
         f" AND status IN ({', '.join('?' * len(_RUN_STATUSES))}) AND scheduled_date BETWEEN ? AND ?"
         " UNION ALL SELECT 'strength', id, scheduled_date, session_type, status, created_at, NULL,"
         f" NOT {unsent_sql('workouts')} FROM workouts"
@@ -363,8 +363,8 @@ def change_strength_goal(database: Database, user_id: str, strength_goal: str, n
     changes, never its date.
 
     Raises StrengthDaysError (nothing saved): `bad_goal` (not in `STRENGTH_GOALS`, or leg days without `tone`),
-    `no_active_plan` (none, or paused, also meanwhile), `plan_changed` (a run or strength day changed while
-    leg days saved), `plan_building`, `check_in_running` or `pace_change_running`; `coach_limits.LimitReached` when a
+    `no_active_plan` (none, or paused, also meanwhile), `plan_changed` (a run or strength day changed, or the plan
+    paused, while leg days saved), `plan_building`, `check_in_running` or `pace_change_running`; `coach_limits.LimitReached` when a
     limit stops a change that needs the fill. The same goal again writes nothing, unless leg days are asked for: that
     also retries a fill that never stored a workout, as a new leg day has no exercises until then. Returns {planId,
     strengthGoal, changed (the goal), firstDay, legDays, fillNeeded, claimId}:
