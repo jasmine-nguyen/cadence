@@ -302,7 +302,7 @@ def _leg_day_problems(workouts: list[dict]) -> list[tuple[str, str]]:
     """(leg day's date, problem) for leg strength (a strength title without "upper" or "core") the day before or
     after a run, unless the leg day is light (`light` True: an item without it counts as full size) and the run is an
     easy run or walk-run (`run_allowed_beside_leg_day`); and for each leg day past the first with a run beside it in
-    a Mon-Sun plan week (at most one a week)."""
+    a Mon-Sun plan week (at most one a week; `fixed` days count first, so the problem lands on one that can change)."""
     runs = defaultdict(list)
     for workout in workouts:
         if workout["session_type"] not in NON_RUN_SESSION_TYPES and (day := _date(workout["date"])):
@@ -322,10 +322,12 @@ def _leg_day_problems(workouts: list[dict]) -> list[tuple[str, str]]:
                       "in its title) or move it")
                      for run_day, kind in beside
                      if not (workout.get("light") is True and run_allowed_beside_leg_day(kind))]
-        if beside:
-            beside_run[day - timedelta(days=day.weekday())].append(workout["date"])
-    problems += [(day, f"{day}: a second leg day next to a run in its week; at most one a week")
-                 for days in beside_run.values() for day in sorted(days)[1:]]
+        if beside:  # a day that can't change (`fixed`: sent to the GM2) keeps the week's one place first
+            beside_run[day - timedelta(days=day.weekday())].append(
+                (workout.get("fixed") is not True, workout["date"], [run_day for run_day, _ in beside]))
+    # One problem per run beside it too, so another run beside a week's second leg day is new trouble.
+    problems += [(day, f"{day}: a second leg day next to a run ({run_day}) in its week; at most one a week")
+                 for days in beside_run.values() for _, day, run_days in sorted(days)[1:] for run_day in run_days]
     return problems
 
 

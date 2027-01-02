@@ -187,7 +187,7 @@ def _leg_day_statements(database: Database, user_id: str, plan_id: str, paused_o
     for row in rows:
         if row["kind"] == "strength":
             item = {"date": row["scheduled_date"], "session_type": "strength", "title": row["title"],
-                    "light": strength_item_light(row["title"], row["steps_json"])}
+                    "light": strength_item_light(row["title"], row["steps_json"]), "fixed": bool(row["sent"])}
             strength.append(item)
             if row["status"] == "planned" and row["scheduled_date"] >= first_day.isoformat():
                 changeable[row["scheduled_date"]] = (row, item)
