@@ -63,7 +63,7 @@ from backend.planned_workouts import (
 from backend.secrets import fill_from_env, get_secrets
 from backend.strength_progression import try_strength_progression
 from backend.strength_days import (
-    STRENGTH_SQL, copy_workouts_statement, light_legs_source_id, needs_workout_where, plan_goal_sql,
+    STRENGTH_SQL, copy_workouts_statement, needs_workout_where, plan_goal_sql,
     store_workout_statement, strength_day_insert, strength_sql,
 )
 from backend.weekly_split import (
@@ -436,8 +436,7 @@ def write_strength_workouts(database: Database, secrets: dict, user_id: str, pla
     rewrite_from = earliest_change_day(datetime.now(timezone.utc) + BUILD_ALLOWANCE, today).isoformat()
     needs_sql, needs_args = needs_workout_where(plan_id, rewrite_from)
     rows = database.batch([
-        # One workout per focus, as a new plan stores it; a leg day copies only a light one.
-        copy_workouts_statement(plan_id, rewrite_from, light_legs_source_id(database, plan_id)),
+        copy_workouts_statement(plan_id, rewrite_from),  # one workout per focus, as a new plan stores it
         ("SELECT DISTINCT session_type, (SELECT strength_session_minutes FROM plans WHERE id = ?) AS session_minutes,"
          f" {plan_goal_sql('?')} AS strength_goal FROM workouts"
          f" WHERE {needs_sql} ORDER BY session_type", (plan_id, plan_id, *needs_args)),

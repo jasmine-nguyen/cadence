@@ -6,6 +6,7 @@ problems (empty when the reply passes).
 """
 
 import json
+import sqlite3
 from datetime import date
 
 import pytest
@@ -17,6 +18,7 @@ from backend.plan_validation import (
 )
 from backend.exercise_catalog import ALWAYS_ALLOWED, NAME_WORD_ACCESSORY
 from backend.planned_workouts import SKIP_REASONS
+from backend.strength_days import light_legs_sql
 from backend.weekly_split import WeeklySplit, first_week_split
 from tests.support.plan_goals import sample_goal
 from tests.support.health_summaries import LUTEAL_CYCLE, POOR_RECOVERY
@@ -1454,9 +1456,15 @@ def _workout_json(*sets_per_exercise: int) -> str:
 @pytest.mark.parametrize("steps_json, light", [
     (_workout_json(2, 2, 2, 2, 2, 2), True), (_workout_json(2, 2, 2, 2, 2, 2, 1), False),
     (_workout_json(1, 2), True), (_workout_json(1, 3), False), (None, True), ("not json", False),
-], ids=["12_sets", "13_sets", "2_sets_an_exercise", "3_sets_on_one", "not_written_yet", "unreadable"])
+    ('{"name": "no exercises"}', False), ('{"exercises": [{"id": 202}]}', False),
+], ids=["12_sets", "13_sets", "2_sets_an_exercise", "3_sets_on_one", "not_written_yet", "unreadable", "no_exercises",
+        "no_sets"])
 def test_a_leg_workout_is_light_only_within_the_eased_set_caps(steps_json, light):
     assert is_light_leg_workout(steps_json) is light
+    if steps_json is not None:  # the copies' SQL condition says the same
+        [row] = sqlite3.connect(":memory:").execute(
+            f"SELECT {light_legs_sql('saved.steps')} FROM (SELECT ? AS steps) saved", (steps_json,))
+        assert bool(row[0]) is light
 
 
 HABIT = sample_goal(progression="habit")

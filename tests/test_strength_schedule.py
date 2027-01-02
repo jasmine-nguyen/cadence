@@ -1,7 +1,6 @@
 """Seam: `change_strength_days(database, user_id, strength_days, now)`: her current plan's strength days
 a week, placed on free days from the earliest change day on and removed from then on, checked in the database."""
 
-import json
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
@@ -12,7 +11,7 @@ from backend.planned_workouts import read_active_plan
 from backend.exercise_catalog import refresh_exercise_catalog
 from backend.strength_schedule import StrengthDaysError, change_strength_days
 from tests.support.account_logins import STORED_SPEEDIANCE, store_login
-from tests.support.core_rows import (WEEK_2_MONDAY_10AM, busy_plan_refusals, new_id, new_user, plan_row,
+from tests.support.core_rows import (SAVED_LEGS, WEEK_2_MONDAY_10AM, busy_plan_refusals, new_id, new_user, plan_row,
                                      running_check_in_row, saved_strength_workout_rows, seed_user_with_plan,
                                      set_timezone, strength_push_rows, strength_workout_row, watch_walk_row,
                                      workout_row)
@@ -20,7 +19,7 @@ from tests.support.coach_usage import refused_at_limit, take_places, usage_kinds
 from tests.support.database import CountingDatabase, RacingDatabase
 from tests.support.fake_coros_api import MELBOURNE
 from tests.support.strength_replies import (
-    FULL_LEGS, LIBRARY, LIGHT_LEGS, OWNED, planned_sets, sample_strength_workout,
+    FULL_LEGS, LIBRARY, LIGHT_LEGS, OWNED, planned_sets,
 )
 from tests.support.strength_sets import save_sets, squat_sets
 
@@ -341,7 +340,7 @@ def _seed_four_run_week(database, thursday="easy_run", saved_legs=LIGHT_LEGS):
     user_id, plan_id = _seed_gym_owner(database, *[{"day": day, "session_type": kind} for day, kind in runs.items()],
                                        start_date="2026-11-30", weeks_total=2)
     database.batch(saved_strength_workout_rows(user_id, plan_id))
-    database.execute("UPDATE workouts SET steps_json = ? WHERE steps_json = 'legs saved'", (saved_legs,))
+    database.execute("UPDATE workouts SET steps_json = ? WHERE steps_json = ?", (saved_legs, SAVED_LEGS))
     return user_id, plan_id
 
 
@@ -405,7 +404,7 @@ _TONE_PLAN = [("UPDATE plans SET strength_goal = 'tone'", ()),
 
 
 @pytest.mark.parametrize("goal_rows, expected, fill_needed", [
-    ([], {"legs": "legs saved", "upper_core": "upper newer"}, False),
+    ([], {"legs": SAVED_LEGS, "upper_core": "upper newer"}, False),
     (_TONE_PLAN, {"legs": None, "upper_core": "upper older"}, True),
 ], ids=["every_focus_has_a_workout", "only_a_workout_for_the_plans_goal_is_copied"])
 def test_new_strength_days_copy_the_plans_newest_live_workout_of_their_focus_in_the_same_save(
@@ -426,13 +425,31 @@ def test_new_strength_days_copy_the_plans_newest_live_workout_of_their_focus_in_
     assert {row["strength_goal"] for row in added} == {goal}  # each new day is tagged with the plan's goal
 
 
+# A full-size leg workout (written before leg days were always light) is never copied: an older light one is, else
+# the new leg day waits for the fill, which writes it light.
+@pytest.mark.parametrize("older_legs, copied", [(LIGHT_LEGS, LIGHT_LEGS), (FULL_LEGS, None)],
+                         ids=["an_older_light_one", "only_full_size_ones"])
+def test_a_new_leg_day_copies_the_newest_light_leg_workout_never_a_full_size_one(backend_db, older_legs, copied):
+    database = backend_db[0]
+    user_id, plan_id = _seed_with_workouts(database)
+    database.batch([
+        ("UPDATE workouts SET steps_json = ? WHERE steps_json = ?", (FULL_LEGS, SAVED_LEGS)),
+        strength_workout_row(user_id, plan_id, day="2026-12-02", steps_json=older_legs, status="completed"),
+    ])
+
+    change = change_strength_days(database, user_id, 2, MONDAY_10AM, limits_exempt=True)
+
+    [legs] = [row for row in _added(database, plan_id) if row["session_type"] == "legs"]
+    assert (legs["steps_json"], change["fillNeeded"]) == (copied, copied is None)
+
+
 def test_new_strength_days_start_from_what_she_lifted_last_time(backend_db):
     """She hit every squat rep at 8 kg on Sunday's leg day: the copy on the new leg day is one step up."""
     database = backend_db[0]
     user_id, plan_id = _seed_with_workouts(database, upper_core=False)
     refresh_exercise_catalog(database, user_id, LIBRARY, OWNED, MONDAY_10AM)
     database.execute("UPDATE workouts SET steps_json = ? WHERE plan_id = ? AND scheduled_date = '2026-12-06'",
-                     (json.dumps(sample_strength_workout()), plan_id))
+                     (LIGHT_LEGS, plan_id))
     [done] = database.execute("SELECT id FROM workouts WHERE plan_id = ? AND scheduled_date = '2026-12-06'", (plan_id,))
     save_sets(database, user_id, done["id"], "2026-12-06", squat_sets())
     counting = CountingDatabase(database)
@@ -440,7 +457,7 @@ def test_new_strength_days_start_from_what_she_lifted_last_time(backend_db):
     change_strength_days(counting, user_id, 2, MONDAY_10AM, limits_exempt=True)
 
     [legs] = [row for row in _added(database, plan_id) if row["session_type"] == "legs"]
-    assert planned_sets(legs["steps_json"], 202) == [(9, 10)] * 3
+    assert planned_sets(legs["steps_json"], 202) == [(9, 10)] * 2
     assert counting.calls == 6  # the change's 3, then the next weights' upcoming days, all they depend on, the save
 
 
@@ -458,14 +475,14 @@ def test_new_strength_days_never_copy_a_workout_from_her_other_plans(backend_db)
     change = change_strength_days(database, user_id, 2, MONDAY_10AM, limits_exempt=True)
 
     assert {row["session_type"]: row["steps_json"] for row in _added(database, plan_id)} == {
-        "legs": "legs saved", "upper_core": None}
+        "legs": SAVED_LEGS, "upper_core": None}
     assert change["fillNeeded"] is True
 
 
 # [A1] On a 20-min plan, a day added in the app copies only a workout written for 20 min, and records 20, so a later
 # day copies it too; workouts saved for another length (30) are never copied: the day waits for the coach.
 @pytest.mark.parametrize("saved_minutes, expected, fill_needed", [
-    (20, {"legs": "legs saved", "upper_core": "upper newer"}, False),
+    (20, {"legs": SAVED_LEGS, "upper_core": "upper newer"}, False),
 ], ids=["saved_for_her_length"])
 def test_new_strength_days_copy_only_a_workout_written_for_the_plans_session_length(
         backend_db, saved_minutes, expected, fill_needed):
@@ -598,19 +615,19 @@ ADDED_RUNS = {date(2026, 12, 28) + timedelta(days=offset) for offset in (0, 1, 2
 
 # Even with a light leg workout to copy, a free day beside one of the save's runs (its kind not read) is upper & core.
 @pytest.mark.parametrize("strength_days, legs, expected", [
-    (2, "legs saved", [("2026-12-31", "upper_core", "upper newer"), ("2027-01-02", "legs", "legs saved"),
-                       ("2027-01-07", "upper_core", "upper newer"), ("2027-01-09", "legs", "legs saved")]),
+    (2, FULL_LEGS, [("2026-12-31", "upper_core", "upper newer"), ("2027-01-02", "legs", None),
+                    ("2027-01-07", "upper_core", "upper newer"), ("2027-01-09", "legs", None)]),
     (2, LIGHT_LEGS, [("2026-12-31", "upper_core", "upper newer"), ("2027-01-02", "legs", LIGHT_LEGS),
                      ("2027-01-07", "upper_core", "upper newer"), ("2027-01-09", "legs", LIGHT_LEGS)]),
-    (0, "legs saved", []),
-], ids=["full_size_legs_saved", "light_legs_saved", "no_strength_days"])
+    (0, LIGHT_LEGS, []),
+], ids=["full_size_legs_left_to_the_fill", "light_legs_copied", "no_strength_days"])
 def test_weeks_a_goal_date_move_adds_get_her_strength_days_away_from_its_runs_with_a_copied_workout(
         backend_db, strength_days, legs, expected):
     database = backend_db[0]
     user_id, plan_id = _seed_gym_owner(database, start_date="2026-11-30", weeks_total=4,
                                        strength_days_per_week=strength_days)
     database.batch(saved_strength_workout_rows(user_id, plan_id))
-    database.execute("UPDATE workouts SET steps_json = ? WHERE steps_json = 'legs saved'", (legs,))
+    database.execute("UPDATE workouts SET steps_json = ? WHERE steps_json = ?", (legs, SAVED_LEGS))
     plan = read_active_plan(database, user_id)
 
     statements = strength_schedule.added_weeks_strength_statements(
@@ -685,6 +702,7 @@ def test_changing_only_the_strength_goal_keeps_every_strength_day_and_rewrites_o
         strength_workout_row(user_id, plan_id, day="2026-12-10", steps_json=sent_legs, strength_id=(sent := new_id())),
         strength_workout_row(user_id, plan_id, day="2026-12-13", steps_json="legs upcoming"),
         *strength_push_rows(user_id, sent, "2026-12-10"),
+        ("UPDATE workouts SET steps_json = ? WHERE steps_json = ?", (sent_legs, SAVED_LEGS)),
         ("UPDATE workouts SET strength_goal = 'running' WHERE type = 'strength' AND steps_json IS NOT NULL", ()),
     ])
     before = _strength(database, plan_id)
