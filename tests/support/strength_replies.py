@@ -99,6 +99,10 @@ def sample_strength_workout(sets_per_exercise=3) -> dict:
     return to_speediance_plan(sample_strength_reply(sets_per_exercise))
 
 
+LIGHT_LEGS = json.dumps(sample_strength_workout(sets_per_exercise=2))  # 2 sets an exercise, 7 in all: within the caps
+FULL_LEGS = json.dumps(sample_strength_workout(sets_per_exercise=3))
+
+
 def planned_sets(steps_json, exercise_id) -> list[tuple]:
     """A saved workout's (weight, reps) for each set of one exercise."""
     [exercise] = [e for e in json.loads(steps_json)["exercises"] if e["id"] == exercise_id]

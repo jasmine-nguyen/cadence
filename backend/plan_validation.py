@@ -17,7 +17,7 @@ from dataclasses import asdict
 from datetime import date, timedelta
 
 from backend.planned_workouts import full_week_minutes, plan_week
-from backend.weekly_split import WeeklySplit, first_week_split
+from backend.weekly_split import WeeklySplit, first_week_split, plan_monday
 from backend.workout_steps import block_seconds, round_minutes
 from backend.workout_planner import (
     ADJUSTMENT_JSON_SCHEMA, CHECK_IN_JSON_SCHEMA, NEW_PLAN_JSON_SCHEMA, PACE_CHANGE_JSON_SCHEMA, STRENGTH_MODES,
@@ -293,9 +293,11 @@ def is_light_leg_workout(steps_json: str | None) -> bool:
         return False
 
 
-def strength_item_light(title: str, steps_json: str | None) -> bool:
-    """A saved strength day's `light` flag for the week rules' items: an upper/core day, or a light leg workout."""
-    return strength_focus(title) != "legs" or is_light_leg_workout(steps_json)
+def strength_rule_item(day: str, title: str, steps_json: str | None) -> dict:
+    """A saved strength day as a week rules' item (`{date, session_type, title, light}`): a leg day's title says so
+    (`strength_focus`), and `light` is True for an upper/core day or a light leg workout (`is_light_leg_workout`)."""
+    return {"date": day, "session_type": "strength", "title": title,
+            "light": strength_focus(title) != "legs" or is_light_leg_workout(steps_json)}
 
 
 def _leg_day_problems(workouts: list[dict]) -> list[tuple[str, str]]:
@@ -323,7 +325,7 @@ def _leg_day_problems(workouts: list[dict]) -> list[tuple[str, str]]:
                      for run_day, kind in beside
                      if not (workout.get("light") is True and run_allowed_beside_leg_day(kind))]
         if beside:  # a day that can't change (`fixed`: sent to the GM2) keeps the week's one place first
-            beside_run[day - timedelta(days=day.weekday())].append(
+            beside_run[plan_monday(day)].append(
                 (workout.get("fixed") is not True, workout["date"], [run_day for run_day, _ in beside]))
     # One problem per run beside it too, so another run beside a week's second leg day is new trouble.
     problems += [(day, f"{day}: a second leg day next to a run ({run_day}) in its week; at most one a week")

@@ -54,7 +54,7 @@ from backend.plan_cleanup import retire_or_remove_statements
 from backend.plan_pause import BUILD_ALLOWANCE, earliest_change_day
 from backend.plan_validation import (
     DEFAULT_PROGRESSION, PROGRESSIONS, RULE_REACH_DAYS, RUN_CAP_MIN_RANGE, goal_first_day, strength_focus,
-    strength_item_light, valid_run_cap,
+    strength_rule_item, valid_run_cap,
 )
 from backend.planned_workouts import (
     RUNS_TABLE, fail_batch_unless_exists, finish_past_plan, plan_week_upsert, planner_workout_insert,
@@ -319,8 +319,7 @@ def read_held_before_start(database: Database, user_id: str, first_day: str, tod
         " AND (status = 'completed' OR (status = 'planned' AND plan_id IS NULL))"
         " ORDER BY scheduled_date",
         (user_id, (start - timedelta(days=RULE_REACH_DAYS)).isoformat(), (start - timedelta(days=1)).isoformat()))
-    strength = [{"date": row["date"], "session_type": "strength", "title": row["title"],
-                 "light": strength_item_light(row["title"], row["steps_json"])} for row in database.execute(
+    strength = [strength_rule_item(row["date"], row["title"], row["steps_json"]) for row in database.execute(
         f"SELECT scheduled_date AS date, title, steps_json FROM workouts WHERE {STRENGTH_SQL}"
         " AND user_id = ? AND scheduled_date = ? AND status = 'completed'",
         (user_id, (start - timedelta(days=1)).isoformat()))]

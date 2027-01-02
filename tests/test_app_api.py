@@ -37,7 +37,7 @@ from tests.support.frozen_clock import frozen_datetime
 from tests.support.health_summaries import POOR_RECOVERY
 from tests.support.login_claims import login_claims
 from tests.support.plan_goals import ONBOARDING_BODY, ONBOARDING_BODY_WITH_STRENGTH, onboarding_body
-from tests.support.strength_replies import sample_strength_workout
+from tests.support.strength_replies import FULL_LEGS, LIGHT_LEGS, sample_strength_workout
 from tests.support.strength_sets import save_session, save_sets
 
 JAS_EMAIL = "jas@example.test"
@@ -1774,7 +1774,7 @@ def test_an_app_resume_names_the_leg_day_it_took_off_beside_a_moved_long_run(bac
         plan_row(plan_id, sub, status="paused", paused_on="2026-12-01", strength_days_per_week=1),
         workout_row(sub, plan_id, day="2026-12-01", session_type="long_easy_run", planned_duration_seconds=2700),
         strength_workout_row(sub, plan_id, day="2026-12-03", strength_id="legs-thu",
-                             steps_json=json.dumps(sample_strength_workout(sets_per_exercise=2))),
+                             steps_json=LIGHT_LEGS),
     ])
 
     resumed = _plan_change(database, sub, "resume")
@@ -2504,7 +2504,7 @@ def test_a_run_moved_next_to_a_saved_leg_strength_day_is_refused_and_saves_nothi
         workout_row(sub, plan_id, day="2026-12-02", workout_id="wed", session_type="easy_run",
                     planned_duration_seconds=1800),
         strength_workout_row(sub, plan_id, day="2026-12-04", strength_id="legs-fri",
-                             steps_json=json.dumps(sample_strength_workout(sets_per_exercise=3))),
+                             steps_json=FULL_LEGS),
     ])
     before = _live_runs(database, plan_id)
 
@@ -2517,7 +2517,7 @@ def test_a_run_moved_next_to_a_saved_leg_strength_day_is_refused_and_saves_nothi
     assert _reschedule(database, sub, "wed", {"date": "2026-12-06"}).status == 200
     # Once the leg day is light, the easy run may go the day after it.
     database.execute("UPDATE workouts SET steps_json = ? WHERE id = 'legs-fri'",
-                     (json.dumps(sample_strength_workout(sets_per_exercise=2)),))
+                     (LIGHT_LEGS,))
     [moved] = database.execute("SELECT id FROM workouts WHERE type = 'run' AND status = 'planned'")
     assert _reschedule(database, sub, moved["id"], {"date": "2026-12-05"}).status == 200
 
@@ -2817,7 +2817,7 @@ def test_a_run_she_adds_on_the_other_side_of_a_leg_day_that_already_has_a_run_be
     plan_id = new_id()
     database.batch([plan_row(plan_id, sub, start_date="2026-11-30", weeks_total=2, strength_days_per_week=1),
                     strength_workout_row(sub, plan_id, day="2026-12-11",
-                                         steps_json=json.dumps(sample_strength_workout(sets_per_exercise=3))),
+                                         steps_json=FULL_LEGS),
                     workout_row(sub, None, day="2026-12-10", title="Added run", session_type="easy_run")])
 
     added = _add_run(database, sub, {"id": new_id(), "date": "2026-12-12", "minutes": 30})

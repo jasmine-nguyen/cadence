@@ -174,10 +174,15 @@ def read_day_comparison_workouts(database: Database, user_id: str, day: str) -> 
     return database.execute(_DAY_COMPARISON_SQL, (user_id, day, day))
 
 
+def held_workouts_statement(user_id: str, first_day: str, last_day: str) -> tuple[str, tuple]:
+    """`read_held_workouts` as a statement, to read with others in one trip (`database.read_many`)."""
+    return _LIVE_HELD_SQL, (user_id, first_day, last_day)
+
+
 def read_held_workouts(database: Database, user_id: str, first_day: str, last_day: str) -> list[dict]:
     """The user's live workouts from first_day to last_day still planned or done (not missed), by date,
     including the done one-offs saved for unplanned runs."""
-    return database.execute(_LIVE_HELD_SQL, (user_id, first_day, last_day))
+    return database.execute(*held_workouts_statement(user_id, first_day, last_day))
 
 
 TOO_BUSY_SKIP_REASON = "too-busy"  # the one skip the nightly check makes up like a miss (`missed_run_moves`)

@@ -30,9 +30,11 @@ from datetime import date, datetime, timedelta, timezone
 
 from backend.db import Database, TursoSqlError, backend_name, connect
 from backend.plan_overview import plan_week_and_count
-from backend.planned_workouts import guarded_adjustment_insert, shift_planned_workouts_statements
+from backend.planned_workouts import (
+    guarded_adjustment_insert, replace_workout_update, shift_planned_workouts_statements,
+)
 from backend.planned_workouts import RUNS_TABLE, first_day_sql, is_short_week_1, read_active_plan
-from backend.plan_validation import NON_RUN_SESSION_TYPES, leg_days_newly_broken, strength_item_light
+from backend.plan_validation import NON_RUN_SESSION_TYPES, leg_days_newly_broken, strength_rule_item
 from backend.secrets import get_secrets
 from backend.strength_days import (
     STRENGTH_SQL, STRENGTH_TITLES, UPPER_CORE_SQL, copy_plan_workout_set_sql, newest_focus_workout_sql, unsent_sql,
@@ -162,14 +164,14 @@ def _leg_day_statements(database: Database, user_id: str, plan_id: str, paused_o
     reach_from = (first_day - timedelta(days=1)).isoformat()
     rows = database.execute(
         "SELECT 'run' AS kind, id, scheduled_date, COALESCE(session_type, type) AS session_type, title, status,"
-        f" plan_id, NULL AS steps_json, 0 AS sent FROM {RUNS_TABLE} WHERE user_id = ?"
+        f" plan_id, NULL AS steps_json, 0 AS sent, NULL AS has_upper_copy FROM {RUNS_TABLE} WHERE user_id = ?"
         " AND status IN ('planned', 'completed') AND scheduled_date >= ?"
         " UNION ALL SELECT 'strength', id, scheduled_date, session_type, title, status, plan_id, steps_json,"
-        f" NOT {unsent_sql('workouts')}"
+        f" NOT {unsent_sql('workouts')}, NULL"
         f" FROM workouts WHERE {STRENGTH_SQL} AND user_id = ? AND plan_id = ? AND status IN ('planned', 'completed')"
         " AND scheduled_date >= ?"
-        " UNION ALL SELECT 'upper_copy', NULL, NULL, NULL, NULL, NULL, NULL,"
-        f" {newest_focus_workout_sql('?', UPPER_CORE_SQL)}, 0",
+        " UNION ALL SELECT 'upper_copy', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0,"
+        f" {newest_focus_workout_sql('?', UPPER_CORE_SQL)} IS NOT NULL",
         (user_id, min(paused_on, reach_from), user_id, plan_id, reach_from, plan_id))
 
     def run_items(offset: int) -> list[dict]:
@@ -186,35 +188,33 @@ def _leg_day_statements(database: Database, user_id: str, plan_id: str, paused_o
     strength, changeable = [], {}
     for row in rows:
         if row["kind"] == "strength":
-            item = {"date": row["scheduled_date"], "session_type": "strength", "title": row["title"],
-                    "light": strength_item_light(row["title"], row["steps_json"]), "fixed": bool(row["sent"])}
+            item = {**strength_rule_item(row["scheduled_date"], row["title"], row["steps_json"]),
+                    "fixed": bool(row["sent"])}
             strength.append(item)
             if row["status"] == "planned" and row["scheduled_date"] >= first_day.isoformat():
                 changeable[row["scheduled_date"]] = (row, item)
     before = run_items(0) + strength  # problems already there aren't the resume's doing: left as they are
     items = run_items(shift) + strength
-    [upper_copy] = [row["steps_json"] for row in rows if row["kind"] == "upper_copy"]
+    [has_upper_copy] = [row["has_upper_copy"] for row in rows if row["kind"] == "upper_copy"]
     statements, found = [], {"legs_to_upper_core": [], "legs_removed": [], "legs_sent_kept": []}
-    kept = set()
-    while broken := sorted(day for day in leg_days_newly_broken(before, items) - kept if day in changeable):
-        row, item = changeable.pop(broken[0])
+    unsent = f" AND {unsent_sql('workouts')}"
+    while broken := leg_days_newly_broken(before, items) & changeable.keys():
+        day = min(broken)
+        row, item = changeable.pop(day)
         if row["sent"]:
-            kept.add(broken[0])
-            found["legs_sent_kept"].append(broken[0])
-            continue
-        unsent = f" AND {unsent_sql('workouts')}"
-        if upper_copy is None:
+            found["legs_sent_kept"].append(day)
+        elif not has_upper_copy:
             items.remove(item)
-            statements.append((f"UPDATE workouts SET status = 'replaced' WHERE id = ? AND status = 'planned'{unsent}",
-                               (row["id"],)))
-            found["legs_removed"].append(broken[0])
+            replace_sql, replace_args = replace_workout_update(row["id"])
+            statements.append((replace_sql + unsent, replace_args))
+            found["legs_removed"].append(day)
         else:
             item["title"] = STRENGTH_TITLES["upper_core"]
             copy_sql = newest_focus_workout_sql("workouts.plan_id", UPPER_CORE_SQL)
             statements.append((f"UPDATE workouts SET session_type = 'upper_core', title = ?,"
                                f" {copy_plan_workout_set_sql(copy_sql)} WHERE id = ? AND status = 'planned'{unsent}",
                                (STRENGTH_TITLES["upper_core"], row["id"])))
-            found["legs_to_upper_core"].append(broken[0])
+            found["legs_to_upper_core"].append(day)
     return statements, {field: tuple(days) for field, days in found.items()}
 
 

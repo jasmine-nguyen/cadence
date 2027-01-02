@@ -16,10 +16,9 @@ from tests.support.account_logins import SECRET_WITH_OLD_LOGINS, STORED_COROS, S
 from tests.support.fake_coros_api import FakeCorosCalendar, easy_run_steps, melbourne_day, melbourne_today, unreadable_secret
 from tests.support.fake_coros_api import MELBOURNE
 
-from tests.support.strength_replies import sample_strength_workout
+from tests.support.strength_replies import FULL_LEGS, LIGHT_LEGS
 
 CREDS = SECRET_WITH_OLD_LOGINS
-LIGHT_LEGS = json.dumps(sample_strength_workout(sets_per_exercise=2))
 
 
 def _run_command(monkeypatch, database, *argv, get_secrets=lambda: dict(CREDS)):
@@ -516,7 +515,7 @@ def test_resume_makes_a_full_size_leg_day_a_moved_easy_run_now_sits_beside_upper
                              status="paused", paused_on="2026-12-01")
     database.batch([
         strength_workout_row(user_id, plan_id, day="2026-12-12", strength_id="leg",
-                             steps_json=json.dumps(sample_strength_workout(sets_per_exercise=3))),
+                             steps_json=FULL_LEGS),
         strength_workout_row(user_id, plan_id, day="2026-11-30", focus="upper_core", title="Upper body",
                              steps_json="upper saved", status="completed"),
     ])
@@ -537,7 +536,7 @@ def test_resume_leaves_a_leg_day_alone_when_no_moved_run_comes_next_to_it(backen
                              status="paused", paused_on="2026-12-01")
     database.batch([
         strength_workout_row(user_id, plan_id, day="2026-12-18", strength_id="fri",
-                             steps_json=json.dumps(sample_strength_workout(sets_per_exercise=3))),
+                             steps_json=FULL_LEGS),
         workout_row(user_id, None, day="2026-12-19", title="Added run", session_type="easy_run"),
     ])
 
@@ -560,7 +559,7 @@ def test_resume_still_takes_off_a_leg_day_that_already_had_a_run_beside_it_when_
                              status="paused", paused_on="2026-12-01")
     database.batch([
         strength_workout_row(user_id, plan_id, day="2026-12-18", strength_id="fri",
-                             steps_json=json.dumps(sample_strength_workout(sets_per_exercise=3))),
+                             steps_json=FULL_LEGS),
         workout_row(user_id, None, day="2026-12-19", title="Added run", session_type="easy_run"),
     ])
 

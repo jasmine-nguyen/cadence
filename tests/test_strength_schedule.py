@@ -19,7 +19,9 @@ from tests.support.core_rows import (WEEK_2_MONDAY_10AM, busy_plan_refusals, new
 from tests.support.coach_usage import refused_at_limit, take_places, usage_kinds
 from tests.support.database import CountingDatabase, RacingDatabase
 from tests.support.fake_coros_api import MELBOURNE
-from tests.support.strength_replies import LIBRARY, OWNED, planned_sets, sample_strength_workout
+from tests.support.strength_replies import (
+    FULL_LEGS, LIBRARY, LIGHT_LEGS, OWNED, planned_sets, sample_strength_workout,
+)
 from tests.support.strength_sets import save_sets, squat_sets
 
 MONDAY_10AM = WEEK_2_MONDAY_10AM
@@ -134,19 +136,25 @@ def test_strength_days_are_added_on_free_days_then_removed_from_the_earliest_cha
         assert (_strength(database, plan_id), _saved_count(database, plan_id)) == before, code
 
 
+def _write_before_save(monkeypatch, write):
+    """Run `write(change)` between placing the strength days and saving them: something else saved meanwhile."""
+    placed = strength_schedule.plan_strength_change
+
+    def placed_then_written(*args, **kwargs):
+        change = placed(*args, **kwargs)
+        write(change)
+        return change
+
+    monkeypatch.setattr(strength_schedule, "plan_strength_change", placed_then_written)
+
+
 def test_a_run_landing_on_a_new_strength_day_while_it_saves_refuses_the_change_and_saves_nothing(
         backend_db, monkeypatch):
     database = backend_db[0]
     user_id, plan_id = _seed(database)
     before = (_strength(database, plan_id), _saved_count(database, plan_id))
-    placed = strength_schedule.plan_strength_change
-
-    def run_added_meanwhile(*args, **kwargs):
-        change = placed(*args, **kwargs)
-        database.batch([workout_row(user_id, None, day=change["inserts"][0]["date"])])  # she adds a run there
-        return change
-
-    monkeypatch.setattr(strength_schedule, "plan_strength_change", run_added_meanwhile)
+    _write_before_save(monkeypatch, lambda change: database.batch(  # she adds a run on the new day
+        [workout_row(user_id, None, day=change["inserts"][0]["date"])]))
     with pytest.raises(StrengthDaysError) as refused:
         change_strength_days(database, user_id, 2, MONDAY_10AM, limits_exempt=True)
 
@@ -326,10 +334,6 @@ def _seed_with_workouts(database, upper_core=True):
     return user_id, plan_id
 
 
-LIGHT_LEGS = json.dumps(sample_strength_workout(sets_per_exercise=2))  # 2 sets an exercise, 7 in all
-FULL_LEGS = json.dumps(sample_strength_workout(sets_per_exercise=3))
-
-
 def _seed_four_run_week(database, thursday="easy_run", saved_legs=LIGHT_LEGS):
     """Week 2 with runs Tue 8 (easy), Thu 10 (`thursday`), Sat 12 (easy) and Sun 13 (long), and the plan's saved
     workouts (`saved_strength_workout_rows`) with `saved_legs` as its leg workout."""
@@ -375,14 +379,8 @@ def test_a_leg_day_placed_between_easy_runs_saves_only_while_they_stay_easy_and_
         backend_db, monkeypatch, meanwhile, refused):
     database = backend_db[0]
     user_id, plan_id = _seed_four_run_week(database)
-    placed = strength_schedule.plan_strength_change
-
-    def changed_meanwhile(*args, **kwargs):
-        change = placed(*args, **kwargs)
-        database.execute(meanwhile, (LIGHT_LEGS,) if "?" in meanwhile else ())
-        return change
-
-    monkeypatch.setattr(strength_schedule, "plan_strength_change", changed_meanwhile)
+    _write_before_save(monkeypatch, lambda change: database.execute(
+        meanwhile, (LIGHT_LEGS,) if "?" in meanwhile else ()))
     if refused:
         with pytest.raises(StrengthDaysError) as error:
             change_strength_days(database, user_id, 2, MONDAY_10AM, limits_exempt=True)
