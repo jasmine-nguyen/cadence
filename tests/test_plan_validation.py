@@ -878,6 +878,11 @@ LEG_DAY_NEIGHBOUR_MOVES = {
     "easy_run_beside_a_leg_day_not_marked_light": (
         _run_moved_beside_wednesdays_leg_day("easy_run", None), ["strength_next_to_run"]),
     "a_second_light_leg_day_with_a_run_beside_it_in_one_week": (_SECOND_LEG_DAY_BESIDE_A_RUN, ["strength_next_to_run"]),
+    # Fri 11 is already the week's second leg day beside a run (Sat 12); Wednesday's run moved to Thu 10 puts another
+    # run beside it, on its other side: new trouble even though the week already broke the one-a-week cap.
+    "another_run_beside_a_weeks_already_second_leg_day": (
+        ([(7, EASY), (8, LEGS), (9, EASY), (11, LEGS), (12, EASY)],
+         [(7, EASY), (8, LEGS), (10, EASY), (11, LEGS), (12, EASY)], {8: True, 11: True}), ["strength_next_to_run"]),
 }
 
 
