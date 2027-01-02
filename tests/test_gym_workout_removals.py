@@ -76,7 +76,7 @@ def _her_sends(database, monkeypatch, tmp_path):
     save_shortlist_and_strength_day(database, user_id, plan_id, "2026-12-06", strength_id="tomorrow")
     push_strength_workouts(database, SPEEDIANCE_CREDS, user_id, TODAY, run=FakeSpeedianceCli(stdout="null"))
     database.execute("UPDATE workouts SET steps_json = ? WHERE id = 'tomorrow'",
-                     (json.dumps(sample_strength_workout(sets_per_exercise=2)),))
+                     (json.dumps(sample_strength_workout(sets_per_exercise=3)),))
     push_strength_workouts(database, SPEEDIANCE_CREDS, user_id, TODAY, run=FakeSpeedianceCli(stdout="null"))
 
     for day, status in (("2026-12-04", "skipped"), ("2026-12-03", "completed"), ("2026-12-02", "skipped"),

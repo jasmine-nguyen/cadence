@@ -11,14 +11,16 @@ from datetime import date, timedelta
 
 from backend.db import Database
 from backend.plan_validation import (
-    EASED_SETS_PER_EXERCISE, EASED_SETS_TOTAL, LEG_DAY_NEIGHBOUR_RUN_TYPES, strength_focus, strength_rule_item,
+    EASED_SETS_PER_EXERCISE, LEG_DAY_NEIGHBOUR_RUN_TYPES, TIRING_RUN_TYPES, strength_focus, strength_kind,
+    strength_rule_item,
 )
 from backend.planned_workouts import (
-    COPY_COLUMNS, DONE_STATUS, PLANNED_STATUS, SKIPPED_STATUS, can_skip, fail_batch_if_exists, plan_week,
+    COPY_COLUMNS, DONE_STATUS, PLANNED_STATUS, RUNS_TABLE, SKIPPED_STATUS, can_skip, fail_batch_if_exists, plan_week,
     replace_workout_update, reply_status,
 )
 
-# Strength days are `workouts` rows of type 'strength': `session_type` is the focus (legs or upper_core),
+# Strength days are `workouts` rows of type 'strength': `session_type` is the focus (legs or upper_core; a full-body day
+# is a leg day whose title says full body, `strength_kind_sql`),
 # `steps_json` the GM2 workout (speediance-cli's plan format, NULL until the coach has written it),
 # `planned_duration_seconds` the session length and `strength_goal` the plan's strength goal it was written for (NULL
 # counts as the plan's goal).
@@ -28,7 +30,9 @@ def strength_sql(alias: str = "") -> str:
 
 
 STRENGTH_SQL = strength_sql()
-STRENGTH_TITLES = {"legs": "Leg strength", "upper_core": "Upper body & core strength"}  # days placed in plain code
+# Days placed in plain code, by kind (`plan_validation.strength_kind`).
+STRENGTH_TITLES = {"legs": "Leg strength", "full_body": "Full body strength",
+                   "upper_core": "Upper body & core strength"}
 LEG_DAY_SWAPPED_WHY_TODAY = "Changed to upper body & core tonight."  # neutral: never the reason (health data)
 
 _STRENGTH_SQL = (
@@ -71,47 +75,40 @@ def plan_goal_sql(plan_sql: str) -> str:
 LEGS_SQL, UPPER_CORE_SQL = "'legs'", "'upper_core'"  # the foci as SQL literals
 
 
-def _written_for_plan_sql(alias: str, seconds_sql: str | None = None, goal_sql: str | None = None) -> str:
+def strength_kind_sql(alias: str) -> str:
+    """`plan_validation.strength_kind` of the strength day `alias`, in SQL: which of the plan's workouts it takes."""
+    return (f"CASE WHEN {alias}.session_type = {LEGS_SQL} AND {alias}.title LIKE '%full_body%' THEN 'full_body'"
+            f" ELSE {alias}.session_type END")
+
+
+def _written_for_plan_sql(alias: str) -> str:
     """The condition that the strength day `alias` holds a workout written for its plan's session length and goal
-    (a NULL goal counts as the plan's), or for `seconds_sql` and `goal_sql` when given."""
-    plan_sql = f"{alias}.plan_id"
-    seconds_sql = seconds_sql or plan_session_seconds_sql(plan_sql)
-    goal_sql = goal_sql or plan_goal_sql(plan_sql)
-    return (f"{alias}.planned_duration_seconds = {seconds_sql}"
-            f" AND ({alias}.strength_goal IS NULL OR {alias}.strength_goal = {goal_sql})")
+    (a NULL goal counts as the plan's)."""
+    return (f"{alias}.planned_duration_seconds = {plan_session_seconds_sql(f'{alias}.plan_id')}"
+            f" AND ({alias}.strength_goal IS NULL OR {alias}.strength_goal = {plan_goal_sql(f'{alias}.plan_id')})")
 
 
 def light_legs_sql(steps_sql: str) -> str:
-    """`plan_validation.is_light_leg_workout` as a condition on a stored workout (`steps_sql`, never NULL here): within
-    the eased caps; an unreadable one isn't light."""
-    sets_sql = f"COALESCE(json_array_length(exercise.value, '$.sets'), {EASED_SETS_TOTAL + 1})"  # no sets: not light
+    """`plan_validation.is_light_leg_workout` as a condition on a stored workout (`steps_sql`, never NULL here); an
+    unreadable one isn't light."""
+    sets_sql = f"COALESCE(json_array_length(exercise.value, '$.sets'), {EASED_SETS_PER_EXERCISE + 1})"  # none: not light
     return (f"CASE WHEN NOT json_valid({steps_sql}) THEN 0"
             f" WHEN json_type({steps_sql}, '$.exercises') IS NOT 'array' THEN 0"
             f" ELSE (SELECT COALESCE(MAX({sets_sql}), 0) <= {EASED_SETS_PER_EXERCISE}"
-            f" AND COALESCE(SUM({sets_sql}), 0) <= {EASED_SETS_TOTAL}"
             f" FROM json_each({steps_sql}, '$.exercises') exercise) END")
 
 
-def newest_focus_workout_sql(plan_sql: str, focus_sql: str, seconds_sql: str | None = None,
-                             goal_sql: str | None = None) -> str:
-    """The GM2 workout (`steps_json`) of the plan's newest live strength day of a focus with exercises written for the
-    plan's session length and goal (or `seconds_sql` and `goal_sql`; NULL with none): a replaced day's workout, or one
-    for another length or goal, is never reused, nor a full-size leg workout (`light_legs_sql`), as an easy run may sit
+def newest_kind_workout_sql(plan_sql: str, kind_sql: str) -> str:
+    """The GM2 workout (`steps_json`) of the plan's newest live strength day of a kind (`strength_kind_sql`) with
+    exercises written for the plan's session length and goal (NULL with none): a replaced day's workout, or one for
+    another length or goal, is never reused, nor a full-size leg workout (`light_legs_sql`), as an easy run may sit
     beside any leg day."""
     return ("(SELECT newest.steps_json FROM workouts newest"
-            f" WHERE {strength_sql('newest')} AND newest.plan_id = {plan_sql} AND newest.session_type = {focus_sql}"
+            f" WHERE {strength_sql('newest')} AND newest.plan_id = {plan_sql} AND {strength_kind_sql('newest')} = {kind_sql}"
             " AND newest.steps_json IS NOT NULL AND newest.status != 'replaced'"
-            f" AND {_written_for_plan_sql('newest', seconds_sql, goal_sql)}"
+            f" AND {_written_for_plan_sql('newest')}"
             f" AND (newest.session_type != {LEGS_SQL} OR {light_legs_sql('newest.steps_json')})"
             " ORDER BY newest.created_at DESC, newest.scheduled_date DESC LIMIT 1)")
-
-
-def has_light_legs_sql(plan_id: str, session_minutes: int | None, strength_goal: str | None) -> tuple[str, tuple]:
-    """Whether the plan has a light leg workout to copy for `session_minutes` and `strength_goal` (None: the plan's
-    own), as a SELECT-list expression with its args."""
-    copy_sql = newest_focus_workout_sql("?", LEGS_SQL, f"COALESCE(? * 60, {plan_session_seconds_sql('newest.plan_id')})",
-                                        f"COALESCE(?, {plan_goal_sql('newest.plan_id')})")
-    return f"{copy_sql} IS NOT NULL", (plan_id, session_minutes, strength_goal)
 
 
 def copy_plan_workout_set_sql(copy_sql: str) -> str:
@@ -122,52 +119,63 @@ def copy_plan_workout_set_sql(copy_sql: str) -> str:
             " strength_progress_json = NULL")
 
 
-def change_focus_statement(strength_id: str, focus: str, why_today: str | None = None) -> tuple[str, tuple]:
-    """An UPDATE turning a planned, unsent strength day into `focus` on the same date, with a copy of the plan's newest
-    live workout of that focus at its length and goal. With none, its exercises are cleared, so the old focus's never
+def change_kind_statement(strength_id: str, kind: str, why_today: str | None = None) -> tuple[str, tuple]:
+    """An UPDATE turning a planned, unsent strength day into `kind` on the same date, with a copy of the plan's newest
+    live workout of that kind at its length and goal. With none, its exercises are cleared, so the old focus's never
     go out under the new name, and the fill writes them. `why_today` None keeps the day's own line."""
-    copy_sql = newest_focus_workout_sql("workouts.plan_id", f"'{focus}'")
+    copy_sql = newest_kind_workout_sql("workouts.plan_id", f"'{kind}'")
     return (f"UPDATE workouts SET session_type = ?, title = ?, why_today = COALESCE(?, why_today),"
             f" {copy_plan_workout_set_sql(copy_sql)} WHERE id = ? AND status = 'planned' AND {unsent_sql('workouts')}",
-            (focus, STRENGTH_TITLES[focus], why_today, strength_id))
+            (strength_focus(STRENGTH_TITLES[kind]), STRENGTH_TITLES[kind], why_today, strength_id))
 
 
 def upper_core_copy_sql(plan_sql: str) -> str:
-    """Whether the plan has an upper-body-and-core workout to copy (`newest_focus_workout_sql`), as a condition."""
-    return f"{newest_focus_workout_sql(plan_sql, UPPER_CORE_SQL)} IS NOT NULL"
+    """Whether the plan has an upper-body-and-core workout to copy (`newest_kind_workout_sql`), as a condition."""
+    return f"{newest_kind_workout_sql(plan_sql, UPPER_CORE_SQL)} IS NOT NULL"
 
 
 def leg_day_off_statement(strength_id: str, has_upper_copy: bool, why_today: str | None = None) -> tuple[str, tuple]:
     """An UPDATE taking a planned, unsent leg day off its legs: upper body and core with a copy of the plan's workout
-    (`change_focus_statement`), or, with none to copy (`upper_core_copy_sql`), off (`replaced`), so no day goes out
+    (`change_kind_statement`), or, with none to copy (`upper_core_copy_sql`), off (`replaced`), so no day goes out
     without exercises and no coach call is paid. A rerun matches nothing (no longer a planned leg day)."""
     if has_upper_copy:
-        sql, args = change_focus_statement(strength_id, "upper_core", why_today)
+        sql, args = change_kind_statement(strength_id, "upper_core", why_today)
     else:
         sql, args = replace_workout_update(strength_id)
         sql += f" AND {unsent_sql('workouts')}"
     return f"{sql} AND session_type = {LEGS_SQL}", args
 
 
-def strength_day_insert(user_id: str, plan_id: str, day: str, focus: str, title: str, why_today: str,
+def strength_day_insert(user_id: str, plan_id: str, day: str, title: str, why_today: str,
                         created_at: str, status_sql: str = "'planned'", status_args: tuple = ()) -> tuple[str, tuple]:
-    """One new strength day's INSERT, with a copy of the plan's newest live workout of its focus at the plan's session
-    length and goal (none yet: no exercises, as on a new plan's days), tagged with the plan's goal. `status_sql` (with
+    """One new strength day's INSERT, its focus and kind from `title`, with a copy of the plan's newest live workout of
+    its kind at the plan's session length and goal (none yet: no exercises, as on a new plan's days), tagged with the
+    plan's goal. `status_sql` (with
     `status_args`) may be a guard expression that is NULL, failing its batch, when the day can't be saved."""
     return (
         "INSERT INTO workouts (id, user_id, plan_id, type, scheduled_date, session_type, title, why_today, status,"
         " created_at, planned_duration_seconds, strength_goal, steps_json) VALUES (?, ?, ?, 'strength', ?, ?, ?, ?,"
-        f" {status_sql}, ?, {plan_session_seconds_sql('?')}, {plan_goal_sql('?')}, {newest_focus_workout_sql('?', '?')})",
-        (str(uuid.uuid4()), user_id, plan_id, day, focus, title, why_today, *status_args, created_at, plan_id,
-         plan_id, plan_id, focus),
+        f" {status_sql}, ?, {plan_session_seconds_sql('?')}, {plan_goal_sql('?')}, {newest_kind_workout_sql('?', '?')})",
+        (str(uuid.uuid4()), user_id, plan_id, day, strength_focus(title), title, why_today, *status_args, created_at,
+         plan_id, plan_id, plan_id, strength_kind(title)),
     )
 
 
-def beside_leg_refused_sql() -> str:
-    """The condition that a run row may not sit beside a light leg day: any kind but
-    `LEG_DAY_NEIGHBOUR_RUN_TYPES` (an unknown or missing one included)."""
-    allowed = ", ".join(f"'{kind}'" for kind in LEG_DAY_NEIGHBOUR_RUN_TYPES)
-    return f"(session_type IS NULL OR session_type NOT IN ({allowed}))"
+def light_leg_run_clash(user_id: str, day: date) -> tuple[str, tuple]:
+    """A SELECT finding a run a light leg day on `day` can't have (`plan_validation._leg_day_problems`): one on its day,
+    one the day after that isn't easy (an unknown kind included), or one the day before that isn't, unless it's a hard
+    or long one and no run follows the leg day."""
+    def kinds(names: tuple[str, ...]) -> str:
+        return ", ".join(f"'{name}'" for name in names)
+
+    before, after = (day - timedelta(days=1)).isoformat(), (day + timedelta(days=1)).isoformat()
+    live = f"FROM {RUNS_TABLE} {{0}} WHERE {{0}}.user_id = ? AND {{0}}.status IN ('planned', 'completed')"
+    return (f"SELECT 1 {live.format('beside')} AND (beside.scheduled_date = ?"
+            f" OR (beside.scheduled_date IN (?, ?)"
+            f" AND COALESCE(beside.session_type, '') NOT IN ({kinds(LEG_DAY_NEIGHBOUR_RUN_TYPES)})"
+            f" AND NOT (beside.scheduled_date = ? AND COALESCE(beside.session_type, '') IN ({kinds(TIRING_RUN_TYPES)})"
+            f" AND NOT EXISTS (SELECT 1 {live.format('following')} AND following.scheduled_date = ?))))",
+            (user_id, day.isoformat(), before, after, before, user_id, after))
 
 
 def strength_clash_where(user_id: str, plan_id: str, run_days: list[str], seen: list[dict]) -> tuple[str, tuple]:
@@ -204,26 +212,26 @@ def needs_workout_where(plan_id: str, rewrite_from: str) -> tuple[str, tuple]:
 
 
 def copy_workouts_statement(plan_id: str, rewrite_from: str) -> tuple[str, tuple]:
-    """An UPDATE giving each day `needs_workout_where` matches a copy of the plan's newest live workout of its focus at
+    """An UPDATE giving each day `needs_workout_where` matches a copy of the plan's newest live workout of its kind at
     the plan's session length and goal, when there is one (no paid call), clearing why the old weights were set; a day
     with no copy keeps what it has (the fill writes a leg day light when the plan has only a full-size one)."""
     needs_sql, needs_args = needs_workout_where(plan_id, rewrite_from)
-    copy_sql = newest_focus_workout_sql("workouts.plan_id", "workouts.session_type")
+    copy_sql = newest_kind_workout_sql("workouts.plan_id", strength_kind_sql("workouts"))
     return (f"UPDATE workouts SET {copy_plan_workout_set_sql(copy_sql)} WHERE {needs_sql} AND {copy_sql} IS NOT NULL",
             needs_args)
 
 
-def store_workout_statement(plan_id: str, rewrite_from: str, focus: str, steps_json: str, session_minutes: int,
+def store_workout_statement(plan_id: str, rewrite_from: str, kind: str, steps_json: str, session_minutes: int,
                             strength_goal: str) -> tuple[str, tuple]:
-    """An UPDATE storing the coach's workout on each day of the focus `needs_workout_where` matches, only while the
+    """An UPDATE storing the coach's workout on each day of the kind `needs_workout_where` matches, only while the
     plan still has the session length and goal it was written for. It clears why the old weights were set."""
     needs_sql, needs_args = needs_workout_where(plan_id, rewrite_from)
     seconds = session_minutes * 60
     return ("UPDATE workouts SET steps_json = ?, planned_duration_seconds = ?, strength_goal = ?,"
             " strength_progress_json = NULL"
-            f" WHERE {needs_sql} AND session_type = ? AND {plan_session_seconds_sql('workouts.plan_id')} = ?"
+            f" WHERE {needs_sql} AND {strength_kind_sql('workouts')} = ? AND {plan_session_seconds_sql('workouts.plan_id')} = ?"
             f" AND {plan_goal_sql('workouts.plan_id')} = ?",
-            (steps_json, seconds, strength_goal, *needs_args, focus, seconds, strength_goal))
+            (steps_json, seconds, strength_goal, *needs_args, kind, seconds, strength_goal))
 
 
 def strength_clash_guard(user_id: str, plan_id: str, run_days: list[str],

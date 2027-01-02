@@ -125,7 +125,7 @@ started may still have created the workout, so check the Speediance app before p
 
 After the calendar sync (even a failed one, or none when reading COROS, asking the coach or saving its change
 failed), the nightly check sends **tomorrow's** planned strength
-day (active plan) to the GM2 as `Cadence · YYYY-MM-DD · Legs` (or `· Upper-Core`), once. Each send is
+day (active plan) to the GM2 as `Cadence · YYYY-MM-DD · Legs` (or `· Full-Body`, `· Upper-Core`), once. Each send is
 recorded in `strength_pushes` (name, date, sha256 of the workout, version, `sending`/`sent`/`failed`)
 before the tool runs, and in `strength_push_history` (the same, without the error, in the same batch). Removing a plan
 she never trained on deletes its `strength_pushes` rows but never the history, and "already sent" and the next
@@ -370,33 +370,34 @@ It prints counts per accessory and tab, then what it left out: other tabs, bad i
 
 ### Strength coach (`strength_generation.py`)
 
-The coach writes one GM2 session from her saved shortlist: `legs`, or `upper_core` (no leg or
-full-body exercises). It sees the shortlist text, each attachment's starting weight
+The coach writes one GM2 session from her saved shortlist: `legs`, `full_body` (legs, a pull, a push
+and core), or `upper_core` (no leg or full-body exercises). It sees the shortlist text, each attachment's starting weight
 (`STARTING_WEIGHTS_KG`, cautious defaults; the ceiling for an exercise she hasn't done), each done exercise's
 ceiling (`exercise_ceilings_kg`: what she lifted plus one step, "Next strength weights" above) and
 her recovery and cycle summaries. `plan_validation.check_strength_workout` checks the reply (ids,
-weights, 3–10 exercises, 1–5 sets, 1–30 reps, 30–240 s rest, mode 1, the focus, and at most 2 sets
+weights, 3–10 exercises, 1–3 sets, 30–240 s rest, mode 1, the focus, the set and rep limits in
+`docs/strength-research.md` (`strength_limits`, sent to the coach as `limits`), blocked exercise names, at most 2 sets
 an exercise and 12 in all on an eased day, and the session length below) and sends a failing one
 back once. The session must fit the plan's length (`plans.strength_session_minutes`: 20, 30 or 45,
 picked in onboarding; older plans 30), estimated in plain code (`estimate_strength_seconds`: 45 s
 set-up per exercise, plus 4 s a rep and each set's rest): at most the length, and at least
-three-quarters of it unless eased. Each strength day records the length its workout was written for
+three-quarters of it on an `upper_core` day that isn't eased. Each strength day records the length its workout was written for
 (`workouts.planned_duration_seconds` on the strength day), and a new day copies only a workout of the plan's length. Her
 strength goal (`plans.strength_goal`: `running` or `tone`, migration 0036; older plans `running`) shapes the session:
-`tone` asks for 10–15 reps over several muscles and holds each muscle to 4 sets a session (`TONE_SETS_PER_MUSCLE`,
-checked). The plan coach gets it too and fits a weekly leg day when the week's rules leave room. Each workout records
+its reps, rest and what goes first when time is short (prompt only). Both goals train the legs: a new plan is refused
+when a week has room for a leg day and none (`_missing_leg_day_problems`). Each workout records
 the goal it was written for (`workouts.strength_goal`, migration 0043; NULL counts as the plan's), and copies match it as
 they match the length. `POST /plan/strength-goal` (`strength_schedule.change_strength_goal`, plain code) changes
-the goal on a plan with strength days: never a day's count, date or length. With `addLegDays` (`tone` only, the same
-goal again too) one planned, unsent upper/core day a plan week also becomes a light leg day where the leg-day rule
+the goal on a plan with strength days: never a day's count, date or length. With `addLegDays` (the same
+goal again too) one planned, unsent upper/core day a plan week also becomes a light leg or full-body day (`leg_day_kinds`) where the leg-day rule
 leaves room (`plan_leg_day_switches`: a day with no run the next day first, then the earliest; a week that has a leg
 day, a skipped one included, is left alone; a week with one strength day gives that one up). It copies the plan's light
 leg workout or has its exercises cleared for the fill (asking again retries a fill that never stored them). One save with the goal: a run or strength day changed meanwhile
 fails it all (`plan_changed`). Upcoming unsent planned days (from the
 earliest change day an hour from now) copy a workout of the new goal when the plan has one, else the fill job
-(`plan_generation.fill_strength_days`) asks the coach once per focus, under a `strength_fill` place. A rewrite overwrites the upcoming days, so switching back
+(`plan_generation.fill_strength_days`) asks the coach once per kind (legs, full body, upper body and core), under a `strength_fill` place. A rewrite overwrites the upcoming days, so switching back
 is free only while a sent, past or done day still holds a workout for that goal and length. The workout is named
-`Cadence · <title>`. A new plan asks it once per focus its strength days use and stores the workout
+`Cadence · <title>`. A new plan asks it once per kind its strength days use and stores the workout
 on those days (the strength day's `workouts.steps_json`, see plan generation); the nightly check sends it to
 the machine the night before (see "Nightly push to the GM2"). Print a sample to review (one paid Claude call, two on a retry):
 
@@ -1129,7 +1130,7 @@ row (`CHECK_IN_THRESHOLD`) Today's bell gets a badge; paused plans never trigger
   10% of this week's planned total (20% under 60 min; habit plans 5%, 10% under 60), never on a skipped date). A check-in never adds running time, the nightly
   coach's rule: the plan weeks a shift touches (the rest of this one, each restart week) hold no more after it
   (restart runs in, the runs from `restart_from` moved out, changes applied) than those same dates had planned
-  before, a minute allowed for rounding (`runs_from_restart` carries each moved run's `duration_min` and `run_min`;
+  before, a minute allowed for rounding (`runs_from_restart` carries each moved run's kind, `duration_min` and `run_min`;
   each cap above holds in running minutes too: `restart_rules` `longest_run_run_min`, `week_total_run_min`). This
   week and each restart week count whole minutes per run, then add them up (`planned_workouts.week_level`, shared with
   the hold week and the pace change). A shift doesn't move strength days, so one whose
@@ -1379,9 +1380,10 @@ Without `--dry-run` it saves the checked plan and its runs in one transaction
 on COROS; the nightly check adds the rest night by night. Strength days are saved
 in the same transaction as `workouts` rows of type `strength`, each with its
 focus in `session_type` (`plan_validation.strength_focus`: `upper_core` when the title says upper or
-core, else `legs`). Then the strength coach is asked once per focus the plan uses
+core, else `legs`; a full-body day is `legs` with a title that says so, `strength_kind`). Then the strength coach is
+asked once per kind the plan uses
 (one paid call each, two on a retry) and its GM2 workout, in speediance-cli's plan
-format, goes in `steps_json` on every day of that focus. In the app's build the
+format, goes in `steps_json` on every day of that kind. In the app's build the
 strength calls get what's left of the plan call's 540 s (`CLIENT_TIMEOUT_S`; none
 starts with under 90 s left), so the build stays inside its 900 s Lambda. A failed
 strength call leaves those days with `steps_json` NULL and doesn't fail the plan (the
@@ -1539,7 +1541,7 @@ starting and goal minutes are guesses in the constants block at the top of the f
 - **Near 22:00:** a build finishing then can sync COROS at the same time as the
   nightly check.
 - **Cost:** one paid Opus call per build, two if the first reply fails the checks,
-  plus one strength call per focus the plan's strength days use (two on a retry).
+  plus one strength call per kind the plan's strength days use (two on a retry).
 - The goal (age, injuries) is kept in the run row for the worker only: never in
   a reply, a log or the async payload.
 
@@ -1552,7 +1554,8 @@ every run has watch steps (blocks repeated at least once, steps over 0 seconds),
 one workout a date, exactly `run_days` runs a week (at most, in a part week at
 the end) and at most `strength_days` strength days, never three runs in a row,
 at most one interval or fartlek a week, "the leg-day rule" in
-AGENTS.md (a strength title without upper or core is a leg day; every leg workout is written light), no back-to-back runs on up to 3 runs a week, and the progression's limits on each
+AGENTS.md (a strength title without upper or core, or with full body, is a leg day; every leg workout is written
+light), leg days a day apart, at most 2 a week and one wherever a week has room, no back-to-back runs on up to 3 runs a week, and the progression's limits on each
 week, each run and deload weeks (`docs/running-plan-research.md`; the week after a deload may climb back). Adjustment:
 dates from tomorrow to today + 7, each change fits its action and the coming
 week, every added or changed run has watch steps (as a new plan), only today's missed or skipped workouts can be moved
@@ -1568,7 +1571,8 @@ leg day and the run beside it, a date and its count, a week and its count of har
 sessions, three run dates), so a break the week already had never hides another of the
 same kind (common after a resume: runs shift, strength days don't); the app's run move
 (`check_reschedule`) compares them the same way. Every cross-day rule
-sees `RULE_REACH_DAYS` (2, for three runs in a row; a leg day needs 1) either side
+sees `RULE_REACH_DAYS` (2, for three runs in a row, and for a leg day with a run two days
+apart either side) either side
 of the days a reply may change, on both edges: the 2 days before tomorrow (today
 and yesterday; on a check-in, which runs during the day, today's planned or done
 runs and today's COROS runs from outside a Cadence entry, which the 22:00 check

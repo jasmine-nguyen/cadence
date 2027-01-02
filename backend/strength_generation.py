@@ -1,11 +1,11 @@
-"""The strength coach: one GM2 strength session (legs, or upper body and core) from her saved shortlist,
+"""The strength coach: one GM2 strength session (legs, full body, or upper body and core) from her saved shortlist,
 checked in plain code (`plan_validation.check_strength_workout`, one retry) and given in speediance-cli's plan
 format. The coach sees her recovery and cycle summaries only (never values or dates); none of it is printed, and
 neither is the coach's rationale (it could quote them): the command prints the workout only.
 
 Run from the repo root to print a sample for review (nothing is saved or sent to the machine):
 
-    python -m backend.strength_generation --focus legs|upper_core [--minutes 20|30|45] [--goal running|tone]
+    python -m backend.strength_generation --focus legs|full_body|upper_core [--minutes 20|30|45] [--goal running|tone]
         [--ease-off] [--user-id ID] [--speediance-dry-run]
 
 `--minutes` is the session's length (default 30); the checks refuse a workout that doesn't fit it.
@@ -26,7 +26,7 @@ from backend.coros_client import CADENCE_WORKOUT_PREFIX, MELBOURNE
 from backend.db import Database, backend_name, connect
 from backend.exercise_catalog import format_catalog_for_prompt, read_exercise_catalog
 from backend.menstrual_cycle import read_period_starts, summarise_cycle
-from backend.plan_validation import STRENGTH_SESSION_ESTIMATE, TONE_SETS_PER_MUSCLE
+from backend.plan_validation import STRENGTH_SESSION_ESTIMATE, strength_limits
 from backend.recovery_signals import read_recovery_summary
 from backend.secrets import get_secrets
 from backend.speediance_client import SpeedianceCliError, push_plan
@@ -51,9 +51,9 @@ def build_strength_request(database: Database, user_id: str, focus: str, today: 
                            strength_goal: str = DEFAULT_STRENGTH_GOAL) -> dict:
     """What the strength coach and the checks need. `exercises_by_id` is for the checks only; the session must fit
     `session_minutes` (the length she picked for the plan). `exercise_ceilings_kg`: the most for each exercise she has
-    done (else her attachment's starting weight). `strength_goal` tone caps the sets a muscle
-    (`max_sets_per_muscle`; null: no cap).
-    The session is eased when asked, on a legs day (always light), on poor recovery or in her cycle's easy window.
+    done (else her attachment's starting weight). `limits`: the session's set limits
+    (`plan_validation.strength_limits`; a leg or full-body day is always light, as it may sit beside an easy run).
+    The session is eased when asked, on poor recovery or in her cycle's easy window.
     A plan's standing workout
     (`for_whole_plan`) ignores today's recovery and cycle: one bad day mustn't ease every strength day of the plan."""
     rows = read_exercise_catalog(database, user_id)
@@ -71,13 +71,11 @@ def build_strength_request(database: Database, user_id: str, focus: str, today: 
         "exercise_ceilings_kg": exercise_ceilings_kg(database, user_id),
         "recovery": recovery,
         "cycle": cycle,
-        # A leg day may sit beside an easy run (`plan_validation.run_allowed_beside_leg_day`), so it's always light.
-        "ease_off": bool(ease_off or focus == "legs" or (recovery and recovery["poor"])
-                         or (cycle and "easy_days" in cycle)),
+        "ease_off": bool(ease_off or (recovery and recovery["poor"]) or (cycle and "easy_days" in cycle)),
         "session_minutes": session_minutes,
         "session_estimate": dict(STRENGTH_SESSION_ESTIMATE),
         "strength_goal": strength_goal,
-        "max_sets_per_muscle": TONE_SETS_PER_MUSCLE if strength_goal == "tone" else None,
+        "limits": strength_limits(focus, session_minutes),
     }
 
 

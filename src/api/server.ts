@@ -765,14 +765,14 @@ export interface StrengthGoalReply {
 
 /**
  * `POST /plan/strength-goal`: sets the active plan's strength goal (never its strength days' dates or session length).
- * Tone also turns one upper body and core day a week into a light leg day where her runs leave room, on a plan
- * already on tone too.
+ * It also turns one upper body and core day into a light leg day in each week without one where her runs leave room,
+ * the same goal saved again included.
  * A 409's `code` says why it was refused (nothing saved).
  */
 export function setStrengthGoal(strengthGoal: StrengthGoal): Promise<StrengthGoalReply> {
   return serverFetch<StrengthGoalReply>("/plan/strength-goal", {
     method: "POST",
-    body: JSON.stringify({ strengthGoal, addLegDays: strengthGoal === "tone" }),
+    body: JSON.stringify({ strengthGoal, addLegDays: true }),
   });
 }
 

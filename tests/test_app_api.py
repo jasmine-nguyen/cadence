@@ -1765,14 +1765,15 @@ def test_she_can_pause_the_real_plan_and_resume_it_from_tomorrow_or_after_10pm_f
 
 
 def test_an_app_resume_names_the_leg_day_it_took_off_beside_a_moved_long_run(backend_db, monkeypatch):
-    # Tue 1 Dec, 21:00 Melbourne: back tomorrow, so Tuesday's long run moves a day to Wed 2, beside Thursday 3's light
-    # leg day. The plan has no upper-body-and-core workout to copy, so the leg day is taken off, and the reply says so.
+    # Tue 1 Dec, 21:00 Melbourne: back tomorrow, so Tuesday's long run moves a day to Wed 2 and Thursday's easy run to Fri
+    # 4, either side of Thursday 3's light leg day. The plan has no upper-body-and-core workout to copy, so the leg day is taken off, and the reply says so.
     database = backend_db[0]
     sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc))
     plan_id = new_id()
     database.batch([
         plan_row(plan_id, sub, status="paused", paused_on="2026-12-01", strength_days_per_week=1),
         workout_row(sub, plan_id, day="2026-12-01", session_type="long_easy_run", planned_duration_seconds=2700),
+        workout_row(sub, plan_id, day="2026-12-03", session_type="easy_run", planned_duration_seconds=1800),
         strength_workout_row(sub, plan_id, day="2026-12-03", strength_id="legs-thu",
                              steps_json=LIGHT_LEGS),
     ])
@@ -4492,7 +4493,7 @@ def test_post_plan_strength_goal_saves_her_goal_starts_the_rewrite_only_when_nee
                               start_strength_fill=starter)
 
     for body in ({"strengthGoal": "bulk-secret"}, {"strengthGoal": None}, {}, None, ["tone"],
-                 {"strengthGoal": "tone", "addLegDays": 1}, {"strengthGoal": "running", "addLegDays": True}):
+                 {"strengthGoal": "tone", "addLegDays": 1}):
         refused = call(body)
         assert (refused.status, refused.body) == (400, {"error": "bad strength goal"}), body  # never echoes it
 

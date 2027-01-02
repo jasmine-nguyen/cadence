@@ -116,7 +116,7 @@ Code checks the run and strength counts, and how runs sit next to each other.
 - Exactly `run_days` runs and `strength_days` strength days each week, with at least one rest day.
 - With 2 or 3 runs a week, never run two days in a row. With 4, one pair of run days in a row is fine, never the day after the long run. Never more than two run days in a row.
 - A short week 1 (`first_day` after `start_date`) holds exactly `first_week_split.run_days` runs and at most `first_week_split.strength_days` strength days. Week 2 builds from week 1 as if its missing runs were added at its shortest run's length, not from week 1's lower total.
-- `held_before_start` lists her runs (today's too, only when today is within 2 days before `first_day`) and done strength day in the days just before `first_day` (`date`, `session_type`, and a strength day's `title`; one without "upper" or "core" is a leg day, and only one with `light` true may have an easy run or walk-run beside it). You can't change them, but they count for the rules on run days in a row and on leg days.
+- `held_before_start` lists her runs (today's too, only when today is within 2 days before `first_day`) and done strength day in the days just before `first_day` (`date`, `session_type`, and a strength day's `title`, and whether it was `light`). You can't change them, but they count for the rules on run days in a row and on leg days.
 - Choose the run days and the strength days together, as one week, with the strength guide below.
 
 ## Background

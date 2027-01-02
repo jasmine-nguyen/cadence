@@ -29,7 +29,7 @@ from tests.support.fake_coros_api import COROS_CREDS, easy_run_steps
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.plan_replies import (
     change, easy_run_workout, sample_adjustment, sample_plan, sample_situation)
-from tests.support.strength_replies import sample_strength_workout
+from tests.support.strength_replies import FULL_LEGS
 
 CREDS = {"CLAUDE_API_KEY": "sk-test-not-real"}
 
@@ -1056,7 +1056,7 @@ def test_a_run_moved_onto_either_edge_of_the_coachs_days_is_held_to_the_days_jus
     database, user_id, plan_id, ids = _seeded(backend_db, *runs)
     if rule == "leg_day":
         database.batch([strength_workout_row(user_id, plan_id, day=outside[0].isoformat(),  # full size
-                                             steps_json=json.dumps(sample_strength_workout()))])
+                                             steps_json=FULL_LEGS)])
     done_today = [WorkoutOutcome(ids[key], "Easy run", "completed", "a", 30.0, 30, None)
                   for key, run_day, run_status in runs if run_day == today.isoformat() and run_status == "completed"]
     move = change("move", ids["mover"], mover.isoformat(), day.isoformat())
@@ -1099,7 +1099,7 @@ def test_a_restart_run_on_either_edge_of_the_restart_weeks_is_held_to_the_days_j
     database.execute("UPDATE plans SET target_date = '2027-01-10' WHERE id = ?", (plan_id,))
     if rule == "leg_day":
         database.batch([strength_workout_row(user_id, plan_id, day=leg_day.isoformat(),  # full size
-                                             steps_json=json.dumps(sample_strength_workout()))])
+                                             steps_json=FULL_LEGS)])
     start = date(2026, 11, 16)
     # The edge run, plus a Wednesday run in any other restart week (each needs one).
     restart_days = [day] + [restart_from + timedelta(days=offset + 2) for offset in range(0, shift, 7)
@@ -1221,7 +1221,7 @@ def test_a_check_ins_data_carries_her_strength_days_through_the_day_after_a_shif
     situation = plan_adjustment.build_situation(database, user_id, TUESDAY, DayComparison(outcomes=[], extras=[]),
                                                 check_in={"reason": "busy", "missed_in_a_row": 2, "missed_runs": []})
 
-    assert situation["check_in"]["runs_from_restart"] == [{"date": "2026-12-06", "duration_min": 30, "run_min": 30}]
+    assert situation["check_in"]["runs_from_restart"] == [{"date": "2026-12-06", "session_type": "easy_run", "duration_min": 30, "run_min": 30}]
     assert [day["date"] for day in situation["strength_days"]] == ["2026-12-21"]
 
 

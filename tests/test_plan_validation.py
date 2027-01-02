@@ -12,7 +12,8 @@ from datetime import date, timedelta
 import pytest
 
 from backend.plan_validation import (
-    check_adjustment, check_check_in, check_new_plan, check_pace_change, check_reschedule, check_strength_workout,
+    _missing_leg_day_problems, check_adjustment, check_check_in, check_new_plan, check_pace_change, check_reschedule,
+    check_strength_workout,
     estimate_strength_seconds, is_light_leg_workout,
     strength_focus,
 )
@@ -45,7 +46,9 @@ def _minutes(week, per_run):
 PLAN_CASES = {
     # Good: 8 min a week while weeks are short, and the rebound after each deload.
     "valid": (sample_plan(), True),
-    "upper_body_strength_next_to_a_run": (plan_with_strength("2026-11-24", "Upper body and core"), True),
+    "upper_body_strength_next_to_a_long_run": (plan_with_strength("2026-11-28", "Upper body and core"), True),
+    # Tue 24 Nov sits between easy runs, so that week's only strength day must work the legs; the last week needn't.
+    "no_leg_day_in_a_week_with_room_for_one": (plan_with_strength("2026-11-24", "Upper body and core"), False),
     "unknown_session_type": (plan_with_workout(0, session_type="tempo"), False),
     "string_for_an_array": (plan_with(workouts="none"), False),
     "week_without_a_title": (plan_without_week_field(2, "title"), False),
@@ -55,6 +58,7 @@ PLAN_CASES = {
     "intervals_and_fartlek_in_one_week": (plan_with_workout(WEEK_8_MONDAY, session_type="fartlek"), False),
     # The plan's leg days are written light: between Mon's and Wed's easy runs is fine, beside Sun's long run isn't.
     "leg_strength_between_easy_runs": (plan_with_strength("2026-11-24", "Legs and glutes"), True),
+    "full_body_strength_next_to_a_long_run": (plan_with_strength("2026-11-28", "Full body and core"), False),
     "leg_strength_next_to_a_long_run": (plan_with_strength("2026-11-28", "Legs and glutes"), False),
     "over_15_percent": (_minutes(6, 19), False),  # 64 → 76 min; each run is only 3 min longer
     "over_8_min_in_a_short_week": (_minutes(2, 13), False),  # 40 → 52 min
@@ -533,10 +537,17 @@ def _restart_night(reason="busy", upcoming=(), skipped=(), before=(), longest=30
                        "longest_run_run_min": longest if longest_running is None else longest_running,
                        "week_total_run_min": week_total if week_running is None else week_running},
         skipped_dates_in_restart=list(skipped),
-        runs_before_restart=[{"workout_id": f"w-{day}", "date": day} for day in before],
-        runs_from_restart=[{"date": day, "duration_min": minutes,
+        runs_before_restart=[{"workout_id": f"w-{day}", "date": day, "session_type": "easy_run"} for day in before],
+        runs_from_restart=[{"date": day, "session_type": "easy_run", "duration_min": minutes,
                             "run_min": minutes if moving_running is None else moving_running}
                            for day, minutes in moving.items()])
+    return situation
+
+
+def _with_long_run_before(situation):
+    """`_restart_night` with every run just before the restart a long one."""
+    for run in situation["check_in"]["runs_before_restart"]:
+        run["session_type"] = "long_easy_run"
     return situation
 
 
@@ -608,6 +619,16 @@ CHECK_IN_CASES = {
         _check_in_reply(goal_shift_days=7, restart_workouts=_restart_runs(30, 3)),
         _restart_night(strength_days=[_strength_day("2026-12-09", "Legs and glutes")], moving={"2026-12-01": 30}),
         "2026-12-09: leg strength next to a run day (2026-12-08)"),
+    "a_shift_moves_an_easy_run_to_the_day_after_a_light_leg_day": (
+        _check_in_reply(goal_shift_days=7, restart_workouts=_restart_runs(30, 3)),
+        _restart_night(strength_days=[dict(_strength_day("2026-12-09", "Legs and glutes"), light=True)],
+                       moving={"2026-11-30": 30, "2026-12-03": 30, "2026-12-06": 30}), None),
+    # Sunday's long run before Monday's light leg day is fine until a restart run lands on Tuesday.
+    "a_restart_run_after_a_leg_day_with_a_long_run_before_it": (
+        _check_in_reply(goal_shift_days=7, restart_workouts=_restart_runs(1, 3)),
+        _with_long_run_before(_restart_night(
+            strength_days=[dict(_strength_day("2026-11-30", "Legs and glutes"), light=True)], before=["2026-11-29"])),
+        "2026-11-30: leg strength next to a run day (2026-11-29): long_easy_run"),
     "a_shift_moves_a_run_onto_a_strength_day": (
         _check_in_reply(goal_shift_days=7, restart_workouts=_restart_runs(30, 3)),
         _restart_night(strength_days=[_strength_day("2026-12-09", "Upper body and core")], moving={"2026-12-02": 30}),
@@ -867,24 +888,30 @@ def _run_moved_beside_wednesdays_leg_day(kind, light):
 _SECOND_LEG_DAY_BESIDE_A_RUN = ([(7, EASY), (8, LEGS), (9, EASY), (11, LEGS), (13, EASY)],
                                 [(7, EASY), (8, LEGS), (9, EASY), (11, LEGS), (12, EASY)], {8: True, 11: True})
 
-# A light leg day may have an easy run or walk-run beside it; anything else beside it (hard, long, strides, a kind the
-# rules don't know), any run beside a full-size leg day (or one not marked light), or a second leg day with a run
-# beside it in one plan week, is refused.
+LONG = ("long_easy_run", "Long run")
+# The day after a light leg day takes an easy run only (strides and walk-runs are easy); the day before takes a hard or
+# long run too when no run follows. Any run beside a full-size leg day (or one not marked light), a second leg day with
+# a run the day after in one plan week, and leg days two days in a row are refused.
 LEG_DAY_NEIGHBOUR_MOVES = {
     "easy_run_beside_a_light_leg_day": (_run_moved_beside_wednesdays_leg_day("easy_run", True), []),
     "walk_run_beside_a_light_leg_day": (_run_moved_beside_wednesdays_leg_day("walk_run", True), []),
     **{f"{kind}_beside_a_light_leg_day": (_run_moved_beside_wednesdays_leg_day(kind, True), ["strength_next_to_run"])
-       for kind in ("long_easy_run", "intervals", "fartlek", "benchmark", "strides", "tempo")},
+       for kind in ("long_easy_run", "intervals", "fartlek", "benchmark", "tempo")},
+    "strides_beside_a_light_leg_day": (_run_moved_beside_wednesdays_leg_day("strides", True), []),
+    "long_run_before_a_light_leg_day_with_rest_after": (
+        ([(7, LONG), (9, LEGS), (12, EASY)], [(8, LONG), (9, LEGS), (12, EASY)], {9: True}), []),
+    "long_run_before_a_light_leg_day_with_a_run_after": (
+        ([(7, LONG), (9, LEGS), (10, EASY)], [(8, LONG), (9, LEGS), (10, EASY)], {9: True}), ["strength_next_to_run"]),
+    "unknown_run_before_a_light_leg_day_with_rest_after": (
+        ([(7, ("tempo", "Run")), (9, LEGS)], [(8, ("tempo", "Run")), (9, LEGS)], {9: True}), ["strength_next_to_run"]),
+    "leg_days_two_days_in_a_row": (
+        ([(7, EASY), (9, LEGS), (11, LEGS)], [(7, EASY), (10, ("strength", "Full body strength")), (11, LEGS)],
+         {9: True, 10: True, 11: True}), ["strength_next_to_run"]),
     "easy_run_beside_a_full_size_leg_day": (
         _run_moved_beside_wednesdays_leg_day("easy_run", False), ["strength_next_to_run"]),
     "easy_run_beside_a_leg_day_not_marked_light": (
         _run_moved_beside_wednesdays_leg_day("easy_run", None), ["strength_next_to_run"]),
-    "a_second_light_leg_day_with_a_run_beside_it_in_one_week": (_SECOND_LEG_DAY_BESIDE_A_RUN, ["strength_next_to_run"]),
-    # Fri 11 is already the week's second leg day beside a run (Sat 12); Wednesday's run moved to Thu 10 puts another
-    # run beside it, on its other side: new trouble even though the week already broke the one-a-week cap.
-    "another_run_beside_a_weeks_already_second_leg_day": (
-        ([(7, EASY), (8, LEGS), (9, EASY), (11, LEGS), (12, EASY)],
-         [(7, EASY), (8, LEGS), (10, EASY), (11, LEGS), (12, EASY)], {8: True, 11: True}), ["strength_next_to_run"]),
+    "a_second_light_leg_day_with_a_run_after_it_in_one_week": (_SECOND_LEG_DAY_BESIDE_A_RUN, ["strength_next_to_run"]),
 }
 
 
@@ -1266,10 +1293,30 @@ def _set_value(index, key, value):
     return lambda reply: reply["exercises"][index]["sets"][0].update({key: value})
 
 
-def _second_squat(reply):
-    """3 more squat sets with short rests, so a 30-min session still fits."""
-    squat = reply["exercises"][1]
-    reply["exercises"].append({**squat, "sets": [{**one_set, "rest": 30} for one_set in squat["sets"]]})
+def test_the_leg_days_a_new_plan_is_asked_to_add_never_break_the_rules_together():
+    # Week 1's only strength day is Sunday 29 Nov, week 2's Monday 30: each has room for legs, but not both.
+    sunday, monday = [dict(_strength_day(day, "Upper body and core"), week=week, light=True)
+                      for day, week in (("2026-11-29", 1), ("2026-11-30", 2))]
+
+    problems = _missing_leg_day_problems([sunday, monday], [], last_week=4)
+
+    assert [problem.split(":")[0] for problem in problems] == ["week 1"]
+    assert _missing_leg_day_problems([dict(sunday, title="Legs"), monday], [], last_week=4) == []
+
+
+def _again(*indexes):
+    """The reply with these exercises repeated at its end."""
+    return lambda reply: reply["exercises"].extend([reply["exercises"][index] for index in indexes])
+
+
+def _one_set(exercise_id, weight=0):
+    return {"id": exercise_id, "title": "Extra", "sets": [{"reps": 10, "weight": weight, "mode": 1, "rest": 30}]}
+
+
+def _full_body(*upper_ids):
+    """Turns the leg-day sample into a full-body session with one set of each of `upper_ids`."""
+    return lambda reply: (reply.update(title="Full body and core"),
+                          reply["exercises"].extend(_one_set(exercise_id, 4) for exercise_id in upper_ids))
 
 
 def _upper_core_with(*extra):
@@ -1289,7 +1336,10 @@ STRENGTH_CASES = {
     "bodyweight_with_a_weight": (_set_value(3, "weight", 2), strength_request(), False),
     "weight_not_a_number": (_set_value(1, "weight", True), strength_request(), False),
     "zero_reps": (_set_value(1, "reps", 0), strength_request(), False),
-    "too_many_reps": (_set_value(1, "reps", 31), strength_request(), False),
+    "too_many_reps": (_set_value(1, "reps", 16), strength_request(), False),
+    "too_few_reps": (_set_value(1, "reps", 4), strength_request(), False),
+    "twenty_reps_at_a_light_weight": (_set_value(2, "reps", 20), strength_request(), True),
+    "twenty_one_reps_at_a_light_weight": (_set_value(2, "reps", 21), strength_request(), False),
     "rest_too_short": (_set_value(1, "rest", 20), strength_request(), False),
     "rest_too_long": (_set_value(1, "rest", 300), strength_request(), False),
     "untested_mode": (_set_value(1, "mode", 2), strength_request(), False),
@@ -1310,7 +1360,7 @@ STRENGTH_CASES = {
     "rationale_names_her_cycle": (lambda reply: reply.update(rationale="Lighter because your period is due."),
                                   strength_request(), False),
     # Ease-off (asked for, poor recovery or her cycle's easy window): at most 2 sets an exercise, 12 in all.
-    "three_sets_on_an_ease_off_day": (lambda reply: None, strength_request(
+    "three_sets_on_an_ease_off_day": (_upper_core_with(), strength_request(focus="upper_core",
         ease_off=True, recovery=POOR_RECOVERY, cycle=LUTEAL_CYCLE), False),
     "two_sets_on_an_ease_off_day": (lambda reply: reply.update(sample_strength_reply(sets_per_exercise=2)),
                                     strength_request(ease_off=True, recovery=POOR_RECOVERY, cycle=LUTEAL_CYCLE), True),
@@ -1319,18 +1369,36 @@ STRENGTH_CASES = {
         lambda reply: reply.update(exercises=sample_strength_reply(sets_per_exercise=2)["exercises"][1:] * 2
                                    + [sample_strength_reply()["exercises"][0]] * 2),
         strength_request(ease_off=True), False),
-    # [A5] Exactly at each limit passes: 30 reps, rest 30 and 240 s, the barbell's full 10 kg, a half-kilo weight.
-    "exactly_at_the_limits": (lambda reply: (_set_value(1, "reps", 30)(reply), _set_value(1, "rest", 30)(reply),
+    # [A5] Exactly at each limit passes: 15 reps, rest 30 and 240 s, the barbell's full 10 kg, a half-kilo weight.
+    "exactly_at_the_limits": (lambda reply: (_set_value(1, "reps", 15)(reply), _set_value(1, "rest", 30)(reply),
                                              _set_value(2, "rest", 240)(reply), _set_value(1, "weight", 10)(reply),
                                              _set_value(2, "weight", 2.5)(reply)), strength_request(), True),
-    # Ten exercises of 2 sets: about 41 min, so a 45-min session.
-    "ten_exercises": (lambda reply: reply.update(exercises=(sample_strength_reply(2)["exercises"] * 3)[:10]),
-                      strength_request(session_minutes=45), True),
-    # A tone goal: 4 sets a muscle at most, counted across exercises (the second squat makes 6 quad sets).
-    "tone_four_sets_a_muscle": (lambda reply: reply["exercises"][1]["sets"].append(
-        reply["exercises"][1]["sets"][0]), strength_request(max_sets_per_muscle=4), True),
-    "tone_sets_a_muscle_across_exercises": (_second_squat, strength_request(max_sets_per_muscle=4), False),
-    "six_sets_a_muscle_without_a_tone_goal": (_second_squat, strength_request(), True),
+    "ten_exercises": (lambda reply: reply.update(exercises=[
+        sample_strength_reply(1)["exercises"][index] for index in (0, 0, 1, 1, 2, 2, 3, 3, 3, 3)]),
+                      strength_request(), True),
+    # Sets: 2 an exercise on any day that works the legs, 4 a leg muscle, 8 for the legs in all.
+    "three_sets_on_a_leg_day": (lambda reply: reply.update(sample_strength_reply(3)), strength_request(), False),
+    "four_quad_sets_and_eight_leg_sets": (_again(1, 2), strength_request(), True),
+    "six_quad_sets": (_again(1, 1), strength_request(), False),
+    "nine_leg_sets": (lambda reply: (_again(1, 2)(reply), reply["exercises"].append(_one_set(207))),
+                      strength_request(), False),
+    # Upper body and core: 6 a muscle, 12 in a 30-min session (the sample has 3 and 3), pulling at least as much as
+    # pushing, and 4 core sets (the sample's plank comes first, as a warm-up).
+    "six_sets_an_upper_muscle": (lambda reply: (_upper_core_with()(reply), _longer_rests(90)(reply), _again(1)(reply)),
+                                 strength_request(focus="upper_core"), True),
+    "seven_sets_an_upper_muscle": (lambda reply: (_upper_core_with(_one_set(204, 4))(reply), _again(1)(reply)),
+                                   strength_request(focus="upper_core", session_minutes=45), False),
+    "more_pushing_than_pulling": (_upper_core_with(_one_set(205, 4)), strength_request(focus="upper_core"), False),
+    "four_core_sets": (lambda reply: (_upper_core_with()(reply), _longer_rests(90)(reply),
+                                      reply["exercises"].extend([_one_set(206)] * 4)),
+                       strength_request(focus="upper_core"), True),
+    "five_core_sets": (_upper_core_with(*[_one_set(206)] * 5),
+                       strength_request(focus="upper_core", session_minutes=45), False),
+    # Full body: legs, a pull and a push, under a title that says so.
+    "full_body": (_full_body(204, 205), strength_request(focus="full_body"), True),
+    "full_body_without_a_push": (_full_body(204), strength_request(focus="full_body"), False),
+    "full_body_titled_as_legs": (lambda reply: (_full_body(204, 205)(reply), reply.update(title="Legs")),
+                                 strength_request(focus="full_body"), False),
 }
 
 
@@ -1351,60 +1419,100 @@ def _longer_rests(rest):
 
 
 # The session length she picked (20, 30 or 45 min), against the plain-code estimate: about 4 s a rep, each set's
-# rest and 45 s to set up each exercise. The sample (a 1-set warm-up, then 3 exercises) estimates at:
-#   3 sets each: 155 + 435 + 435 + 345 = 1370 s (about 23 min)
-#   2 sets each: 155 + 305 + 305 + 245 = 1010 s (about 17 min)
-#   1 set each:  155 + 175 + 175 + 145 =  650 s (about 11 min)
-#   2 sets each, every rest 240 s: 365 + 605 + 605 + 605 = 2180 s (about 36 min)
-#   3 sets each, every rest 180 s: 305 + 705 + 705 + 705 = 2420 s (about 40 min)
+# rest and 45 s to set up each exercise. The upper-body-and-core sample's 3 exercises estimate at:
+#   3 sets each: 345 + 525 + 525 = 1395 s (about 23 min)
+#   2 sets each: 245 + 365 + 365 =  975 s (about 16 min)
+#   1 set each:  145 + 205 + 205 =  555 s (about 9 min)
+#   2 sets each, every rest 240 s: 3 x 605 = 1815 s (about 30 min)
+#   3 sets each, every rest 180 s: 3 x 705 = 2115 s (about 35 min)
 # A normal session must fill at least three-quarters of the length; an eased one only stays within it.
 SESSION_LENGTH_CASES = {
     "23_min_fits_30": (3, None, 30, False, True),
     "23_min_too_long_for_20": (3, None, 20, False, False),
     "23_min_too_short_for_45": (3, None, 45, False, False),
-    "17_min_fits_20": (2, None, 20, False, True),
-    "11_min_too_short_for_20": (1, None, 20, False, False),
-    "eased_17_min_fits_45": (2, None, 45, True, True),
-    "eased_17_min_fits_20": (2, None, 20, True, True),
-    "eased_36_min_too_long_for_30": (2, 240, 30, True, False),
-    "40_min_fits_45": (3, 180, 45, False, True),
+    "16_min_fits_20": (2, None, 20, False, True),
+    "9_min_too_short_for_20": (1, None, 20, False, False),
+    "eased_16_min_fits_45": (2, None, 45, True, True),
+    "eased_just_over_30_min_too_long_for_30": (2, 240, 30, True, False),
+    "35_min_fits_45": (3, 180, 45, False, True),
 }
+
+
+def _upper_core_reply_of(sets_per_exercise):
+    reply = sample_upper_core_reply()
+    for exercise in reply["exercises"]:
+        exercise["sets"] = exercise["sets"][:sets_per_exercise]
+    return reply
 
 
 @pytest.mark.parametrize("sets_per_exercise, rest, minutes, eased, passes", SESSION_LENGTH_CASES.values(),
                          ids=SESSION_LENGTH_CASES)
 def test_a_strength_workout_must_fit_the_session_length_she_picked_and_an_eased_one_may_be_shorter(
         sets_per_exercise, rest, minutes, eased, passes):
-    reply = sample_strength_reply(sets_per_exercise=sets_per_exercise)
+    reply = _upper_core_reply_of(sets_per_exercise)
     if rest is not None:
         _longer_rests(rest)(reply)
-    expected_seconds = {(3, None): 1370, (2, None): 1010, (1, None): 650, (2, 240): 2180,
-                        (3, 180): 2420}[(sets_per_exercise, rest)]
+    expected_seconds = {(3, None): 1395, (2, None): 975, (1, None): 555, (2, 240): 1815,
+                        (3, 180): 2115}[(sets_per_exercise, rest)]
 
     assert estimate_strength_seconds(reply["exercises"]) == expected_seconds
-    problems = check_strength_workout(reply, strength_request(ease_off=eased, session_minutes=minutes))
+    problems = check_strength_workout(
+        reply, strength_request(focus="upper_core", ease_off=eased, session_minutes=minutes))
 
     assert (problems == []) is passes, problems
     if not passes:
         assert any("min" in problem for problem in problems), problems
 
 
+def test_a_leg_day_may_be_shorter_than_her_session_length_but_never_longer():
+    reply = sample_strength_reply()  # about 17 min: its few sets can't fill 45
+    assert check_strength_workout(reply, strength_request(session_minutes=45)) == []
+    _longer_rests(180)(reply)
+    assert any("min" in problem for problem in check_strength_workout(reply, strength_request(session_minutes=20)))
+
+
 # [A2] Exactly at a 20-min session's edges: 1200 s (all of it) and 900 s (three-quarters) pass; one second past
-# either is refused. The sample's 2-set session (1010 s) moves by the barbell squat's two rests (90 s each).
-@pytest.mark.parametrize("squat_rests, seconds, passes", [
-    ((185, 185), 1200, True),
-    ((185, 186), 1201, False),
-    ((35, 35), 900, True),
-    ((35, 34), 899, False),
+# either is refused. The sample's 2-set session (975 s) moves by the pulldown's two rests (120 s each).
+@pytest.mark.parametrize("pulldown_rests, seconds, passes", [
+    ((240, 225), 1200, True),
+    ((240, 226), 1201, False),
+    ((83, 82), 900, True),
+    ((82, 82), 899, False),
 ], ids=["exactly_20_min", "one_second_over", "exactly_three_quarters", "one_second_under"])
 def test_a_strength_workout_exactly_at_the_session_lengths_edges_passes_and_a_second_past_them_is_refused(
-        squat_rests, seconds, passes):
-    reply = sample_strength_reply(sets_per_exercise=2)
-    for one_set, rest in zip(reply["exercises"][1]["sets"], squat_rests):
+        pulldown_rests, seconds, passes):
+    reply = _upper_core_reply_of(2)
+    for one_set, rest in zip(reply["exercises"][1]["sets"], pulldown_rests):
         one_set["rest"] = rest
 
     assert estimate_strength_seconds(reply["exercises"]) == seconds
-    problems = check_strength_workout(reply, strength_request(session_minutes=20))
+    problems = check_strength_workout(reply, strength_request(focus="upper_core", session_minutes=20))
+
+    assert (problems == []) is passes, problems
+
+
+# Names no session may use, and names filed under an upper-body muscle that work the legs (fine on a leg day).
+@pytest.mark.parametrize("focus, name, muscle, passes", [
+    ("legs", "Split Squat Jump", "Quads", False),
+    ("legs", "Pogo Hops", "Calves", False),
+    ("legs", "Jumping Lunge", "Quads", False),
+    ("legs", "Jumping Jack", "Full Body", True),
+    ("legs", "Bentover Row", "Lats", False),
+    ("legs", "Barbell Bent-Over Row", "Lats", False),
+    ("legs", "Barbell Upright Row", "Side Delts", False),
+    ("legs", "Squatting Biceps Curl", "Biceps", True),
+    ("upper_core", "Squatting Biceps Curl", "Biceps", False),
+    ("upper_core", "Seated Row", "Lats", True),
+])
+def test_jumps_bent_over_and_upright_rows_and_leg_moves_on_an_upper_day_are_refused_by_name(
+        focus, name, muscle, passes):
+    request = strength_request(focus=focus)
+    request["exercises_by_id"][301] = {"exercise_id": 301, "name": name, "muscle": muscle, "tab": "Training",
+                                       "accessory": "bodyweight"}
+    reply = sample_strength_reply() if focus == "legs" else sample_upper_core_reply()
+    reply["exercises"].append(_one_set(301))
+
+    problems = check_strength_workout(reply, request)
 
     assert (problems == []) is passes, problems
 
@@ -1440,7 +1548,7 @@ def test_every_attachment_the_shortlist_can_hold_has_a_weight_ceiling(accessory)
 @pytest.mark.parametrize("title, focus", [
     ("Upper body and core", "upper_core"), ("Core strength", "upper_core"), ("Upper-body push", "upper_core"),
     ("CORE", "upper_core"), ("Legs and glutes", "legs"), ("Hardcore legs", "legs"), ("Score day: squats", "legs"),
-    ("Supper squats", "legs"),
+    ("Supper squats", "legs"), ("Full body and core", "legs"), ("FULL-BODY upper focus", "legs"),
 ])
 def test_strength_focus_reads_upper_or_core_only_as_whole_words(title, focus):
     assert strength_focus(title) == focus
@@ -1451,15 +1559,14 @@ def _workout_json(*sets_per_exercise: int) -> str:
                                                                for count in sets_per_exercise]})
 
 
-# A leg day is light within the eased caps (2 sets an exercise, 12 in all): one case each side of each cap. One not
+# A leg day is light with at most 2 sets an exercise. One not
 # written yet will be written light; one that can't be read counts as full size.
 @pytest.mark.parametrize("steps_json, light", [
-    (_workout_json(2, 2, 2, 2, 2, 2), True), (_workout_json(2, 2, 2, 2, 2, 2, 1), False),
     (_workout_json(1, 2), True), (_workout_json(1, 3), False), (None, True), ("not json", False),
     ('{"name": "no exercises"}', False), ('{"exercises": [{"id": 202}]}', False),
-], ids=["12_sets", "13_sets", "2_sets_an_exercise", "3_sets_on_one", "not_written_yet", "unreadable", "no_exercises",
+], ids=["2_sets_an_exercise", "3_sets_on_one", "not_written_yet", "unreadable", "no_exercises",
         "no_sets"])
-def test_a_leg_workout_is_light_only_within_the_eased_set_caps(steps_json, light):
+def test_a_leg_workout_is_light_only_at_two_sets_an_exercise(steps_json, light):
     assert is_light_leg_workout(steps_json) is light
     if steps_json is not None:  # the copies' SQL condition says the same
         [row] = sqlite3.connect(":memory:").execute(
@@ -1724,6 +1831,14 @@ PACE_CASES = {
     "next_to_a_leg_day": (pace_change_reply(), dict(PACE_SITUATION, strength_days=[
         {"date": "2026-12-01", "week": 3, "session_type": "strength", "title": "Legs and glutes"}]),
         "2026-12-01: leg strength next to a run day"),
+    "the_day_after_a_leg_day_with_a_long_run_before_it": (
+        _with_workout(pace_change_reply(), 0, date="2026-12-01"), dict(
+            PACE_SITUATION, runs_before_replan=[{"date": "2026-11-29", "session_type": "long_easy_run"}], strength_days=[
+                {"date": "2026-11-30", "week": 3, "session_type": "strength", "title": "Legs", "light": True}]),
+        "2026-11-30: leg strength next to a run day (2026-11-29): long_easy_run"),
+    # This week's full-size leg day already sat between two runs: not the coach's to fix.
+    "a_leg_day_this_week_already_beside_runs": (pace_change_reply(), dict(PACE_SITUATION, strength_days=[
+        {"date": "2026-11-28", "week": 2, "session_type": "strength", "title": "Legs and glutes"}]), True),
     "three_in_a_row_with_the_runs_before": (pace_change_reply(), dict(PACE_SITUATION, runs_before_replan=[
         {"date": "2026-11-28", "session_type": "run"}, {"date": "2026-11-29", "session_type": "run"}]),
         "2026-11-28: three run days in a row"),

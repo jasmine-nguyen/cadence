@@ -2,8 +2,7 @@
 the Speediance catalogue lists it), a strength request and a valid strength coach reply.
 
 `strength_request()` is shaped like `backend.strength_generation.build_strength_request`'s result;
-`sample_strength_reply()` passes `check_strength_workout` for a leg day without ease-off (a real leg request is always
-eased: pass `sets_per_exercise=2` for a reply that passes it). `sample_strength_workout()`
+`sample_strength_reply()` passes `check_strength_workout` for a leg day (always light: 3 sets an exercise don't). `sample_strength_workout()`
 is that reply in speediance-cli's plan format, and `save_shortlist_and_strength_day` saves her shortlist and a
 strength day holding it.
 """
@@ -12,7 +11,7 @@ import json
 from datetime import datetime, timezone
 
 from backend.exercise_catalog import refresh_exercise_catalog
-from backend.plan_validation import STRENGTH_SESSION_ESTIMATE
+from backend.plan_validation import STRENGTH_SESSION_ESTIMATE, strength_limits
 from backend.strength_generation import STARTING_WEIGHTS_KG, to_speediance_plan
 from backend.weekly_split import DEFAULT_STRENGTH_SESSION_MINUTES
 from tests.support.core_rows import strength_workout_row
@@ -41,8 +40,7 @@ OWNED = frozenset({"barbell", "single_handle", "dual_handles", "bodyweight"})
 
 
 def strength_request(focus="legs", ease_off=False, recovery=CALM_RECOVERY, cycle=None,
-                     session_minutes=DEFAULT_STRENGTH_SESSION_MINUTES, max_sets_per_muscle=None,
-                     exercise_ceilings_kg=None) -> dict:
+                     session_minutes=DEFAULT_STRENGTH_SESSION_MINUTES, exercise_ceilings_kg=None) -> dict:
     """A strength request for her shortlist above, shaped like `build_strength_request`'s (`exercise_ceilings_kg`:
     exercise id → the most for one she has done; none by default)."""
     return {
@@ -56,8 +54,8 @@ def strength_request(focus="legs", ease_off=False, recovery=CALM_RECOVERY, cycle
         "ease_off": ease_off,
         "session_minutes": session_minutes,
         "session_estimate": dict(STRENGTH_SESSION_ESTIMATE),
-        "strength_goal": "running" if max_sets_per_muscle is None else "tone",
-        "max_sets_per_muscle": max_sets_per_muscle,
+        "strength_goal": "running",
+        "limits": strength_limits(focus, session_minutes),
     }
 
 
@@ -66,7 +64,7 @@ def exercise_sets(count, reps, weight, rest):
     return [{"reps": reps, "weight": weight, "mode": 1, "rest": rest} for _ in range(count)]
 
 
-def sample_strength_reply(sets_per_exercise=3) -> dict:
+def sample_strength_reply(sets_per_exercise=2) -> dict:
     """A valid leg-day reply: a warm-up, then 3 exercises of `sets_per_exercise` sets (the warm-up has 1)."""
     return {
         "title": "Legs and glutes",
@@ -94,12 +92,12 @@ def sample_upper_core_reply() -> dict:
     }
 
 
-def sample_strength_workout(sets_per_exercise=3) -> dict:
+def sample_strength_workout(sets_per_exercise=2) -> dict:
     """`sample_strength_reply` in speediance-cli's plan format, as a strength day's `steps_json` holds it."""
     return to_speediance_plan(sample_strength_reply(sets_per_exercise))
 
 
-LIGHT_LEGS = json.dumps(sample_strength_workout(sets_per_exercise=2))  # 2 sets an exercise, 7 in all: within the caps
+LIGHT_LEGS = json.dumps(sample_strength_workout(sets_per_exercise=2))  # 2 sets an exercise, 7 in all: light
 FULL_LEGS = json.dumps(sample_strength_workout(sets_per_exercise=3))
 
 

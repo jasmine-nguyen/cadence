@@ -1057,8 +1057,8 @@ def test_run_generation_refuses_a_plan_that_appeared_after_the_build_started(bac
 
 def _plan_with_upper_core_days() -> dict:
     """The sample plan with one upper-body/core strength day in each of weeks 1 and 2 (Tuesday, Thursday)."""
-    plan = plan_with_strength("2026-11-24", "Upper body and core")
-    second = plan_with_strength("2026-12-03", "Core strength")
+    plan = plan_with_strength("2026-11-28", "Upper body and core")
+    second = plan_with_strength("2026-12-05", "Core strength")
     plan["workouts"] += [w for w in second["workouts"] if w["session_type"] == "strength"]
     plan["workouts"].sort(key=lambda workout: workout["date"])
     return plan
@@ -1095,8 +1095,8 @@ def test_run_generation_saves_each_strength_day_with_its_focus_and_one_coach_wor
         "SELECT plan_id, scheduled_date, session_type, title, status, steps_json FROM workouts WHERE type = 'strength' AND user_id = ?"
         " ORDER BY scheduled_date", (user_id,))
     assert [(r["plan_id"], r["scheduled_date"], r["session_type"], r["title"], r["status"]) for r in rows] == [
-        (run["plan_id"], "2026-11-24", "upper_core", "Upper body and core", "planned"),
-        (run["plan_id"], "2026-12-03", "upper_core", "Core strength", "planned")]
+        (run["plan_id"], "2026-11-28", "upper_core", "Upper body and core", "planned"),
+        (run["plan_id"], "2026-12-05", "upper_core", "Core strength", "planned")]
     for row in rows:
         if workout_ids is None:
             assert row["steps_json"] is None
@@ -1307,7 +1307,7 @@ def test_a_plan_keeps_her_session_length_and_a_new_strength_day_gets_a_workout_w
     [call] = client.calls
     sent = sent_strength_request(call)
     assert sent["session_minutes"] == 20
-    assert (sent["strength_goal"], sent["max_sets_per_muscle"]) == ("tone", 4), "her goal reaches the strength coach"
+    assert (sent["strength_goal"], sent["limits"]["working_sets"]) == ("tone", 8), "her goal reaches the strength coach"
     rows = _strength_written_for(database, plan_id)
     assert rows["2026-11-24"][:2] == (thirty_min_workout, 30)
     assert len(json.loads(rows["2026-11-28"][0])["exercises"][1]["sets"]) == 2
@@ -1449,7 +1449,7 @@ def test_run_generation_without_a_shortlist_saves_strength_days_without_asking_t
     user_id = _seed_user(database)
     run_id = plan_generation_runs.start_run(database, user_id, sample_goal(strength_days=1), datetime.now(timezone.utc),
                                             limits_exempt=True)
-    client = FakeClient(text=json.dumps(plan_with_strength("2026-11-24", "Upper body and core")))
+    client = FakeClient(text=json.dumps(plan_with_strength("2026-11-28", "Upper body and core")))
     synced = []
     monkeypatch.setattr(plan_generation, "sync_calendar", lambda *args, **kwargs: synced.append(args[2]))
 
@@ -1461,7 +1461,7 @@ def test_run_generation_without_a_shortlist_saves_strength_days_without_asking_t
     assert synced == [user_id]
     rows = _strength_rows(database, user_id)
     assert {day: (row["session_type"], row["steps_json"]) for day, row in rows.items()} == {
-        "2026-11-24": ("upper_core", None)}
+        "2026-11-28": ("upper_core", None)}
     output = capsys.readouterr()
     assert "upper_core strength workout failed" in output.err
     assert "1 strength days saved" in output.out
@@ -1707,7 +1707,7 @@ def test_run_generation_holds_the_new_plans_first_days_to_her_days_just_before_t
     for kind, day, status, plan_id, *sets in held:
         plan_id = old_plan if plan_id == "old" else None
         rows.append(strength_workout_row(user_id, old_plan, day=day, status=status,  # full size unless sets given
-                                         steps_json=json.dumps(sample_strength_workout(*sets))) if kind == "strength"
+                                         steps_json=json.dumps(sample_strength_workout(*sets or (3,)))) if kind == "strength"
                     else workout_row(user_id, plan_id, day=day, status=status))
     database.batch(rows)
     run_id = plan_generation_runs.start_run(database, user_id, sample_goal(), datetime.now(timezone.utc),

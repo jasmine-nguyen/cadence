@@ -328,7 +328,7 @@ def _restart_facts(database: Database, user_id: str, plan: dict, today: date, ru
         "restart_rules": {"run_days": run_days, **{key: baseline[key] for key in WEEK_BASELINE_KEYS}},
         "skipped_dates_in_restart": sorted({row["scheduled_date"] for row in skipped if row["plan_id"] == plan["id"]}),
         "runs_before_restart": baseline["runs_before"],
-        "runs_from_restart": [{"date": row["scheduled_date"], **_minute_fields(row)}
+        "runs_from_restart": [{"date": row["scheduled_date"], "session_type": row["session_type"], **_minute_fields(row)}
                               for row in moving if row["plan_id"] == plan["id"]
                               and row["session_type"] not in NON_RUN_SESSION_TYPES],
     }

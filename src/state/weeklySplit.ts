@@ -25,16 +25,12 @@ export function strengthDayChoices(runDays: number, from = 0): DayChoice[] {
   return choices(from, MAX_TRAINING_DAYS - runDays);
 }
 
-/**
- * The most run days that leave room for a full-size leg day in a repeating week: a day with no run on it or either
- * side. With more (never three runs in a row), every free day has a run beside it, so a leg day only goes between
- * easy runs or walk-runs, kept light (`run_allowed_beside_leg_day` in `backend/plan_validation.py`).
- */
-export const MAX_RUN_DAYS_WITH_LEGS = 3;
+/** With this many run days or more, most weeks have room for one leg day, not two (`docs/strength-research.md`). */
+const RUN_DAYS_WITH_ONE_LEG_DAY = 4;
 
-/** Whether `runDays` leaves no room for a full-size leg day. */
-export function noRoomForLegDay(runDays: number): boolean {
-  return runDays > MAX_RUN_DAYS_WITH_LEGS;
+/** Whether `runDays` leaves most weeks room for only one leg day. */
+export function roomForOneLegDay(runDays: number): boolean {
+  return runDays >= RUN_DAYS_WITH_ONE_LEG_DAY;
 }
 
 /** A strength session's length in minutes (`STRENGTH_SESSION_MINUTES` in `backend/weekly_split.py`). */

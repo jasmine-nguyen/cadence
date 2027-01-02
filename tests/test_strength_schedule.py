@@ -227,26 +227,42 @@ def test_new_strength_days_start_after_her_local_today_in_her_saved_time_zone(ba
     assert change_strength_days(database, user_id, 1, now, limits_exempt=True)["firstDay"] == first_day
 
 
-def _placed(run_days, rows=(), strength_days=1, first_day="2026-12-07", light_leg_copy=False):
+def _placed(run_days, rows=(), strength_days=1, first_day="2026-12-07", strength_goal="running"):
     """`plan_strength_change` for one plan week, Mon 7 to Sun 13 Dec, with easy runs on `run_days`."""
     from backend.strength_schedule import plan_strength_change
 
     return plan_strength_change(date(2026, 12, 7), strength_days, date.fromisoformat(first_day),
                                 date(2026, 12, 13), {date(2026, 12, day): "easy_run" for day in run_days}, list(rows),
-                                light_leg_copy=light_leg_copy)
+                                strength_goal=strength_goal)
 
 
 def _row(day, focus, status="planned", row_id=None):
     return {"id": row_id or f"s{day:02d}", "scheduled_date": f"2026-12-{day:02d}", "focus": focus, "status": status}
 
 
-# [A3] A new day is legs only with no run either side and no more leg days than upper/core in its week.
-@pytest.mark.parametrize("rows, strength_days, focus", [
-    ((_row(13, "legs", "completed"),), 2, "upper_core"),  # the week already has more leg days than upper/core
+# [A3] What a new day trains follows its week: full body when it's the only strength day, or when the week's other one is
+# legs (twice on tone), and upper/core once the week has two leg days. Runs Fri 11 and Sat 12; Monday 7 is the earliest
+# free day.
+@pytest.mark.parametrize("rows, goal, kinds", [
+    ((), "running", ["full_body"]),
+    ((_row(13, "legs", "completed"),), "running", ["full_body"]),
+    ((_row(13, "upper_core"),), "running", ["legs"]),
+    ((_row(9, "legs"), _row(13, "legs", "completed")), "running", ["upper_core"]),
 ])
-def test_a_new_strength_days_focus_follows_the_leg_day_rules(rows, strength_days, focus):
-    # Runs Fri 11 and Sat 12: Monday 7 is the earliest free day, away from every run.
-    assert _placed({11, 12}, rows, strength_days)["inserts"] == [{"date": "2026-12-07", "focus": focus}]
+def test_a_new_strength_day_trains_what_its_week_is_missing(rows, goal, kinds):
+    inserts = _placed({11, 12}, rows, len(rows) + 1, strength_goal=goal)["inserts"]
+    assert inserts == [{"date": "2026-12-07", "kind": kind} for kind in kinds]
+
+
+@pytest.mark.parametrize("goal, strength_days, kinds", [
+    ("running", 2, ["full_body", "legs"]), ("tone", 2, ["full_body", "full_body"]),
+    ("running", 3, ["full_body", "legs", "upper_core"]), ("tone", 3, ["full_body", "legs", "upper_core"]),
+])
+def test_a_week_without_runs_gets_two_leg_days_apart_mixed_for_her_goal(goal, strength_days, kinds):
+    inserts = _placed((), strength_days=strength_days, strength_goal=goal)["inserts"]
+    assert sorted(item["kind"] for item in inserts) == sorted(kinds), inserts
+    legs = [date.fromisoformat(item["date"]) for item in inserts if item["kind"] != "upper_core"]
+    assert (legs[1] - legs[0]).days >= 2
 
 
 # [A3] A free day next to a run or a leg day is never legs.
@@ -255,18 +271,18 @@ def test_a_new_strength_days_focus_follows_the_leg_day_rules(rows, strength_days
 ])
 def test_a_new_strength_day_next_to_a_run_or_a_leg_day_is_upper_core(run_days, rows, first_day):
     inserts = _placed(run_days, rows, 1 + len(rows), first_day)["inserts"]
-    assert inserts and all(item["focus"] == "upper_core" for item in inserts), inserts
+    assert inserts and all(item["kind"] == "upper_core" for item in inserts), inserts
 
 
-# [A2] With a light leg workout to copy and easy runs only: a free day whose next day has no run comes first (Sat 12,
-# not Wed 9), and at most one leg day a week has a run beside it (Mon 7 is legs, so Fri 11 is upper & core).
+# [A2] With easy runs only: a free day whose next day has no run comes first (Sat 12, not Wed 9), and at most one leg
+# day a week has a run the day after (Mon 7 is legs, so Fri 11 is upper & core).
 @pytest.mark.parametrize("run_days, strength_days, inserts", [
-    ({7, 8, 10, 11}, 1, [("2026-12-12", "legs")]),
+    ({7, 8, 10, 11}, 1, [("2026-12-12", "full_body")]),
     ({8, 10, 12, 13}, 3, [("2026-12-07", "legs"), ("2026-12-09", "upper_core"), ("2026-12-11", "upper_core")]),
 ], ids=["prefers_a_day_with_no_run_after_it", "one_leg_day_beside_a_run_a_week"])
 def test_a_leg_day_between_easy_runs_prefers_a_free_next_day_and_comes_once_a_week(run_days, strength_days, inserts):
-    change = _placed(run_days, strength_days=strength_days, light_leg_copy=True)
-    assert [(item["date"], item["focus"]) for item in change["inserts"]] == inserts
+    change = _placed(run_days, strength_days=strength_days)
+    assert [(item["date"], item["kind"]) for item in change["inserts"]] == inserts
 
 
 # [A4] Fewer days replaces the week's latest planned days from the earliest change day; done days and days before it
@@ -282,7 +298,7 @@ def test_fewer_strength_days_replace_the_weeks_latest_planned_days_from_the_earl
 # [A5] A week with no free day left for every strength day counts once in weeks_short; what fits is still placed.
 def test_a_week_without_enough_free_days_counts_as_short():
     change = _placed({7, 8, 9, 10, 11, 12}, strength_days=2)
-    assert (change["inserts"], change["weeks_short"]) == ([{"date": "2026-12-13", "focus": "upper_core"}], 1)
+    assert (change["inserts"], change["weeks_short"]) == ([{"date": "2026-12-13", "kind": "full_body"}], 1)
 
 
 # [A6] Missed, skipped and added runs take their day too: none is ever a strength day. A walk from the watch isn't a run.
@@ -345,15 +361,15 @@ def _seed_four_run_week(database, thursday="easy_run", saved_legs=LIGHT_LEGS):
 
 
 # Week 2 (Mon 7 - Sun 13) has runs Tue 8, Thu 10 and Sat 12, and Sunday's long run; from Tue 8 (the earliest change
-# day) only Wed 9 and Fri 11 are free, each between two runs. A leg day goes between easy runs only when the plan has
-# a light leg workout to copy onto it; otherwise both new days are upper & core. Either way nothing waits for the coach.
+# day) only Wed 9 and Fri 11 are free, each between two runs. One leg day goes between easy runs. With only a
+# full-size leg workout saved it waits for the coach to write it a light one.
 @pytest.mark.parametrize("thursday, saved_legs, expected", [
     ("easy_run", LIGHT_LEGS, {"2026-12-09": ("legs", LIGHT_LEGS), "2026-12-11": ("upper_core", "upper newer")}),
-    ("easy_run", FULL_LEGS, {"2026-12-09": ("upper_core", "upper newer"), "2026-12-11": ("upper_core", "upper newer")}),
+    ("easy_run", FULL_LEGS, {"2026-12-09": ("legs", None), "2026-12-11": ("upper_core", "upper newer")}),
     ("intervals", LIGHT_LEGS, {"2026-12-09": ("upper_core", "upper newer"),
                                "2026-12-11": ("upper_core", "upper newer")}),
 ], ids=["light_leg_workout_between_easy_runs", "only_a_full_size_leg_workout_saved", "a_hard_run_beside_each_free_day"])
-def test_a_new_leg_day_goes_between_easy_runs_only_with_a_light_leg_workout_to_copy(
+def test_a_new_leg_day_goes_between_easy_runs_and_copies_only_a_light_leg_workout(
         backend_db, thursday, saved_legs, expected):
     database = backend_db[0]
     user_id, plan_id = _seed_four_run_week(database, thursday, saved_legs)
@@ -363,23 +379,21 @@ def test_a_new_leg_day_goes_between_easy_runs_only_with_a_light_leg_workout_to_c
     added = _added(database, plan_id)
     assert {row["scheduled_date"]: (row["session_type"], row["steps_json"]) for row in added} == expected
     assert all(strength_focus(row["title"]) == row["session_type"] for row in added), added
-    assert (change["added"], change["fillNeeded"]) == (2, False)
-    assert usage_kinds(database, user_id) == []  # no coach job claimed
+    assert (change["added"], change["fillNeeded"]) == (2, saved_legs == FULL_LEGS)
+    assert usage_kinds(database, user_id) == []  # exempt: never counted
 
 
 # While the change saves, Wed 9's new leg day between easy runs is held to what it was placed for: Thursday's run
-# turned into a walk-run still saves; turned into intervals, or the light leg workout it copies replaced, refuses it.
+# turned into a walk-run still saves; turned into intervals refuses it.
 @pytest.mark.parametrize("meanwhile, refused", [
     ("UPDATE workouts SET session_type = 'walk_run' WHERE scheduled_date = '2026-12-10'", False),
     ("UPDATE workouts SET session_type = 'intervals' WHERE scheduled_date = '2026-12-10'", True),
-    ("UPDATE workouts SET status = 'replaced' WHERE steps_json = ?", True),
-], ids=["thursday_made_a_walk_run", "thursday_made_intervals", "the_light_leg_workout_replaced"])
-def test_a_leg_day_placed_between_easy_runs_saves_only_while_they_stay_easy_and_its_workout_live(
+], ids=["thursday_made_a_walk_run", "thursday_made_intervals"])
+def test_a_leg_day_placed_between_easy_runs_saves_only_while_they_stay_easy(
         backend_db, monkeypatch, meanwhile, refused):
     database = backend_db[0]
     user_id, plan_id = _seed_four_run_week(database)
-    _write_before_save(monkeypatch, lambda change: database.execute(
-        meanwhile, (LIGHT_LEGS,) if "?" in meanwhile else ()))
+    _write_before_save(monkeypatch, lambda change: database.execute(meanwhile))
     if refused:
         with pytest.raises(StrengthDaysError) as error:
             change_strength_days(database, user_id, 2, MONDAY_10AM, limits_exempt=True)
@@ -859,7 +873,8 @@ def test_a_leg_day_prefers_a_free_next_day_and_skips_weeks_that_have_or_turned_o
     def switched(runs, *rows):
         switches, weeks = strength_schedule.plan_leg_day_switches(
             date(2026, 12, 7), date(2026, 12, 8), date(2026, 12, 13),
-            {date(2026, 12, day): "easy_run" for day in runs}, [{**row, "sent": 0} for row in rows])
+            {date(2026, 12, day): "easy_run" for day in runs}, [{**row, "sent": 0} for row in rows],
+            "running")
         return [row["scheduled_date"] for row in switches], weeks
 
     wednesday, friday = _row(9, "upper_core"), _row(11, "upper_core")
@@ -891,9 +906,10 @@ def test_a_plan_changed_while_leg_days_save_saves_nothing_goal_included(backend_
 
 
 def test_leg_days_avoid_a_hard_run_done_today_on_the_plan_this_one_replaced(backend_db):
-    # Today's intervals belong to the old plan: Tue 8 can't be the leg day, Sat 12 (no run beside it) can.
+    # Today's intervals belong to the old plan: Tue 8 (a run
+    # the day after too) can't be the leg day, Sat 12 (no run beside it) can.
     database = backend_db[0]
-    user_id, plan_id = _seed_gym_owner(database, {"day": "2026-12-10", "session_type": "easy_run"},
+    user_id, plan_id = _seed_gym_owner(database, {"day": "2026-12-09", "session_type": "easy_run"},
                                        start_date="2026-12-07", weeks_total=1, strength_goal="tone")
     old_plan_id = new_id()
     database.batch([
@@ -906,3 +922,22 @@ def test_leg_days_avoid_a_hard_run_done_today_on_the_plan_this_one_replaced(back
     assert _tone_with_leg_days(database, user_id)["legDays"] == {"added": 1, "weeks": 1}
     assert [row["scheduled_date"] for row in _strength(database, plan_id) if row["session_type"] == "legs"] == [
         "2026-12-12"]
+
+
+def test_a_full_body_day_is_a_leg_day_that_copies_only_a_full_body_workout(backend_db):
+    """Full body is stored as a leg day, so every leg rule holds it, but its kind comes from its title: it never takes
+    the plan's leg workout, nor a leg day its full-body one."""
+    database = backend_db[0]
+    user_id, plan_id = _seed_gym_owner(database, start_date="2026-11-30", weeks_total=2)
+    full_body = LIGHT_LEGS.replace("Legs and glutes", "Full body")
+    database.batch([
+        strength_workout_row(user_id, plan_id, day="2026-12-01", title="Full body strength", steps_json=full_body,
+                             status="completed"),
+        strength_workout_row(user_id, plan_id, day="2026-12-04", steps_json=LIGHT_LEGS, status="completed"),
+    ])
+
+    change = change_strength_days(database, user_id, 2, MONDAY_10AM, limits_exempt=True)
+
+    assert change["fillNeeded"] is False
+    assert {(row["title"], row["session_type"], row["steps_json"]) for row in _added(database, plan_id)} == {
+        ("Full body strength", "legs", full_body), ("Leg strength", "legs", LIGHT_LEGS)}

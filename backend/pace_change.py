@@ -166,7 +166,8 @@ def build_pace_situation(database: Database, user_id: str, plan: dict, today: da
             database, user_id, replan_from.isoformat(), _FAR_FUTURE) if row["plan_id"] == plan["id"]}),
         "added_run_dates": sorted({row["scheduled_date"] for row in read_ad_hoc_workouts(
             database, user_id, replan_from.isoformat(), _FAR_FUTURE)}),
-        "runs_before_replan": [{"date": run["date"], "session_type": "run"} for run in baseline["runs_before"]],
+        "runs_before_replan": [{"date": run["date"], "session_type": run["session_type"]}
+                               for run in baseline["runs_before"]],
         "heart_rate": read_heart_rate(database, user_id),
         "recovery": read_recovery_summary(database, user_id, today),
         "goal_run": goal_run_targets(goal_type, progression, easy_min_per_km),
