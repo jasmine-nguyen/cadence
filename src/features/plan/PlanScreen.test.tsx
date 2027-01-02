@@ -480,14 +480,20 @@ describe('Strength goal', () => {
   it.each([
     ['running', 'Now: Support my running'],
     ['tone', 'Now: Tone without bulk'],
-  ] as const)('shows her saved goal (%s) and saves only a new pick', async (strengthGoal, shown) => {
+  ] as const)('shows her saved goal (%s), saves a new pick and adds leg days on tone', async (strengthGoal, shown) => {
     const tree = await mountPlan(withStrength({ strengthGoal }));
     act(() => headerPill(tree, 'Strength goal')!.props.onPress());
     const sheet = tree.root.findByType(StrengthGoalSheet);
     expect(sheet.props.visible).toBe(true);
     expect(textIn(sheet)).toContain(shown);
-    const [save] = buttonsLabelled(tree, 'Save goal');
-    expect(save.props.disabled).toBe(true); // her own goal again: nothing to save
+    if (strengthGoal === 'tone') {
+      // Already on tone: the same save adds the weekly leg days.
+      act(() => buttonsLabelled(tree, 'Add a weekly leg day')[0].props.onPress());
+      expect(mockChangeGoal).toHaveBeenCalledWith('tone');
+      act(() => headerPill(tree, 'Strength goal')!.props.onPress());
+    } else {
+      expect(buttonsLabelled(tree, 'Save goal')[0].props.disabled).toBe(true); // her own goal again: nothing to save
+    }
 
     const other = strengthGoal === 'tone' ? 'running' : 'tone';
     act(() => sheet.findByType(OptionCards).props.onChange(other));

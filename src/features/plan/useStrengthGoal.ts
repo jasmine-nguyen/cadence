@@ -4,8 +4,8 @@ import { useServerChange } from '@/features/useServerChange';
 import type { StrengthGoal } from '@/state/strengthGoal';
 
 /**
- * Plan's Strength goal: saves the new goal only (the server never changes her strength days or session length here,
- * so a stale phone can't), then (whatever the outcome) reloads Today and calls `onChanged`. `setNote` gets the note on
+ * Plan's Strength goal: saves the goal, and on tone a weekly leg day where there's room (the server never moves her
+ * strength days or changes her session length here, so a stale phone can't), then (whatever the outcome) reloads Today and calls `onChanged`. `setNote` gets the note on
  * what happens next: the screen's one `useTransientNote`.
  */
 export function useStrengthGoal(onChanged: () => void, setNote: (note: string) => void) {

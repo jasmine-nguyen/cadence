@@ -743,8 +743,13 @@ export function setStrengthDays(
 /** `POST /plan/strength-goal`'s reply. `firstDay`: ISO, the first day whose workout can follow the new goal. */
 export interface StrengthGoalReply {
   strengthGoal: StrengthGoal;
-  /** False when the goal was already this one: nothing saved. */
+  /** False when the goal was already this one. */
   changed: boolean;
+  /**
+   * Upper body and core days turned into a light leg day: `added` of the `weeks` that had none and a day to turn.
+   * Null when not asked for.
+   */
+  legDays: { added: number; weeks: number } | null;
   firstDay: string;
   /** Workouts for the new goal are being written now. */
   exercisesPending: boolean;
@@ -753,13 +758,15 @@ export interface StrengthGoalReply {
 }
 
 /**
- * `POST /plan/strength-goal`: sets the active plan's strength goal only (never its strength days or session length).
+ * `POST /plan/strength-goal`: sets the active plan's strength goal (never its strength days' dates or session length).
+ * Tone also turns one upper body and core day a week into a light leg day where her runs leave room, on a plan
+ * already on tone too.
  * A 409's `code` says why it was refused (nothing saved).
  */
 export function setStrengthGoal(strengthGoal: StrengthGoal): Promise<StrengthGoalReply> {
   return serverFetch<StrengthGoalReply>("/plan/strength-goal", {
     method: "POST",
-    body: JSON.stringify({ strengthGoal }),
+    body: JSON.stringify({ strengthGoal, addLegDays: strengthGoal === "tone" }),
   });
 }
 

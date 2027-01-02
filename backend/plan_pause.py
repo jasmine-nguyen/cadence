@@ -37,7 +37,7 @@ from backend.planned_workouts import RUNS_TABLE, first_day_sql, is_short_week_1,
 from backend.plan_validation import NON_RUN_SESSION_TYPES, leg_days_newly_broken, strength_rule_item
 from backend.secrets import get_secrets
 from backend.strength_days import (
-    STRENGTH_SQL, STRENGTH_TITLES, UPPER_CORE_SQL, copy_plan_workout_set_sql, newest_focus_workout_sql, unsent_sql,
+    STRENGTH_SQL, STRENGTH_TITLES, UPPER_CORE_SQL, change_focus_statement, newest_focus_workout_sql, unsent_sql,
 )
 from backend.user_time_zone import user_zone, utc_stamp
 from backend.weekly_split import plan_monday
@@ -209,10 +209,7 @@ def _leg_day_statements(rows: list[dict], moved: dict[str, str],
             found["legs_removed"].append(day)
         else:
             item["title"] = STRENGTH_TITLES["upper_core"]
-            copy_sql = newest_focus_workout_sql("workouts.plan_id", UPPER_CORE_SQL)
-            statements.append((f"UPDATE workouts SET session_type = 'upper_core', title = ?,"
-                               f" {copy_plan_workout_set_sql(copy_sql)} WHERE id = ? AND status = 'planned'{unsent}",
-                               (STRENGTH_TITLES["upper_core"], row["id"])))
+            statements.append(change_focus_statement(row["id"], "upper_core"))
             found["legs_to_upper_core"].append(day)
     return statements, {field: tuple(days) for field, days in found.items()}
 

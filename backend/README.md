@@ -351,8 +351,13 @@ strength goal (`plans.strength_goal`: `running` or `tone`, migration 0036; older
 `tone` asks for 10–15 reps over several muscles and holds each muscle to 4 sets a session (`TONE_SETS_PER_MUSCLE`,
 checked). The plan coach gets it too and fits a weekly leg day when the week's rules leave room. Each workout records
 the goal it was written for (`workouts.strength_goal`, migration 0043; NULL counts as the plan's), and copies match it as
-they match the length. `POST /plan/strength-goal` (`strength_schedule.change_strength_goal`, plain code) changes only
-the goal on a plan with strength days: never a day's count, date or length. Upcoming unsent planned days (from the
+they match the length. `POST /plan/strength-goal` (`strength_schedule.change_strength_goal`, plain code) changes
+the goal on a plan with strength days: never a day's count, date or length. With `addLegDays` (`tone` only, the same
+goal again too) one planned, unsent upper/core day a plan week also becomes a light leg day where the leg-day rule
+leaves room (`plan_leg_day_switches`: a day with no run the next day first, then the earliest; a week that has a leg
+day, a skipped one included, is left alone; a week with one strength day gives that one up). It copies the plan's light
+leg workout or has its exercises cleared for the fill. One save with the goal: a run or strength day changed meanwhile
+fails it all (`plan_changed`). Upcoming unsent planned days (from the
 earliest change day an hour from now) copy a workout of the new goal when the plan has one, else the fill job
 (`plan_generation.fill_strength_days`) asks the coach once per focus, under a `strength_fill` place. A rewrite overwrites the upcoming days, so switching back
 is free only while a sent, past or done day still holds a workout for that goal and length. The workout is named
