@@ -25,6 +25,7 @@ from backend.planned_workouts import (
     DONE_STATUS, EASY_SESSION_TYPES, MISSED_STATUS, adjustment_insert, move_goal_date_statement, plan_week,
     planner_workout_insert,
     read_active_plan, read_ad_hoc_workouts, read_day_comparison_workouts, read_plan_workouts, shift_planned_workouts_statements,
+    shift_rows_statement,
 )
 from backend.strength_schedule import added_weeks_strength_statements
 from backend.user_time_zone import utc_stamp
@@ -157,8 +158,9 @@ def _goal_shift_statements(database: Database, user_id: str, plan: dict, restart
         adjustment_id, user_id, plan["id"], "check_in", "reschedule",
         f"Restart {'week' if weeks == 1 else 'weeks'} added: the rest of the plan moved {shift} days later.", True,
         stamp)]
-    shifted, shifted_dates = shift_planned_workouts_statements(
-        database, user_id, plan["id"], restart_from.isoformat(), shift, adjustment_id, stamp, keep_off_skipped_days=True)
+    shifted, moved = shift_planned_workouts_statements(
+        database.execute(*shift_rows_statement(plan["id"], restart_from.isoformat())), user_id, plan["id"], shift,
+        adjustment_id, stamp, keep_off_skipped_days=True)
     statements += shifted  # old rows replaced before the restart runs land on their dates
     bands = heart_rate_bands(read_heart_rate(database, user_id))
     statements += [planner_workout_insert(workout, user_id, plan["id"], adjustment_id, stamp, bands)
@@ -175,7 +177,7 @@ def _goal_shift_statements(database: Database, user_id: str, plan: dict, restart
     # Last, after the change's clash guards: the weeks added at the plan's end get her strength days a week. Its end
     # is its last run week's Sunday, read before the shift: a resumed plan's runs may go past its goal date.
     first_added = last_plan_day(database, plan) + timedelta(days=1)
-    held = {date.fromisoformat(day) for day in [*shifted_dates, *(w["date"] for w in restart_workouts)]}
+    held = {date.fromisoformat(day) for day in [*moved.values(), *(w["date"] for w in restart_workouts)]}
     return statements + added_weeks_strength_statements(database, user_id, plan, first_added,
                                                         first_added + timedelta(days=shift - 1), held, stamp)
 

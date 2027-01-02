@@ -677,12 +677,23 @@ export interface PauseReply {
   pausedOn: string;
 }
 
-/** `POST /plan/resume`'s reply. ISO dates: the day runs start again, her today, the plan's first day. */
+/** Leg days a resume's moved runs landed beside (ISO dates): made upper body and core, taken off, or already sent. */
+export interface ResumedLegDays {
+  madeUpperCore: string[];
+  removed: string[];
+  alreadySent: string[];
+}
+
+/**
+ * `POST /plan/resume`'s reply. ISO dates: the day runs start again, her today, the plan's first day, and `legDays`
+ * only when a moved run changed a leg day.
+ */
 export interface ResumeReply {
   status: "active";
   resumedFrom: string;
   today: string;
   firstPlanDay: string;
+  legDays?: ResumedLegDays;
 }
 
 /** `POST /plan/pause`: pauses the active plan from today; replies with the pause day. */

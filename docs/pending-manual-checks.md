@@ -255,7 +255,7 @@ Each command is one paid Claude call (two on a retry). Needs her shortlist saved
 2. [ ] **A plan with strength days** (paid: the plan call plus one strength call per focus). After the build, `SELECT scheduled_date, session_type, title, steps_json IS NOT NULL FROM workouts WHERE type = 'strength' AND user_id = '<her user id>'` lists each strength day with its focus, and every day has its workout.
 3. [ ] **Plan and Today.** Plan shows each strength day (dumbbell icon) with its exercise names; on a strength day Today shows the strength card with each exercise's sets instead of the rest note.
 4. [ ] **Skip a strength day.** On Today, Skip strength → pick a reason → Skip workout: the card goes and Plan shows the day skipped. A done strength day shows no Skip strength.
-5. [ ] **Runs stay off leg days.** On Plan, dragging a run onto a strength day isn't offered; dropping it the day before or after a leg day says "That would put leg strength next to a run".
+5. [ ] **Runs stay off leg days.** On Plan, dragging a run onto a strength day isn't offered; dropping a long or hard run the day before or after a leg day says "That would put leg strength next to a run" (an easy run may sit beside one light leg day a week).
 
 ## Tomorrow's strength workout on the GM2 (CAD-31)
 

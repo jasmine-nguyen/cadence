@@ -10,7 +10,7 @@ The `<pace_change_data>` block holds:
 - `this_week`: this plan week's planned `week_total_min` and `week_total_run_min`, and its longest run's `longest_run_min` and `longest_run_run_min`. The first re-planned week rises from these at the new pace, never more: this is where she is now.
 - `current_weeks` and `current_workouts`: the weeks and runs planned now from `replan_from`. You replace all of them; use them to keep the plan's shape (phases, benchmarks, the goal week).
 - `weekly_split`: `run_days` and `strength_days` a week.
-- `strength_days`: her saved strength days. They stay on their dates: never put a run on one, and never a run the day before or after a leg day (a title without "upper" or "core").
+- `strength_days`: her saved strength days. They stay on their dates: never put a run on one. A run the day before or after a leg day (a title without "upper" or "core") only when the leg day is `light` and the run is an easy run or walk-run (`easy_run`, `walk_run`), never a hard or long one, and at most one leg day a plan week with a run beside it.
 - `skipped_dates`: days she skipped from `replan_from` on. Leave them free; each counts as one of that week's runs.
 - `added_run_dates`: days she added her own run on. Leave them free; they count as run days for the two-in-a-row rule.
 - `runs_before_replan`: the runs just before `replan_from`, for the two-in-a-row rule.

@@ -37,7 +37,7 @@ from tests.support.frozen_clock import frozen_datetime
 from tests.support.health_summaries import POOR_RECOVERY
 from tests.support.login_claims import login_claims
 from tests.support.plan_goals import ONBOARDING_BODY, ONBOARDING_BODY_WITH_STRENGTH, onboarding_body
-from tests.support.strength_replies import sample_strength_workout
+from tests.support.strength_replies import FULL_LEGS, LIGHT_LEGS, sample_strength_workout
 from tests.support.strength_sets import save_session, save_sets
 
 JAS_EMAIL = "jas@example.test"
@@ -1764,6 +1764,26 @@ def test_she_can_pause_the_real_plan_and_resume_it_from_tomorrow_or_after_10pm_f
     assert stranger.status == 403
 
 
+def test_an_app_resume_names_the_leg_day_it_took_off_beside_a_moved_long_run(backend_db, monkeypatch):
+    # Tue 1 Dec, 21:00 Melbourne: back tomorrow, so Tuesday's long run moves a day to Wed 2, beside Thursday 3's light
+    # leg day. The plan has no upper-body-and-core workout to copy, so the leg day is taken off, and the reply says so.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([
+        plan_row(plan_id, sub, status="paused", paused_on="2026-12-01", strength_days_per_week=1),
+        workout_row(sub, plan_id, day="2026-12-01", session_type="long_easy_run", planned_duration_seconds=2700),
+        strength_workout_row(sub, plan_id, day="2026-12-03", strength_id="legs-thu",
+                             steps_json=LIGHT_LEGS),
+    ])
+
+    resumed = _plan_change(database, sub, "resume")
+
+    assert (resumed.status, resumed.body["legDays"]) == (
+        200, {"madeUpperCore": [], "removed": ["2026-12-03"], "alreadySent": []})
+    assert _strength_statuses(database) == {"legs-thu": "replaced"}
+
+
 def test_an_app_resume_that_loses_the_race_to_the_nightly_resume_is_refused_and_moves_nothing_again(
     backend_db, monkeypatch
 ):
@@ -2477,7 +2497,7 @@ def test_she_can_mark_a_strength_day_done_today_or_in_the_past_week_and_other_da
 
 def test_a_run_moved_next_to_a_saved_leg_strength_day_is_refused_and_saves_nothing(backend_db, monkeypatch):
     # Tue 1 Dec at 21:00 Melbourne: the earliest move day is Wed 2. Week Mon 30 Nov - Sun 6 Dec has one run
-    # (Wed 2) and a leg day on Fri 4: the day before and after it are off limits for a run.
+    # (Wed 2) and a full-size leg day on Fri 4: the day before and after it are off limits for a run.
     database = backend_db[0]
     sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc))
     plan_id = new_id()
@@ -2485,7 +2505,8 @@ def test_a_run_moved_next_to_a_saved_leg_strength_day_is_refused_and_saves_nothi
         plan_row(plan_id, sub, strength_days_per_week=1),
         workout_row(sub, plan_id, day="2026-12-02", workout_id="wed", session_type="easy_run",
                     planned_duration_seconds=1800),
-        strength_workout_row(sub, plan_id, day="2026-12-04", strength_id="legs-fri"),
+        strength_workout_row(sub, plan_id, day="2026-12-04", strength_id="legs-fri",
+                             steps_json=FULL_LEGS),
     ])
     before = _live_runs(database, plan_id)
 
@@ -2496,6 +2517,11 @@ def test_a_run_moved_next_to_a_saved_leg_strength_day_is_refused_and_saves_nothi
 
     # Two days clear of the leg day is fine.
     assert _reschedule(database, sub, "wed", {"date": "2026-12-06"}).status == 200
+    # Once the leg day is light, the easy run may go the day after it.
+    database.execute("UPDATE workouts SET steps_json = ? WHERE id = 'legs-fri'",
+                     (LIGHT_LEGS,))
+    [moved] = database.execute("SELECT id FROM workouts WHERE type = 'run' AND status = 'planned'")
+    assert _reschedule(database, sub, moved["id"], {"date": "2026-12-05"}).status == 200
 
 
 def _strength_statuses(database):
@@ -2763,6 +2789,42 @@ def test_she_can_add_a_run_up_to_the_plans_last_day_which_moves_with_runs_a_resu
     late_run = new_id()
     assert _add_run(database, sub, {"id": late_run, "date": "2026-12-14", "minutes": 30}).status == 200
     assert [e["id"] for e in _plan_day(_plan(database, sub), "2026-12-14")["extras"]] == [late_run]
+
+
+# Tue 8 Dec, noon Melbourne: a leg day on Fri 11. A run she adds beside it is held to the leg-day rule (an easy run
+# only beside a light leg day); a walk isn't running, so it may go there whatever the leg day's size.
+@pytest.mark.parametrize("sets, kind, status", [(3, "run", 409), (2, "run", 200), (3, "walk", 200)],
+                         ids=["run_beside_a_full_size_leg_day", "run_beside_a_light_leg_day", "walk_beside_any"])
+def test_a_run_she_adds_beside_a_leg_day_follows_the_leg_day_rule(backend_db, monkeypatch, sets, kind, status):
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 8, 1, 0, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([plan_row(plan_id, sub, start_date="2026-11-30", weeks_total=2, strength_days_per_week=1),
+                    strength_workout_row(sub, plan_id, day="2026-12-11",
+                                         steps_json=json.dumps(sample_strength_workout(sets_per_exercise=sets)))])
+
+    added = _add_run(database, sub, {"id": new_id(), "date": "2026-12-12", "minutes": 30, "type": kind})
+
+    assert added.status == status, added.body
+
+
+def test_a_run_she_adds_on_the_other_side_of_a_leg_day_that_already_has_a_run_beside_it_is_refused(
+    backend_db, monkeypatch
+):
+    # [A3] Tue 8 Dec, noon Melbourne: a full-size leg day on Fri 11 already has a run she added on Thu 10 (saved
+    # before added runs were held to the leg-day rule). A second run on Sat 12 would put runs both sides of it: the
+    # rule still refuses it, whatever was already there.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 8, 1, 0, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([plan_row(plan_id, sub, start_date="2026-11-30", weeks_total=2, strength_days_per_week=1),
+                    strength_workout_row(sub, plan_id, day="2026-12-11",
+                                         steps_json=FULL_LEGS),
+                    workout_row(sub, None, day="2026-12-10", title="Added run", session_type="easy_run")])
+
+    added = _add_run(database, sub, {"id": new_id(), "date": "2026-12-12", "minutes": 30})
+
+    assert added.status == 409, added.body
 
 
 @pytest.mark.parametrize("columns, minutes", [({}, 30), ({"strength_session_minutes": 45}, 45)],

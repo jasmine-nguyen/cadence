@@ -174,10 +174,15 @@ def read_day_comparison_workouts(database: Database, user_id: str, day: str) -> 
     return database.execute(_DAY_COMPARISON_SQL, (user_id, day, day))
 
 
+def held_workouts_statement(user_id: str, first_day: str, last_day: str) -> tuple[str, tuple]:
+    """`read_held_workouts` as a statement, to read with others in one trip (`database.read_many`)."""
+    return _LIVE_HELD_SQL, (user_id, first_day, last_day)
+
+
 def read_held_workouts(database: Database, user_id: str, first_day: str, last_day: str) -> list[dict]:
     """The user's live workouts from first_day to last_day still planned or done (not missed), by date,
     including the done one-offs saved for unplanned runs."""
-    return database.execute(_LIVE_HELD_SQL, (user_id, first_day, last_day))
+    return database.execute(*held_workouts_statement(user_id, first_day, last_day))
 
 
 TOO_BUSY_SKIP_REASON = "too-busy"  # the one skip the nightly check makes up like a miss (`missed_run_moves`)
@@ -244,18 +249,20 @@ def replace_workout_update(workout_id: str) -> tuple[str, tuple]:
     return "UPDATE workouts SET status = 'replaced' WHERE id = ? AND status = 'planned'", (workout_id,)
 
 
-def shift_planned_workouts_statements(database: Database, user_id: str, plan_id: str, from_date: str, days: int,
-                                      adjustment_id: str, now: str, keep_off_skipped_days: bool = False,
-                                      ) -> tuple[list[tuple[str, tuple]], list[str]]:
-    """Move every planned run of the plan from `from_date` (ISO) on `days` later: (statements for `database.batch`,
-    the new dates in order). Old rows are replaced first, then copies carrying `adjustment_id` keep their WHY TODAY.
-    With `keep_off_skipped_days` (check-ins), a run that would land on a day she skipped is dropped, not moved:
-    that day stays free. Resume leaves it off and moves every run."""
-    rows = database.execute(
-        f"SELECT id, scheduled_date, status, {', '.join(COPY_COLUMNS)} FROM {RUNS_TABLE}"
-        " WHERE plan_id = ? AND status IN ('planned', 'skipped') AND scheduled_date >= ? ORDER BY scheduled_date",
-        (plan_id, from_date),
-    )
+def shift_rows_statement(plan_id: str, from_date: str) -> tuple[str, tuple]:
+    """The read `shift_planned_workouts_statements` needs: the plan's planned and skipped runs from `from_date` (ISO)."""
+    return (f"SELECT id, scheduled_date, status, {', '.join(COPY_COLUMNS)} FROM {RUNS_TABLE}"
+            " WHERE plan_id = ? AND status IN ('planned', 'skipped') AND scheduled_date >= ? ORDER BY scheduled_date",
+            (plan_id, from_date))
+
+
+def shift_planned_workouts_statements(rows: list[dict], user_id: str, plan_id: str, days: int, adjustment_id: str,
+                                      now: str, keep_off_skipped_days: bool = False,
+                                      ) -> tuple[list[tuple[str, tuple]], dict[str, str]]:
+    """Move every planned run of `rows` (`shift_rows_statement`'s) `days` later: (statements for `database.batch`, each
+    moved run's id → its new ISO day, in date order). Old rows are replaced first, then copies carrying `adjustment_id`
+    keep their WHY TODAY. With `keep_off_skipped_days` (check-ins), a run that would land on a day she skipped is
+    dropped, not moved: that day stays free. Resume leaves it off and moves every run."""
     skipped = {row["scheduled_date"] for row in rows if row["status"] == "skipped" and keep_off_skipped_days}
     planned = [row for row in rows if row["status"] == "planned"]
     moved = [(row, (date.fromisoformat(row["scheduled_date"]) + timedelta(days=days)).isoformat()) for row in planned]
@@ -264,7 +271,7 @@ def shift_planned_workouts_statements(database: Database, user_id: str, plan_id:
     kept = [(row, day) for row, day in moved if day not in skipped]
     statements += [copied_workout_insert(row, user_id, plan_id, adjustment_id, day, row["why_today"], now)
                    for row, day in kept]
-    return statements, [day for _, day in kept]
+    return statements, {row["id"]: day for row, day in kept}
 
 
 def move_goal_date_statement(plan_id: str, weeks: int, new_target: str) -> tuple[str, tuple]:

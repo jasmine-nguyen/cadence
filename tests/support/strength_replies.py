@@ -2,7 +2,8 @@
 the Speediance catalogue lists it), a strength request and a valid strength coach reply.
 
 `strength_request()` is shaped like `backend.strength_generation.build_strength_request`'s result;
-`sample_strength_reply()` passes `check_strength_workout` for a leg day without ease-off. `sample_strength_workout()`
+`sample_strength_reply()` passes `check_strength_workout` for a leg day without ease-off (a real leg request is always
+eased: pass `sets_per_exercise=2` for a reply that passes it). `sample_strength_workout()`
 is that reply in speediance-cli's plan format, and `save_shortlist_and_strength_day` saves her shortlist and a
 strength day holding it.
 """
@@ -96,6 +97,10 @@ def sample_upper_core_reply() -> dict:
 def sample_strength_workout(sets_per_exercise=3) -> dict:
     """`sample_strength_reply` in speediance-cli's plan format, as a strength day's `steps_json` holds it."""
     return to_speediance_plan(sample_strength_reply(sets_per_exercise))
+
+
+LIGHT_LEGS = json.dumps(sample_strength_workout(sets_per_exercise=2))  # 2 sets an exercise, 7 in all: within the caps
+FULL_LEGS = json.dumps(sample_strength_workout(sets_per_exercise=3))
 
 
 def planned_sets(steps_json, exercise_id) -> list[tuple]:

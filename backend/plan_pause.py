@@ -30,10 +30,15 @@ from datetime import date, datetime, timedelta, timezone
 
 from backend.db import Database, TursoSqlError, backend_name, connect
 from backend.plan_overview import plan_week_and_count
-from backend.planned_workouts import guarded_adjustment_insert, shift_planned_workouts_statements
+from backend.planned_workouts import (
+    guarded_adjustment_insert, replace_workout_update, shift_planned_workouts_statements, shift_rows_statement,
+)
 from backend.planned_workouts import RUNS_TABLE, first_day_sql, is_short_week_1, read_active_plan
-from backend.plan_validation import NON_RUN_SESSION_TYPES
+from backend.plan_validation import NON_RUN_SESSION_TYPES, leg_days_newly_broken, strength_rule_item
 from backend.secrets import get_secrets
+from backend.strength_days import (
+    STRENGTH_SQL, STRENGTH_TITLES, UPPER_CORE_SQL, copy_plan_workout_set_sql, newest_focus_workout_sql, unsent_sql,
+)
 from backend.user_time_zone import user_zone, utc_stamp
 from backend.weekly_split import plan_monday
 
@@ -86,6 +91,18 @@ class ResumeSummary:
     past_target: bool  # the last moved run is after the plan's target date
     left_off: LeftOff
     plan_start: str  # the plan's first day
+    # Unsent leg days a moved run now breaks the leg-day rule with (ISO dates): made upper body and core, taken off
+    # (no upper-body-and-core workout to copy), or left as they are (already sent to the GM2).
+    legs_to_upper_core: tuple[str, ...] = ()
+    legs_removed: tuple[str, ...] = ()
+    legs_sent_kept: tuple[str, ...] = ()
+
+    def leg_days_line(self) -> str | None:
+        """One line naming the leg days the resume changed or couldn't, or None."""
+        parts = [f"{label} {', '.join(days)}" for label, days in (
+            ("made upper body and core:", self.legs_to_upper_core), ("taken off:", self.legs_removed),
+            ("already sent to the GM2, left as they are:", self.legs_sent_kept)) if days]
+        return f"leg days next to a moved run: {'; '.join(parts)}" if parts else None
 
 
 def read_pause_state(database: Database, user_id: str) -> PauseState:
@@ -135,6 +152,71 @@ def pause_plan(database: Database, user_id: str, today: date, back_on: date | No
     return PauseSummary(today.isoformat(), _left_off(database, plan, today), back_on.isoformat() if back_on else None)
 
 
+def _leg_rows_statement(user_id: str, plan_id: str, paused_on: str, first_day: date) -> tuple[str, tuple]:
+    """The read `_leg_day_statements` needs for a resume from `first_day`: her runs from the pause on, the plan's strength
+    days from the day before first_day, and whether the plan has an upper-body-and-core workout to copy."""
+    reach_from = (first_day - timedelta(days=1)).isoformat()
+    return (
+        "SELECT 'run' AS kind, id, scheduled_date, COALESCE(session_type, type) AS session_type, title, status,"
+        f" NULL AS steps_json, 0 AS sent, NULL AS has_upper_copy FROM {RUNS_TABLE} WHERE user_id = ?"
+        " AND status IN ('planned', 'completed') AND scheduled_date >= ?"
+        " UNION ALL SELECT 'strength', id, scheduled_date, session_type, title, status, steps_json,"
+        f" NOT {unsent_sql('workouts')}, NULL"
+        f" FROM workouts WHERE {STRENGTH_SQL} AND user_id = ? AND plan_id = ? AND status IN ('planned', 'completed')"
+        " AND scheduled_date >= ?"
+        " UNION ALL SELECT 'upper_copy', NULL, NULL, NULL, NULL, NULL, NULL, 0,"
+        f" {newest_focus_workout_sql('?', UPPER_CORE_SQL)} IS NOT NULL",
+        (user_id, min(paused_on, reach_from), user_id, plan_id, reach_from, plan_id))
+
+
+def _leg_day_statements(rows: list[dict], moved: dict[str, str],
+                        first_day: date) -> tuple[list[tuple[str, tuple]], dict[str, tuple[str, ...]]]:
+    """For a resume that moves runs (`moved`: run id → its new ISO day) while strength days stay, with
+    `_leg_rows_statement`'s `rows`: the statements that make each planned leg day from first_day on that the moved runs
+    newly break the leg-day rule with (`plan_validation.leg_days_newly_broken`: a problem it didn't have before the
+    shift, even on a day that already broke the rule) upper body and core, copying the plan's newest live
+    upper-body-and-core workout (and clearing why the old weights were set), or take it off (`replaced`) with none to
+    copy; no coach call. A day already sent to the GM2 stays. Earliest first, until none is left. Returns (statements, the
+    dates by `ResumeSummary` field)."""
+    reach_from = (first_day - timedelta(days=1)).isoformat()
+
+    def run_items(new_days: dict[str, str]) -> list[dict]:
+        return [{"date": day, "session_type": row["session_type"]} for row in rows if row["kind"] == "run"
+                and (day := new_days.get(row["id"], row["scheduled_date"])) >= reach_from]
+
+    strength, changeable = [], {}
+    for row in rows:
+        if row["kind"] == "strength":
+            item = {**strength_rule_item(row["scheduled_date"], row["title"], row["steps_json"]),
+                    "fixed": bool(row["sent"])}
+            strength.append(item)
+            if row["status"] == "planned" and row["scheduled_date"] >= first_day.isoformat():
+                changeable[row["scheduled_date"]] = (row, item)
+    before = run_items({}) + strength  # problems already there aren't the resume's doing: left as they are
+    items = run_items(moved) + strength
+    [has_upper_copy] = [row["has_upper_copy"] for row in rows if row["kind"] == "upper_copy"]
+    statements, found = [], {"legs_to_upper_core": [], "legs_removed": [], "legs_sent_kept": []}
+    unsent = f" AND {unsent_sql('workouts')}"
+    while broken := leg_days_newly_broken(before, items) & changeable.keys():
+        day = min(broken)
+        row, item = changeable.pop(day)
+        if row["sent"]:
+            found["legs_sent_kept"].append(day)
+        elif not has_upper_copy:
+            items.remove(item)
+            replace_sql, replace_args = replace_workout_update(row["id"])
+            statements.append((replace_sql + unsent, replace_args))
+            found["legs_removed"].append(day)
+        else:
+            item["title"] = STRENGTH_TITLES["upper_core"]
+            copy_sql = newest_focus_workout_sql("workouts.plan_id", UPPER_CORE_SQL)
+            statements.append((f"UPDATE workouts SET session_type = 'upper_core', title = ?,"
+                               f" {copy_plan_workout_set_sql(copy_sql)} WHERE id = ? AND status = 'planned'{unsent}",
+                               (STRENGTH_TITLES["upper_core"], row["id"])))
+            found["legs_to_upper_core"].append(day)
+    return statements, {field: tuple(days) for field, days in found.items()}
+
+
 def resume_plan(database: Database, user_id: str, today: date, first_day: date) -> ResumeSummary:
     """Resume the paused plan from `first_day` (after today), moving its remaining planned runs later.
 
@@ -159,8 +241,13 @@ def resume_plan(database: Database, user_id: str, today: date, first_day: date) 
         start = plan_monday(plan_first)
     now = utc_stamp(datetime.now(timezone.utc))
     adjustment_id = str(uuid.uuid4())
-    shifted, new_days = shift_planned_workouts_statements(
-        database, user_id, plan["id"], plan["paused_on"], shift, adjustment_id, now) if shift else ([], [])
+    shifted, moved, leg_statements, leg_days = [], {}, [], {}
+    if shift:
+        run_rows, leg_rows = database.read_many([  # one trip: both reads are independent
+            shift_rows_statement(plan["id"], plan["paused_on"]),
+            _leg_rows_statement(user_id, plan["id"], plan["paused_on"], first_day)])
+        shifted, moved = shift_planned_workouts_statements(run_rows, user_id, plan["id"], shift, adjustment_id, now)
+        leg_statements, leg_days = _leg_day_statements(leg_rows, moved, first_day)
     reason = (f"Back after {shift} days off: the rest of the plan moved {shift} days later." if shift
               else "Back before the plan started: nothing moved.")
     # The guarded update first: `changes()` in the adjustment insert reads only the statement just before it.
@@ -173,6 +260,7 @@ def resume_plan(database: Database, user_id: str, today: date, first_day: date) 
         guarded_adjustment_insert(  # app_edit: this command stands in for the app's button
             adjustment_id, user_id, plan["id"], "app_edit", "pause", reason, False, now, 1),
         *shifted,
+        *leg_statements,
     ]
     try:
         database.batch(statements)  # one transaction on both back ends
@@ -182,10 +270,10 @@ def resume_plan(database: Database, user_id: str, today: date, first_day: date) 
             raise PlanAlreadyResumed() from None
         raise
 
-    last_day = new_days[-1] if new_days else None
+    last_day = max(moved.values(), default=None)
     past_target = bool(plan["target_date"] and last_day and last_day > plan["target_date"])
-    return ResumeSummary(first_day.isoformat(), shift, len(new_days), past_target, _left_off(database, plan, paused_on),
-                         plan_first.isoformat())
+    return ResumeSummary(first_day.isoformat(), shift, len(moved), past_target, _left_off(database, plan, paused_on),
+                         plan_first.isoformat(), **leg_days)
 
 
 def resume_first_day(now: datetime) -> date:
@@ -322,6 +410,8 @@ def main() -> None:
         else:
             resumed = resume_plan(database, user_id, today, args.first_day or today + timedelta(days=1))
             print(f"resumed from {resumed.first_day}: {resumed.moved} runs moved {resumed.shift_days} days later")
+            if line := resumed.leg_days_line():
+                print(line)
             if resumed.past_target:
                 print("warning: the plan now ends after its target date")
         stage.name = "COROS sync"
