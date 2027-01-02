@@ -30,7 +30,8 @@ The session must fit `session_minutes`, the length she picked. Its time is estim
 
 - 1–5 sets per exercise, 1–30 reps per set.
 - `weight` is in kg. A bodyweight exercise takes 0. Any other weight is above 0 and never above `starting_weights_kg` for its attachment (the name says which: Barbell, Dual-Handle, Single-Arm or Single-Handle, Tricep Rope).
-- Start light: she's new to this machine and the weights are a cautious ceiling, not a target. When unsure, go lighter. Later sessions may move up gradually, never in big jumps.
+- `exercise_ceilings_kg` lists, by exercise id, the most for each exercise she has already done: for those it replaces `starting_weights_kg`. Start near it, never above it.
+- For an exercise she hasn't done, start light: the starting weights are a cautious ceiling, not a target. When unsure, go lighter. Cadence raises the weights after each session from what she lifted.
 - `rest`: seconds after the set, 30–240.
 - `mode`: always 1 (Standard).
 

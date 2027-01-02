@@ -13,11 +13,11 @@ from datetime import datetime, time, timedelta
 
 import pytest
 
-from backend import strength_achievements
+from backend import strength_achievements, strength_progression
 from backend.nightly_failure_reasons import FailureReport, Reason
 from backend.secrets import SecretsError
 from backend.strength_results import SavedResults
-from tests.support.core_rows import new_id, pause_state, plan_row, planned_dates, save_adjustment, seed_user_with_plan
+from tests.support.core_rows import adjustment_row, new_id, pause_state, plan_row, planned_dates, save_adjustment, seed_user_with_plan
 from tests.support.core_rows import freeze_plan_read, new_user, paired_sends, user_row, watch_walk_row, workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, tagged_block
 from tests.support.fake_parameter_store import PARAMETER_ENV
@@ -29,6 +29,7 @@ from tests.support.fake_coros_api import (
     BENCHMARK_STEPS_JSON,
     EASY_30,
     EASY_45,
+    EASY_RUN_NAME,
     INTERVALS_30,
     MELBOURNE,
     RUN_LAP_DETAIL,
@@ -40,8 +41,10 @@ from tests.support.fake_coros_api import (
     melbourne_day,
     melbourne_happen_day,
     melbourne_today,
+    seed_easy_run_on_watch,
     timed_run,
 )
+from tests.support.plan_history import day_statuses
 from tests.support.repo import REPO_ROOT
 from tests.support.coach_usage import fill_the_month
 from tests.support.account_logins import SECRET_WITH_OLD_LOGINS, store_logins_from
@@ -923,7 +926,8 @@ def test_cli_the_night_marks_yesterdays_sent_strength_day_done_from_the_machine_
     assert name not in out
 
 
-def test_what_she_lifted_is_saved_before_tomorrows_strength_workout_is_sent(backend_db, monkeypatch):
+def test_what_she_lifted_is_saved_then_sets_the_next_weights_before_tomorrows_strength_workout_is_sent(
+        backend_db, monkeypatch):
     database = backend_db[0]
     user_id, _plan_id = _a_run_in_two_days(database)
     FakeCorosCalendar().install(monkeypatch)
@@ -931,11 +935,43 @@ def test_what_she_lifted_is_saved_before_tomorrows_strength_workout_is_sent(back
     calls = []
     monkeypatch.setattr(nightly, "save_strength_results",
                         lambda *args, **kwargs: calls.append("results") or SavedResults([], []))
+    monkeypatch.setattr(nightly, "try_strength_progression", lambda *args: calls.append("weights") or [])
     monkeypatch.setattr(nightly, "push_strength_workouts", lambda *args, **kwargs: calls.append("push") or [])
 
     nightly.main([])
 
-    assert calls == ["results", "push"]
+    assert calls == ["results", "weights", "push"]
+
+
+@pytest.mark.parametrize("argv", [[], ["--practice"]], ids=["real", "practice"])
+def test_a_failed_next_weights_step_never_fails_a_real_night_nor_stops_the_push(backend_db, monkeypatch, capsys,
+                                                                                 argv):
+    """A real night prints the error's type and still sends tomorrow's workout; a practice run raises it."""
+    database = backend_db[0]
+    _a_run_in_two_days(database)
+    FakeCorosCalendar().install(monkeypatch)
+    nightly = _install_cli(monkeypatch, database)
+    pushed = []
+
+    def broken(*args, **kwargs):
+        raise ValueError("held her weights")
+
+    for module in (nightly, strength_progression):  # the practice run calls it directly, the real night guarded
+        monkeypatch.setattr(module, "apply_strength_progression", broken)
+    monkeypatch.setattr(nightly, "push_strength_workouts", lambda *args, **kwargs: pushed.append(True) or [])
+    report = FailureReport()
+
+    if argv:
+        with pytest.raises(SystemExit):
+            nightly.main(argv, report=report)
+        assert pushed == []
+        return
+    nightly.main(argv, report=report)  # no SystemExit: the night ends well
+
+    out = capsys.readouterr().out
+    assert "run_nightly: strength next weights failed (ValueError)" in out.splitlines()
+    assert "held her weights" not in out
+    assert pushed == [True] and report.reasons == []
 
 
 # [A6] A practice night only counts them.
@@ -2902,3 +2938,82 @@ def test_a_partly_done_or_unplanned_run_never_asks_the_coach_and_a_week_over_its
     # 30 done today + 40 unplanned leaves 50 of the week's 120 for the two runs still to come.
     assert sum(whole_minutes(row).running for row in live.values()) == 50
     assert all(whole_minutes(row).running > 0 for row in live.values())
+
+
+@pytest.fixture
+def results_check(backend_db, monkeypatch):
+    """`nightly.main --results-only` at an hour of Melbourne's today; (database, coros, check(hour), user_id, plan_id).
+    Her 30-min easy run is planned today and on the watch."""
+    from tests.support.frozen_clock import frozen_datetime
+
+    database = backend_db[0]
+    coros, user_id, plan_id = seed_easy_run_on_watch(database, monkeypatch, 0, "today")
+    nightly = _install_cli(monkeypatch, database)
+
+    def check(hour):
+        at = datetime.combine(melbourne_today(), time(hour, 5), tzinfo=MELBOURNE)
+        monkeypatch.setattr(nightly, "datetime", frozen_datetime(at))
+        assert nightly.main(["--user-id", user_id, "--results-only"]) is None
+
+    return database, coros, check, user_id, plan_id
+
+
+def test_the_results_check_only_marks_a_finished_run_done_and_leaves_the_rest_of_the_day_to_the_night(
+    results_check, monkeypatch, capsys
+):
+    from backend import nightly
+
+    database, coros, check, user_id, _ = results_check
+    names = [entry["name"] for entry in coros.entries]
+
+    check(9)  # not run yet: never missed, nothing moved
+    assert day_statuses(database) == {"today": "planned", "later": "planned"}
+
+    linked = coros.add_activity(0, sport_type=101, minutes=30, distance_km=4.0, hour=7)
+    coros.entries[0]["activity_id"] = linked
+    coros.add_activity(0, minutes=20, distance_km=3.0, hour=8)  # outside her plan: waits for 22:00
+    check(18)
+    assert day_statuses(database) == {"today": "completed", "later": "planned"}
+    [row] = database.execute("SELECT coros_activity_id, actual_duration_seconds FROM workouts WHERE id = 'today'")
+    assert row == {"coros_activity_id": str(linked), "actual_duration_seconds": 1800}
+    assert database.execute("SELECT id FROM adjustments") == []
+    assert [entry["name"] for entry in coros.entries] == names
+    assert "results check: saved 1 done today" in capsys.readouterr().out
+
+    with monkeypatch.context() as patch:  # all done: COROS isn't contacted
+        patch.setattr(nightly, "CorosSession", lambda creds: pytest.fail("nothing to look for"))
+        check(19)
+    assert "results check: nothing to look for" in capsys.readouterr().out
+
+    result = nightly.run_nightly(database, SECRET_WITH_OLD_LOGINS, user_id, melbourne_today(), limits_exempt=True)
+    assert [o.status for o in result.comparison.outcomes] == ["full"]  # the night agrees, and saves the other run once
+    assert list(day_statuses(database).values()).count("completed") == 2
+
+
+def test_the_results_check_fixes_last_nights_late_run_by_morning_and_drops_its_moved_copy(results_check):
+    database, coros, check, user_id, plan_id = results_check
+    database.execute("UPDATE workouts SET scheduled_date = ?, status = 'missed' WHERE id = 'today'", (melbourne_day(-1),))
+    database.execute(*adjustment_row("moved", user_id, plan_id, source="nightly", kind="missed"))
+    database.execute("UPDATE workouts SET scheduled_date = ?, adjustment_id = 'moved' WHERE id = 'later'",
+                     (melbourne_day(0),))
+    coros.entries.clear()
+    coros.add_existing(-1, EASY_RUN_NAME, 1800, activity_id=coros.add_activity(-1, minutes=30, hour=18))
+
+    check(6)
+
+    assert day_statuses(database) == {"today": "completed", "later": "replaced"}
+
+
+def test_the_results_check_does_nothing_from_22_00_when_a_missed_runs_copy_may_be_on_tomorrow(
+    results_check, monkeypatch, capsys
+):
+    from backend import nightly
+
+    database, coros, check, *_ = results_check
+    coros.entries[0]["activity_id"] = coros.add_activity(0, minutes=30)
+    monkeypatch.setattr(nightly, "CorosSession", lambda creds: pytest.fail("the night's job now"))
+
+    check(22)
+
+    assert day_statuses(database)["today"] == "planned"
+    assert "results check: skipped" in capsys.readouterr().out

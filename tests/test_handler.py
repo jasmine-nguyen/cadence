@@ -46,6 +46,27 @@ def _install_fake_lambda(monkeypatch, fail_for=lambda payload: False) -> list[di
     return invokes
 
 
+def _failing_main(argv=None, report=None):
+    """`nightly.main` failing after it printed why."""
+    raise SystemExit(1)
+
+
+def _break_connect(monkeypatch, error):
+    def broken_connect(secrets, *args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(db, "connect", broken_connect)
+
+
+def _install_starter(monkeypatch, database, fail_for=lambda payload: False, reads=1) -> list[dict]:
+    """The nightly starter's surroundings: `reads` reads of its parameters, `database`, and the nightly Lambda.
+    Returns `_install_fake_lambda`'s invokes."""
+    fake_parameter_store.install_parameters(monkeypatch, [KEY_SECRETS] * reads)
+    monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
+    monkeypatch.setenv("CADENCE_NIGHTLY_FUNCTION", "cadence-nightly")
+    return _install_fake_lambda(monkeypatch, fail_for)
+
+
 def _route_boto3_client(monkeypatch, service: str, fake) -> None:
     """Make `boto3.client(service)` return `fake`; every other service keeps its earlier fake (Parameter Store)."""
     fake_boto3 = sys.modules["boto3"]
@@ -284,10 +305,7 @@ def test_only_a_manual_practice_event_runs_a_practice_night_and_its_log_line_say
 
 def test_a_failed_practice_run_still_fails_the_invocation_and_logs_it_as_a_practice_run(monkeypatch, capsys):
     # [A7] The alarm emails (a practice run sends no failure email), and the log says it was only a practice run.
-    def failing_main(argv=None, report=None):
-        raise SystemExit(1)
-
-    monkeypatch.setattr(nightly, "main", failing_main)
+    monkeypatch.setattr(nightly, "main", _failing_main)
 
     from backend.handler import handler
 
@@ -358,10 +376,7 @@ def test_the_nightly_starter_starts_one_async_night_per_person_with_a_live_plan_
         plan_row(new_id(), finished, status="finished"),
     ])
     store_login(database, login_only, "coros", STORED_COROS)
-    fake_parameter_store.install_parameters(monkeypatch, [KEY_SECRETS])
-    monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
-    calls = _install_fake_lambda(monkeypatch, fail_for=lambda payload: payload["user_id"] == paused)
-    monkeypatch.setenv("CADENCE_NIGHTLY_FUNCTION", "cadence-nightly")
+    calls = _install_starter(monkeypatch, database, fail_for=lambda payload: payload["user_id"] == paused)
     monkeypatch.setattr(nightly, "main", lambda argv=None: pytest.fail("the starter never runs a night itself"))
 
     with pytest.raises(RuntimeError, match="^nightly starter failed$"):
@@ -385,10 +400,7 @@ def test_the_nightly_starter_with_nobody_to_run_starts_nothing_and_succeeds(back
     db.apply_migrations(database)
     finished = new_id()
     database.batch([user_row(finished), plan_row(new_id(), finished, status="finished")])
-    fake_parameter_store.install_parameters(monkeypatch, [KEY_SECRETS])
-    monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
-    invokes = _install_fake_lambda(monkeypatch)
-    monkeypatch.setenv("CADENCE_NIGHTLY_FUNCTION", "cadence-nightly")
+    invokes = _install_starter(monkeypatch, database)
 
     assert nightly_starter_handler({"source": "schedule"}, None) == {"status": "ok", "started": 0}
     assert invokes == []
@@ -408,11 +420,7 @@ def test_a_nightly_starter_that_cant_read_who_to_run_starts_nobody_and_fails_wit
         fake_parameter_store.install_parameters(monkeypatch, error=failure["error"])
     else:
         fake_parameter_store.install_parameters(monkeypatch, [KEY_SECRETS])
-
-        def broken_connect(secrets, *args, **kwargs):
-            raise failure["database"]
-
-        monkeypatch.setattr(db, "connect", broken_connect)
+        _break_connect(monkeypatch, failure["database"])
     invokes = _install_fake_lambda(monkeypatch)
     monkeypatch.setenv("CADENCE_NIGHTLY_FUNCTION", "cadence-nightly")
 
@@ -424,6 +432,39 @@ def test_a_nightly_starter_that_cant_read_who_to_run_starts_nobody_and_fails_wit
     out, err = capsys.readouterr()
     assert err.strip().splitlines()[-1].startswith("nightly starter: failed (")
     assert "turso-token-value" not in out + err
+
+
+def test_the_hourly_event_starts_and_runs_each_persons_results_check_and_its_failures_only_log(
+    backend_db, monkeypatch, capsys
+):
+    # An outage would otherwise email every hour; the 22:00 night reports it once.
+    from backend.handler import handler, nightly_starter_handler
+
+    database = backend_db[0]
+    db.apply_migrations(database)
+    first, second = sorted((new_id(), new_id()))
+    database.batch([user_row(first), user_row(second), plan_row(new_id(), first), plan_row(new_id(), second)])
+    calls = _install_starter(monkeypatch, database, fail_for=lambda payload: payload["user_id"] == first, reads=2)
+    hourly = {"source": "schedule", "results_only": True}
+
+    assert nightly_starter_handler(hourly, None) == {"status": "failed", "started": 1}
+    events = [json.loads(call["Payload"]) for call in calls]
+    assert events == [dict(hourly, user_id=first), dict(hourly, user_id=second)]
+
+    _break_connect(monkeypatch, sqlite3.OperationalError("no such table"))
+    assert nightly_starter_handler(hourly, None) == {"status": "failed", "started": 0}
+
+    seen = []
+    monkeypatch.setattr(nightly, "main", lambda argv=None, report=None: seen.append(argv))
+    assert handler(events[1], None) == {"status": "ok"}
+    assert seen == [["--user-id", second, "--results-only"]]
+    assert capsys.readouterr().out.strip().splitlines()[-1] == f"results check [{second[:8]}]: ok"
+
+    monkeypatch.setattr(nightly, "main", _failing_main)
+    publishes = _install_fake_sns(monkeypatch)
+    assert handler(events[1], None) == {"status": "failed"}
+    assert publishes == []
+    assert capsys.readouterr().err.strip().splitlines()[-1] == f"results check [{second[:8]}]: failed"
 
 
 def test_a_speediance_login_check_naming_a_person_uses_only_their_login_and_without_a_name_two_people_fail(

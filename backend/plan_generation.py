@@ -61,6 +61,7 @@ from backend.planned_workouts import (
     read_current_plan, read_day_added_walks,
 )
 from backend.secrets import fill_from_env, get_secrets
+from backend.strength_progression import try_strength_progression
 from backend.strength_days import (
     STRENGTH_SQL, copy_workouts_statement, light_legs_source_id, needs_workout_where, plan_goal_sql,
     store_workout_statement, strength_day_insert, strength_sql,
@@ -425,8 +426,9 @@ def write_strength_workouts(database: Database, secrets: dict, user_id: str, pla
     every such day.
     A day keeps its old workout until a replacement is stored, and a reply for a length or goal the plan no longer has
     is dropped. Every call shares `budget_s`; none starts with under MIN_RETRY_S left. Prints each call's time.
-    Never raises: a failed focus leaves its days as they were (without exercises, or with their old workout). Returns
-    whether every focus got its workout. Prints fixed text only."""
+    Never raises: a failed focus leaves its days as they were (without exercises, or with their old workout). Then her
+    next weights go on every unsent upcoming day (`try_strength_progression`). Returns whether every focus got its
+    workout. Prints fixed text only."""
     # Imported here: strength_generation → exercise_catalog reads this module's settings file at import.
     from backend.strength_generation import build_strength_request, generate_strength_workout, to_speediance_plan
 
@@ -475,6 +477,7 @@ def write_strength_workouts(database: Database, secrets: dict, user_id: str, pla
                     failed[focus] = type(error).__name__
     for focus, reason in sorted(failed.items()):
         print(f"{label}: {focus} strength workout failed ({reason}); its days keep what they had", file=sys.stderr)
+    try_strength_progression(database, user_id, today, label)  # so the coach's workout never brings light weights back
     return not failed
 
 

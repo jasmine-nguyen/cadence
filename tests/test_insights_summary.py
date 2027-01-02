@@ -320,7 +320,7 @@ def test_strength_is_locked_before_her_first_saved_session_then_counts_sessions_
     backend_db, monkeypatch,
 ):
     database, backend_name, _, _ = backend_db
-    # Speediance's unit is unconfirmed: every kg comes through the one factor, never a hard-coded kg.
+    # Every kg comes through the one factor, never a hard-coded kg.
     monkeypatch.setattr("backend.strength_results.SPEEDIANCE_WEIGHT_TO_KG", 0.5)
     user_id, plan_id = seed_user_with_plan(database)
 

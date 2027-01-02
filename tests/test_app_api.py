@@ -2332,6 +2332,46 @@ def test_a_strength_day_opens_with_its_exercises_and_says_what_she_can_still_do(
     assert offers("today") == ("onhold", False, False)
 
 
+@pytest.mark.parametrize("entry, line", [
+    ({"reason": "step_weight", "weightKg": 5.5, "reps": None}, "Up to 5.5 kg: you hit every rep last time."),
+    ({"reason": "step_reps", "weightKg": 8, "reps": 12}, "Up to 12 reps: you hit every rep last time."),
+    ({"reason": "raised", "weightKg": 5.5, "reps": None}, "5.5 kg: where you finished last time."),
+    ({"reason": "lowered", "weightKg": 4, "reps": None}, "4 kg: the weight you dropped to last time."),
+    ({"reason": "held_missed", "weightKg": 8, "reps": None}, "Same again: a few reps short last time."),
+    ({"reason": "down", "weightKg": 4.5, "reps": None}, "Down to 4.5 kg: reps were short twice in a row."),
+    ({"reason": "held_easy", "weightKg": 8, "reps": None}, "Same weight: an easier few days."),
+    ({"reason": "after_break", "weightKg": 4.5, "reps": None}, "Down to 4.5 kg: easing back in after a break."),
+    ({"reason": "first_time", "weightKg": 8, "reps": None}, None),
+    ({"reason": "unreadable", "weightKg": 8, "reps": None}, None),
+])
+def test_an_upcoming_strength_day_says_why_each_exercises_weight_or_reps_changed(backend_db, monkeypatch, entry, line):
+    # 14:30 UTC on Tue 24 Nov is Wed 25 Nov in Melbourne; the leg day is tomorrow, with the nightly step's reason
+    # saved for its Barbell Back Squat (202). A day with no saved reason says nothing.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([
+        plan_row(plan_id, sub, strength_days_per_week=2),
+        strength_workout_row(sub, plan_id, day="2026-11-26", strength_id="tomorrow",
+                             steps_json=json.dumps(sample_strength_workout())),
+        strength_workout_row(sub, plan_id, day="2026-11-27", strength_id="no-reason",
+                             steps_json=json.dumps(sample_strength_workout())),
+    ])
+    held = entry["reason"] == "held_easy"
+    database.execute("UPDATE workouts SET strength_progress_json = ? WHERE id = 'tomorrow'",
+                     (json.dumps({"held": held, "exercises": {"202": entry}}),))
+
+    reply = _workout(database, sub, "tomorrow")
+    assert reply.status == 200
+    assert (reply.body.get("progress") or {}) == ({"202": line} if line else {})
+    assert not _workout(database, sub, "no-reason").body.get("progress")
+
+    # [A5] Once the GM2's results are in, the page shows what she lifted, not why the plan changed.
+    save_sets(database, sub, "tomorrow", "2026-11-26", [(1, 0, 202, "Barbell Back Squat", 10, 10, 8, 80)])
+    done = _workout(database, sub, "tomorrow").body
+    assert done["results"] and "progress" not in done
+
+
 def test_an_exercises_page_shows_her_own_history_of_it_and_any_other_exercise_or_id_is_not_found(
     backend_db, monkeypatch
 ):
@@ -4399,7 +4439,7 @@ def test_post_plan_strength_days_maps_a_refusal_and_starts_the_exercises_job_onl
                            {"strengthDays": 1, "strengthGoal": "tone"}, INVITED, start_strength_fill=started.append)
 
     assert saved.status == 200
-    assert counting.calls == 3  # change_strength_days' 3: the route reads nothing more
+    assert counting.calls == 4  # change_strength_days' 4: the route reads nothing more
     assert saved.body == {"strengthDaysPerWeek": 1, "strengthSessionMinutes": 30, "strengthChange": {
         "added": 3, "removed": 0, "weeksShort": 0, "firstDay": "2026-12-08", "lengthChanged": False,
         "exercisesPending": True}}

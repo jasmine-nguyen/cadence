@@ -492,12 +492,17 @@ def test_resume_changes_an_unsent_leg_day_a_moved_hard_or_long_run_now_sits_besi
     if sent:
         rows += strength_push_rows(user_id, "2026-12-10", "2026-12-10")
     database.batch(rows)
+    database.execute("UPDATE workouts SET strength_progress_json = '{}' WHERE type = 'strength'")
 
     resumed = resume_plan(database, user_id, date(2026, 12, 7), date(2026, 12, 8))
 
     strength = {row["id"]: (row["status"], row["session_type"], row["steps_json"]) for row in database.execute(
         "SELECT id, status, session_type, steps_json FROM workouts WHERE type = 'strength' AND id LIKE '2026-12-1%'")}
     assert strength == dict(zip(("2026-12-10", "2026-12-12"), days))
+    # Why the old weights were set goes with the leg workout a copy replaced.
+    cleared = database.execute("SELECT session_type FROM workouts WHERE type = 'strength'"
+                               " AND strength_progress_json IS NULL")
+    assert [row["session_type"] for row in cleared] == ["upper_core"] * days.count(UPPER_COPY)
     assert resumed.leg_days_line() == f"leg days next to a moved run: {line}"
 
 

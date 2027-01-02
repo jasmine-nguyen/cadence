@@ -1050,7 +1050,8 @@ def estimate_strength_seconds(exercises: list[dict]) -> int:
 
 def check_strength_workout(reply, request: dict) -> list[str]:
     """Problems with a GM2 strength workout for `request` (`backend.strength_generation.build_strength_request`):
-    its shape, then her shortlist's ids, each attachment's starting weight (0 for bodyweight), the limits, the
+    its shape, then her shortlist's ids, each weight's ceiling (`exercise_ceilings_kg` for an exercise she has done,
+    else the attachment's starting weight; 0 for bodyweight), the limits, the
     focus (title, and no leg exercises on an upper-body-and-core day), the sets a muscle on a tone goal, the
     eased-day caps and the session length (at most `session_minutes`, and at least `STRENGTH_MIN_FILL` of it unless
     eased). Problems never say why a day is eased."""
@@ -1076,6 +1077,8 @@ def check_strength_workout(reply, request: dict) -> list[str]:
         if _outside(len(exercise["sets"]), STRENGTH_SETS):
             problems.append(f"{name}: {len(exercise['sets'])} sets; {STRENGTH_SETS[0]} to {STRENGTH_SETS[1]}")
         ceiling = None if row is None else ceilings.get(row["accessory"])
+        if ceiling:  # an exercise she has done: what she lifted plus one step
+            ceiling = request["exercise_ceilings_kg"].get(exercise["id"], ceiling)
         for number, one_set in enumerate(exercise["sets"], start=1):
             where = f"{name} set {number}"
             if _outside(one_set["reps"], STRENGTH_REPS):

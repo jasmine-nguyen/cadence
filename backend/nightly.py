@@ -24,7 +24,9 @@ fails the night after the sync (`StrengthPushError`), ranked below a sync or pla
 strength day (today or yesterday) is marked done when the GM2 has a session with its exact name
 (`mark_done_from_machine`; a failed read never fails the night), and what she lifted in each sent session of the
 last 7 days without results yet is saved, done or still planned (`save_strength_results`: a failed read is retried
-the next night, never fails it). A run that reaches COROS after the 22:00
+the next night, never fails it). Just before the send (after any earlier failure too), upcoming unsent strength days
+get their next weights from what she lifted (`apply_strength_progression`: a failure prints its type and never fails
+the night, so tomorrow's workout goes with its old weights). A run that reaches COROS after the 22:00
 check is saved missed, then done the next night (`late_results`: yesterday's missed runs only, checked before
 today's results are saved; its copy moved to today is dropped).
 
@@ -32,7 +34,11 @@ A practice run (`--practice`) reads and decides the same way, then prints what a
 resume, ask, change on COROS and send to the GM2 ("would …" lines, the GM2 through the tool's dry run) and writes
 nothing. It never asks the planner.
 
-Run from the repo root:  python -m backend.nightly [--practice]
+The daytime results check (`--results-only`, `run_results_check`, hourly on the schedule) is this job's first step
+alone: it marks today's finished runs and yesterday's late ones done. It never marks one missed, changes the plan,
+asks the coach or writes to COROS or the GM2: closing off the day stays with 22:00.
+
+Run from the repo root:  python -m backend.nightly [--practice | --results-only]
 """
 
 import argparse
@@ -46,20 +52,21 @@ from backend.calendar_sync import sync_calendar
 from backend.cli_errors import CliStage, cli_failures, resolve_user_id, stored_coros_credentials
 from backend.coros_client import MELBOURNE, CorosSession, CorosWriteError
 from backend.db import Database, TursoError, backend_name, connect
-from backend.late_results import find_late_results, save_late_results
+from backend.late_results import find_late_results, read_missed_workouts, save_late_results
 from backend.menstrual_cycle import read_period_starts, summarise_cycle
 from backend.nightly_failure_reasons import FailureReport, Reason, reason_for
 from backend.nightly_plan_changes import apply_nightly_plan_changes
 from backend.plan_adjustment import (
     MONTHLY_LIMIT_REASON, PAUSED_MEANWHILE_REASON, SAVE_CONFLICT_REASON, adjust_tonight, planner_skip_reason,
 )
-from backend.plan_pause import read_pause_state, resume_due, resume_if_due
+from backend.plan_pause import nightly_check_done, read_pause_state, resume_due, resume_if_due
 from backend.planned_workouts import finish_past_plan, read_day_comparison_workouts, read_skipped_workouts
 from backend.recovery_signals import (
-    RECOVERY_WINDOW_DAYS, dated_days, read_daily_signals, save_daily_signals, summarise_recovery,
+    dated_days, read_daily_signals, recovery_window_start, save_daily_signals, summarise_recovery,
 )
 from backend.secrets import get_secrets
 from backend.strength_achievements import save_new_achievements
+from backend.strength_progression import apply_strength_progression, try_strength_progression
 from backend.strength_pushes import StrengthPushError, mark_done_from_machine, push_strength_workouts
 from backend.strength_results import save_strength_results
 from backend.weekly_split import WeeklySplit, WeeklySplitError, read_weekly_split
@@ -168,16 +175,14 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
               f" {runs} unplanned run(s), {walks} walk(s)")
         if finish_past_plan(database, user_id, today, dry_run=practice):  # after today's results: none left planned
             print(f"run_nightly: {'would mark' if practice else 'marked'} the plan finished (past its target date)")
-        for status in save_benchmark_results(database, coros, user_id, planned, comparison, dry_run=practice):
-            print(f"benchmark: {status}")  # never the distance: health data
+        _save_benchmarks(database, coros, user_id, planned, comparison, practice)
         daily_signals = _read_daily_signals(coros, today)
         if daily_signals is not None and practice:
             print(f"would save daily signals for {len(dated_days(daily_signals))} days")
         elif daily_signals is not None:
             save_daily_signals(database, user_id, daily_signals, datetime.now(MELBOURNE))
         if daily_signals is None:  # tonight's read failed: judge the days saved on earlier nights
-            daily_signals = read_daily_signals(database, user_id,
-                                               today - timedelta(days=RECOVERY_WINDOW_DAYS - 1), today)
+            daily_signals = read_daily_signals(database, user_id, recovery_window_start(today), today)
         recovery = summarise_recovery(daily_signals, today)  # never printed: health data
         cycle = summarise_cycle(read_period_starts(database, user_id), today)  # never printed: health data
 
@@ -236,6 +241,7 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
             report.add(*reason_for(error, "COROS sync"))
     failure = first_failure or sync_failure  # the first to fail is the one reported
     failed_stage = stage.name
+    _set_next_strength_weights(database, user_id, today, practice)  # before tomorrow's send, after any failure too
     stage.name = "strength push"
     try:
         push_failure = _push_strength(database, creds, user_id, today, practice)
@@ -254,6 +260,17 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
     if push_failure:
         raise push_failure
     return result
+
+
+def _set_next_strength_weights(database: Database, user_id: str, today: date, practice: bool) -> None:
+    """Upcoming unsent strength days' next weights from what she lifted (`apply_strength_progression`). A real night's
+    failure never fails the night: tomorrow's workout goes with its old weights. A practice run raises it."""
+    if practice:
+        lines = apply_strength_progression(database, user_id, today, dry_run=True)
+    else:
+        lines = try_strength_progression(database, user_id, today, "run_nightly")
+    for line in lines:
+        print(line)  # counts only
 
 
 def _push_strength(database: Database, creds: dict, user_id: str, today: date,
@@ -322,10 +339,15 @@ def _save_late_results(database: Database, coros: CorosSession, user_id: str, to
         return []
     if not practice:
         save_late_results(database, user_id, late, yesterday, _read_splits(coros, late.comparison))
-    for status in save_benchmark_results(database, coros, user_id, late.workouts, late.comparison, dry_run=practice):
-        print(f"benchmark: {status}")  # never the distance: health data
+    _save_benchmarks(database, coros, user_id, late.workouts, late.comparison, practice)
     print(line)
     return late.copy_ids
+
+
+def _save_benchmarks(database: Database, coros: CorosSession, user_id: str, workouts: list[dict],
+                     comparison: DayComparison, practice: bool = False) -> None:
+    for status in save_benchmark_results(database, coros, user_id, workouts, comparison, dry_run=practice):
+        print(f"benchmark: {status}")  # never the distance: health data
 
 
 def _read_splits(coros: CorosSession, comparison: DayComparison) -> dict[str, list[dict]]:
@@ -342,7 +364,7 @@ def _read_splits(coros: CorosSession, comparison: DayComparison) -> dict[str, li
 def _read_daily_signals(coros: CorosSession, today: date) -> list[dict] | None:
     """The last `RECOVERY_WINDOW_DAYS` days' recovery signals, or None when the read fails (printed by error type only)."""
     try:
-        return coros.list_daily_records(today - timedelta(days=RECOVERY_WINDOW_DAYS - 1), today)
+        return coros.list_daily_records(recovery_window_start(today), today)
     except Exception as error:  # never fails the night; COROS text and health data stay out of the logs
         print(f"daily signals: not available ({type(error).__name__})")
         return None
@@ -367,12 +389,43 @@ def _sync_calendar(database: Database, creds: dict, user_id: str, today: date, c
         raise CorosSyncError(f"COROS sync failed ({type(error).__name__})") from error
 
 
-def main(argv: list[str] | None = None, report: FailureReport | None = None) -> NightlyResult:
-    """The command. `report` (the Lambda's) collects every failure's fixed reason, including those before the night
-    starts (secret, database, login, user)."""
+def run_results_check(database: Database, secrets: dict, user_id: str, now: datetime, stage: CliStage) -> None:
+    """Mark today's planned runs and added walks COROS has now done, and yesterday's missed ones (`late_results`).
+
+    Done only, by the entry's link only: one COROS doesn't have stays as it was, and runs outside a Cadence entry wait
+    for 22:00, which compares the day again and saves the same values. Does nothing from 22:00 (`now`, Melbourne): a
+    missed run's copy may already be on tomorrow. COROS is read only for a run or walk sent to the watch
+    (`coros_name`): without an entry it can't link one. Prints counts only."""
+    if nightly_check_done(now):
+        print("results check: skipped (from 22:00 the nightly check does this)")
+        return
+    today = now.date()
+    planned = read_day_comparison_workouts(database, user_id, today.isoformat())
+    open_ids = {row["id"] for row in planned if row["status"] == "planned" and row["coros_name"]}
+    missed = read_missed_workouts(database, user_id, today - timedelta(days=1))
+    if not open_ids and not any(row["coros_name"] for row in missed):
+        print("results check: nothing to look for")
+        return
+    creds = stored_coros_credentials(database, secrets, user_id)
+    stage.name = "COROS read"
+    coros = CorosSession(creds)
+    comparison = compare_day_with_coros(coros, planned, today) if open_ids else DayComparison([], [])
+    _save_late_results(database, coros, user_id, today, comparison, practice=False)
+    found = comparison.only(lambda o: o.activity is not None and o.workout_id in open_ids)
+    save_day_results(database, user_id, found, today, _read_splits(coros, found))
+    _save_benchmarks(database, coros, user_id, planned, found)
+    print(f"results check: saved {len(found.outcomes) + len(found.added_walks)} done today")
+
+
+def main(argv: list[str] | None = None, report: FailureReport | None = None) -> NightlyResult | None:
+    """The command; None after a results check (`--results-only`). `report` (the Lambda's) collects every failure's
+    fixed reason, including those before the night starts (secret, database, login, user)."""
     parser = argparse.ArgumentParser(description="The nightly check: save today's results, adjust and sync COROS.")
-    parser.add_argument("--practice", action="store_true",
-                        help="print what a real run would change; save and write nothing")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--practice", action="store_true",
+                      help="print what a real run would change; save and write nothing")
+    mode.add_argument("--results-only", action="store_true",
+                      help="only mark finished runs done (today's, yesterday's late ones); before 22:00 Melbourne")
     parser.add_argument("--user-id", help="whose night to run (default: the only user)")
     args = parser.parse_args(argv)
     if args.practice:
@@ -385,6 +438,8 @@ def main(argv: list[str] | None = None, report: FailureReport | None = None) -> 
             database = connect(secrets)
             print(f"database: {backend_name(database)}")
             user_id = report.user_id = resolve_user_id(database, args.user_id, hint=None)
+            if args.results_only:
+                return run_results_check(database, secrets, user_id, datetime.now(MELBOURNE), stage)
             creds = stored_coros_credentials(database, secrets, user_id)  # her stored logins, never the secret's
             [user] = database.execute("SELECT email FROM users WHERE id = ?", (user_id,))  # never printed
             limits_exempt = coach_limits.is_exempt(user["email"], coach_limits.exempt_emails(secrets))

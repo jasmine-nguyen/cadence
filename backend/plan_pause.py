@@ -35,7 +35,7 @@ from backend.planned_workouts import RUNS_TABLE, first_day_sql, is_short_week_1,
 from backend.plan_validation import NON_RUN_SESSION_TYPES, leg_days_newly_broken, strength_item_light
 from backend.secrets import get_secrets
 from backend.strength_days import (
-    STRENGTH_SQL, STRENGTH_TITLES, UPPER_CORE_SQL, copy_plan_workout_set_sql, newest_focus_workout_sql, sent_to_gm2_sql,
+    STRENGTH_SQL, STRENGTH_TITLES, UPPER_CORE_SQL, copy_plan_workout_set_sql, newest_focus_workout_sql, unsent_sql,
 )
 from backend.user_time_zone import user_zone, utc_stamp
 from backend.weekly_split import plan_monday
@@ -155,8 +155,8 @@ def _leg_day_statements(database: Database, user_id: str, plan_id: str, paused_o
     """For a resume moving the plan's planned runs from `paused_on` `shift` days later (strength days stay): the
     statements that make each planned leg day from first_day on that the moved runs newly break the leg-day rule with
     (`plan_validation.leg_days_newly_broken`: a problem it didn't have before the shift, even on a day that
-    already broke the rule) upper body and
-    core, copying the plan's newest live upper-body-and-core workout, or take it off (`replaced`) with none to copy; no
+    already broke the rule) upper body and core, copying the plan's newest live upper-body-and-core workout (and
+    clearing why the old weights were set), or take it off (`replaced`) with none to copy; no
     coach call. A day already sent to the GM2 stays. Earliest first, until none is left. Returns (statements, the
     dates by `ResumeSummary` field)."""
     reach_from = (first_day - timedelta(days=1)).isoformat()
@@ -165,7 +165,7 @@ def _leg_day_statements(database: Database, user_id: str, plan_id: str, paused_o
         f" plan_id, NULL AS steps_json, 0 AS sent FROM {RUNS_TABLE} WHERE user_id = ?"
         " AND status IN ('planned', 'completed') AND scheduled_date >= ?"
         " UNION ALL SELECT 'strength', id, scheduled_date, session_type, title, status, plan_id, steps_json,"
-        f" {sent_to_gm2_sql('workouts')}"
+        f" NOT {unsent_sql('workouts')}"
         f" FROM workouts WHERE {STRENGTH_SQL} AND user_id = ? AND plan_id = ? AND status IN ('planned', 'completed')"
         " AND scheduled_date >= ?"
         " UNION ALL SELECT 'upper_copy', NULL, NULL, NULL, NULL, NULL, NULL,"
@@ -202,7 +202,7 @@ def _leg_day_statements(database: Database, user_id: str, plan_id: str, paused_o
             kept.add(broken[0])
             found["legs_sent_kept"].append(broken[0])
             continue
-        unsent = f" AND NOT {sent_to_gm2_sql('workouts')}"
+        unsent = f" AND {unsent_sql('workouts')}"
         if upper_copy is None:
             items.remove(item)
             statements.append((f"UPDATE workouts SET status = 'replaced' WHERE id = ? AND status = 'planned'{unsent}",

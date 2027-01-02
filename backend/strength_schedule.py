@@ -24,7 +24,8 @@ from backend.strength_days import (
     STRENGTH_SQL, STRENGTH_TITLES, beside_leg_refused_sql, copy_workouts_statement, light_legs_id,
     light_legs_source_id, needs_workout_where, newest_legs_sql, strength_day_insert,
 )
-from backend.user_time_zone import utc_stamp
+from backend.strength_progression import try_strength_progression
+from backend.user_time_zone import local_today, utc_stamp
 from backend.weekly_split import (
     STRENGTH_GOALS, WeeklySplit, WeeklySplitError, check_weekly_split, first_week_split, is_session_minutes,
 )
@@ -190,8 +191,8 @@ def _save_and_claim_fill(database: Database, user_id: str, plan_id: str, stateme
     when there is one (switching back to a length or goal needs no coach call), in one transaction (a failure saves
     nothing). Then whether any planned day of the plan (past ones too) still has no exercises, or an unsent one from
     first_day on was written for another length or goal: only then is a `strength_fill` place claimed, as only those
-    start the fill job. A leg day copies only `legs_source_id` (`light_legs_source_id`). Returns (whether the job is
-    needed, the claim's id)."""
+    start the fill job. A leg day copies only `legs_source_id` (`light_legs_source_id`). After the save, unsent upcoming
+    days get her next weights (`try_strength_progression`). Returns (whether the job is needed, the claim's id)."""
     statements = [*statements, copy_workouts_statement(plan_id, first_day.isoformat(), legs_source_id)]
     needs_sql, needs_args = needs_workout_where(plan_id, first_day.isoformat())
     needed_sql = f"EXISTS (SELECT 1 FROM workouts WHERE {needs_sql})"
@@ -199,6 +200,7 @@ def _save_and_claim_fill(database: Database, user_id: str, plan_id: str, stateme
     [saved] = coach_limits.save_with_claim(
         database, statements, claim_id, user_id, "strength_fill", now, limits_exempt=limits_exempt,
         read=(f"SELECT {needed_sql} AS needed", needs_args), when_sql=needed_sql, when_args=needs_args)
+    try_strength_progression(database, user_id, local_today(None, now), "strength change")
     return bool(saved["needed"]), claim_id
 
 
@@ -215,8 +217,8 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, n
     The app sets a goal here only with the plan's first strength days; a later one goes through `change_strength_goal`.
     New days copy the plan's newest live workout of their focus at the plan's (new) length and goal. Three database calls:
     the plan with her time zone and its refusals, its runs, strength days and light leg workout, and the save (which
-    also reads
-    `fillNeeded`). Returns {planId, added, removed, weeksShort, firstDay, fillNeeded, sessionMinutes, lengthChanged}:
+    also reads `fillNeeded`); then her next weights on unsent days (`try_strength_progression`: one call with none to
+    set, at most three). Returns {planId, added, removed, weeksShort, firstDay, fillNeeded, sessionMinutes, lengthChanged}:
     `fillNeeded` while any planned day still has no exercises (a focus the plan has none for), or a day from firstDay
     on not yet sent to the GM2 holds a workout for another length or goal (it keeps it until
     `plan_generation.fill_strength_days` rewrites it), and `claimId`: the place a change that needs the fill claims in

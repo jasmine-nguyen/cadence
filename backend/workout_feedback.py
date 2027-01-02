@@ -86,15 +86,25 @@ def next_planned_workout(database: Database, user_id: str, today: date) -> dict 
             "minutes": round(minutes) if minutes is not None else None}
 
 
+def pain_report_statement(user_id: str) -> tuple[str, tuple]:
+    """The read behind `read_pain_ease_until`, for a caller batching reads (`pain_ease_until` its one row)."""
+    return "SELECT MAX(hurts_at) AS hurts_at FROM feedback WHERE user_id = ?", (user_id,)
+
+
 def read_pain_ease_until(database: Database, user_id: str) -> date | None:
+    """`pain_ease_until` from her saved reports."""
+    [row] = database.execute(*pain_report_statement(user_id))
+    return pain_ease_until(row["hurts_at"])
+
+
+def pain_ease_until(hurts_at: str | None) -> date | None:
     """The last day to keep easy after she last said something hurts, or None when no report stands. The days start
     where an app change can first land (`resume_first_day`: from 22:00 Melbourne tonight's check has run, so they
     start a day later) and are as many as after an injury skip. By the report's time, not the run's date, so any
     night inside them eases (a failed night's days are caught up by the next)."""
-    [row] = database.execute("SELECT MAX(hurts_at) AS hurts_at FROM feedback WHERE user_id = ?", (user_id,))
-    if row["hurts_at"] is None:
+    if hurts_at is None:
         return None
-    return resume_first_day(datetime.fromisoformat(row["hurts_at"])) + timedelta(days=SKIP_EASE_DAYS - 1)
+    return resume_first_day(datetime.fromisoformat(hurts_at)) + timedelta(days=SKIP_EASE_DAYS - 1)
 
 
 def read_recent_feedback(database: Database, user_id: str, first_day: str, last_day: str) -> list[dict]:

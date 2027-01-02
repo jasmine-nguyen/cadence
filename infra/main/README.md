@@ -12,6 +12,8 @@ The main Terraform stack:
   night has its own 15 minutes and fails alone. Its role writes its logs, reads
   the secret and invokes `cadence-nightly` only; retries are off (a retried
   starter would run nights twice) and it has its own alarm.
+- A second schedule, `cadence-results-check` (hourly 06:00–21:00 Melbourne), starts the same Lambdas with
+  `{"results_only": true}`: finished runs are marked done, nothing else. Its failures only log.
 - IAM for the Lambda.
 - Each Lambda's IAM read of only its own keys: one SSM SecureString per key, `/cadence/prod/<KEY>`,
   made by hand, never by Terraform. `parameter_keys` in `main.tf` is the one list; how it works:
@@ -258,9 +260,9 @@ Store). A VPC would need a NAT gateway, about US$45/month.
 
 ## Cost
 
-Pennies a month: six Lambdas (each person's night and its starter at 22:00, the
+Pennies a month: six Lambdas (each person's night and its starter at 22:00 and for the hourly results check, the
 reminder every 15 minutes, the app's server, plan builds and check-ins, the
-sign-up trigger), two schedules, 30 days of logs.
+sign-up trigger), three schedules, 30 days of logs.
 The parameter is free (standard tier); the alarm is about US$0.10/month. SNS email
 and the first two budgets are free.
 

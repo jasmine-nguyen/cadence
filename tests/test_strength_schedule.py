@@ -9,6 +9,7 @@ import pytest
 from backend import plan_generation_runs, strength_schedule
 from backend.plan_validation import strength_focus
 from backend.planned_workouts import read_active_plan
+from backend.exercise_catalog import refresh_exercise_catalog
 from backend.strength_schedule import StrengthDaysError, change_strength_days
 from tests.support.account_logins import STORED_SPEEDIANCE, store_login
 from tests.support.core_rows import (WEEK_2_MONDAY_10AM, busy_plan_refusals, new_id, new_user, plan_row,
@@ -18,7 +19,8 @@ from tests.support.core_rows import (WEEK_2_MONDAY_10AM, busy_plan_refusals, new
 from tests.support.coach_usage import refused_at_limit, take_places, usage_kinds
 from tests.support.database import CountingDatabase, RacingDatabase
 from tests.support.fake_coros_api import MELBOURNE
-from tests.support.strength_replies import sample_strength_workout
+from tests.support.strength_replies import LIBRARY, OWNED, planned_sets, sample_strength_workout
+from tests.support.strength_sets import save_sets, squat_sets
 
 MONDAY_10AM = WEEK_2_MONDAY_10AM
 FIRST_DAY, LAST_DAY = "2026-12-08", "2026-12-27"  # the plan's last week ends Sunday 27 Dec
@@ -98,7 +100,9 @@ def test_strength_days_are_added_on_free_days_then_removed_from_the_earliest_cha
     more = change_strength_days(counting, user_id, 2, MONDAY_10AM, limits_exempt=True)
 
     assert (more["added"], more["removed"], more["fillNeeded"]) == (3, 0, True)
-    assert counting.calls == 3  # the plan with her time zone and its refusals, its runs and strength days, the save
+    # the plan with her time zone and its refusals, its runs and strength days, the save, then the next weights' read
+    # of upcoming days (none with exercises here, so it stops there)
+    assert counting.calls == 4
     assert _saved_count(database, plan_id) == 2
     rows = _strength(database, plan_id)
     live = [row for row in rows if row["status"] in ("planned", "completed")]
@@ -424,6 +428,24 @@ def test_new_strength_days_copy_the_plans_newest_live_workout_of_their_focus_in_
     assert {row["strength_goal"] for row in added} == {goal}  # each new day is tagged with the plan's goal
 
 
+def test_new_strength_days_start_from_what_she_lifted_last_time(backend_db):
+    """She hit every squat rep at 8 kg on Sunday's leg day: the copy on the new leg day is one step up."""
+    database = backend_db[0]
+    user_id, plan_id = _seed_with_workouts(database, upper_core=False)
+    refresh_exercise_catalog(database, user_id, LIBRARY, OWNED, MONDAY_10AM)
+    database.execute("UPDATE workouts SET steps_json = ? WHERE plan_id = ? AND scheduled_date = '2026-12-06'",
+                     (json.dumps(sample_strength_workout()), plan_id))
+    [done] = database.execute("SELECT id FROM workouts WHERE plan_id = ? AND scheduled_date = '2026-12-06'", (plan_id,))
+    save_sets(database, user_id, done["id"], "2026-12-06", squat_sets())
+    counting = CountingDatabase(database)
+
+    change_strength_days(counting, user_id, 2, MONDAY_10AM, limits_exempt=True)
+
+    [legs] = [row for row in _added(database, plan_id) if row["session_type"] == "legs"]
+    assert planned_sets(legs["steps_json"], 202) == [(9, 10)] * 3
+    assert counting.calls == 6  # the change's 3, then the next weights' upcoming days, all they depend on, the save
+
+
 def test_new_strength_days_never_copy_a_workout_from_her_other_plans(backend_db):
     # An earlier (finished) plan's upper/core workout must not reach this plan: its new upper/core day waits
     database = backend_db[0]
@@ -687,8 +709,9 @@ def test_changing_only_the_strength_goal_keeps_every_strength_day_and_rewrites_o
 
     # The fill job then wrote tone workouts on the upcoming days; switching back reuses the plan's newest running
     # workout of each focus (today's upper/core, the sent leg day), free: no place, no job. Today's, done and sent
-    # days never change.
-    database.execute("UPDATE workouts SET steps_json = session_type || ' tone', strength_goal = 'tone'"
+    # days never change. Why the replaced weights were set goes with them; a day that keeps its workout keeps it.
+    database.execute("UPDATE workouts SET steps_json = session_type || ' tone', strength_goal = 'tone',"
+                     " strength_progress_json = '{}'"
                      " WHERE type = 'strength' AND plan_id = ? AND status = 'planned'"
                      " AND scheduled_date IN ('2026-12-09', '2026-12-13')",
                      (plan_id,))
@@ -701,6 +724,8 @@ def test_changing_only_the_strength_goal_keeps_every_strength_day_and_rewrites_o
     assert _strength(database, plan_id) == [
         {**row, "steps_json": copied[row["scheduled_date"]][0], "strength_goal": copied[row["scheduled_date"]][1]}
         if row["scheduled_date"] in copied and row["status"] == "planned" else row for row in before]
+    stale = database.execute("SELECT scheduled_date FROM workouts WHERE strength_progress_json = '{}'")
+    assert [row["scheduled_date"] for row in stale] == ([] if legs_copied else ["2026-12-13"])
     assert _plan_strength_settings(database, plan_id)["strength_goal"] == "running"
 
     # Refusals save nothing.

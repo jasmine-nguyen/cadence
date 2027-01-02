@@ -229,11 +229,17 @@ On the Mac, with the pinned `speediance-cli` on PATH. Read-only and free: about 
 1. [ ] **Run it.** `.venv/bin/python -m backend.speediance_accessories --user-id <her user id>`. It prints accessory names, counts and exercise names only, so the output is safe to paste.
 2. [ ] **Is it good enough to replace equipment words in names?** `all accessories` has flat bench, incline bench, belt and ankle straps apart; nearly every `Training` exercise has equipment listed; the `Incline` ones name the incline bench and the flat presses don't.
 
+## Hourly results check
+
+1. [ ] **Same evening.** After release, do a run from its Cadence entry before 21:00 and open the COROS app. Within about an hour Today shows it done, and `aws logs tail /aws/lambda/cadence-nightly --region ap-southeast-2 --since 2h` shows `results check: saved 1 done today`.
+2. [ ] **The night agrees.** That 22:00 log counts the run `full` or `partial`, and it isn't saved twice.
+3. [ ] **COROS sign-ins.** After a few days, no `results check [xxxxxxxx]: failed` lines suggest COROS is refusing the extra sign-ins, and the COROS phone app stays logged in.
+
 ## Known gaps (not bugs, so don't fail a check on these)
 
 - If a run is saved as a one-off and is linked to its calendar entry only later the same day, the planned workout stays missed. The one-off keeps the run.
 - A night the job never starts (e.g. the schedule is switched off) sends no email. Only a failed run does.
-- A run that reaches COROS after the 22:00 check shows `missed` until the next night's check, which saves it as done (yesterday's runs only, started from their Cadence entry).
+- A run that reaches COROS after the 22:00 check shows `missed` until the next results check (hourly from 06:00), which saves it as done (yesterday's runs only, started from their Cadence entry).
 
 ## Strength coach sample (CAD-30)
 
@@ -249,7 +255,7 @@ Each command is one paid Claude call (two on a retry). Needs her shortlist saved
 2. [ ] **A plan with strength days** (paid: the plan call plus one strength call per focus). After the build, `SELECT scheduled_date, session_type, title, steps_json IS NOT NULL FROM workouts WHERE type = 'strength' AND user_id = '<her user id>'` lists each strength day with its focus, and every day has its workout.
 3. [ ] **Plan and Today.** Plan shows each strength day (dumbbell icon) with its exercise names; on a strength day Today shows the strength card with each exercise's sets instead of the rest note.
 4. [ ] **Skip a strength day.** On Today, Skip strength → pick a reason → Skip workout: the card goes and Plan shows the day skipped. A done strength day shows no Skip strength.
-5. [ ] **Runs stay off leg days.** On Plan, dragging a run onto a strength day isn't offered; dropping it the day before or after a leg day says "That would put leg strength next to a run".
+5. [ ] **Runs stay off leg days.** On Plan, dragging a run onto a strength day isn't offered; dropping a long or hard run the day before or after a leg day says "That would put leg strength next to a run" (an easy run may sit beside one light leg day a week).
 
 ## Tomorrow's strength workout on the GM2 (CAD-31)
 
@@ -267,11 +273,11 @@ Needs a plan with a strength day tomorrow whose exercises are saved, and her Spe
 
 On the Mac, after a sent `Cadence · <date> · <focus>` session done on the GM2 in the last few days, with her Speediance login stored. Read-only and free.
 
-1. [ ] **Check how a session reads.** `PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.strength_results --check --date <that day> --user-id <her user id>`. It prints field names and counts only, so the output is safe to paste.
-2. [ ] **The unit.** `read weight against sent` should say `≈ same` (kg). `≈ ×2.2 (pounds)` means pounds: set `SPEEDIANCE_WEIGHT_TO_KG` in `backend/strength_results.py` to 0.4536 (rows are stored raw, so nothing saved needs changing). `≈ ×2` or `≈ ×4.4` on two-handle exercises means both hands are counted.
-3. [ ] **Per hand or total.** Compare one two-handle exercise's weight in the Speediance app with the plan: is `weights` per handle or both together? Note it in `backend/README.md` and the migration's comment.
-4. [ ] **The ids.** `ids matching a sent one` equals `exercises read`.
-5. [ ] **The length field.** `list row fields` includes `duration_secs` (the session's length). If not, the length is left empty: rename the key in `strength_results.py`.
+1. [x] **Check how a session reads.** Done on her 31 Dec 2026 session. `PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.strength_results --check --date <that day> --user-id <her user id>`. It prints field names and counts only, so the output is safe to paste.
+2. [x] **The unit.** kg (31 Dec 2026 session): first sets left at the planned weight read exactly as planned. `read weight against sent` said mostly `other`, as she raised the weight on most sets: that isn't a unit problem.
+3. [ ] **Per hand or total.** The weight is per hand (same session: `weights`, `leftWeights` and `rightWeights` were equal). Still to check: does a session's total kg lifted count both hands? Compare it with the Speediance app and note it in `backend/README.md`.
+4. [x] **The ids.** `ids matching a sent one` equals `exercises read`.
+5. [x] **The length field.** `list row fields` includes `duration_secs` (the session's length). If not, the length is left empty: rename the key in `strength_results.py`.
 6. [ ] **A skipped set and a stopped session.** Skip one set, and on another day stop a session early: `sets with fewer reps than the target` and `exercise N: sets sent …, read …` show how they read.
 7. [ ] **Fill in earlier sessions.** `.venv/bin/python -m backend.strength_results --backfill --dry-run --user-id <her user id>` prints `would read N strength session(s)`; then run it without `--dry-run`: `strength: results saved for N session(s)`. A done strength day's page then shows "What you lifted".
 
@@ -595,3 +601,14 @@ In the Simulator or on her phone, with her real GM2 sessions saved.
 5. [ ] **From the strength page.** A done strength day's exercise (with a chevron) opens its page; a planned day's exercises aren't tappable.
 6. [ ] **The exercise page.** Title, "Best set", "Weight and reps over time" bars with date and set under each, and the last sessions; uncounted reps read "Bodyweight · not counted", never 0. No "per hand", no body weight or size.
 7. [ ] **iPhone Duo.** Both the card and the exercise page fit the outer screen and sit in a centred column on the inner one.
+
+## Next strength weights from last time (CAD-181)
+
+This sends real weights to her GM2. Items 1 and 2 block the merge.
+
+1. [ ] **Merge decision: the unit and per hand (working assumption).** Cadence reads and sends weights as kg per hand (`SPEEDIANCE_WEIGHT_TO_KG` = 1.0 in `backend/strength_results.py`), and Jas isn't sure of either yet. Her `--check` for 2026-12-31 read `other 8, ≈ same 2, ≈ ×2 1, ≈ ×2.2 1`: that fits kg plus her own raises by hand, but it neither confirms nor rules out two-handle weights being read as a total. Worst case: if two-handle weights are read as a total but sent per hand, the next two-handle session after a normal one is sent at about double the weight a hand, up to the 25 kg cap. Jas accepts this or holds the merge.
+2. [ ] **P0, at her next strength session (both halves together confirm item 1).**
+   - Send side, before lifting: on one two-handle exercise and on the rope, the machine's starting weight equals the one Cadence shows on the strength page, in kg.
+   - Read side, after the session: on one two-handle exercise and on the rope she left unchanged, the weight the machine showed per handle while she lifted equals the weight in the strength page's "What you lifted" for that session, in kg.
+   - If the send side doesn't match, fix `SPEEDIANCE_WEIGHT_TO_KG` or the send before the session after. If the two-handle reading is double, halve two-handle reads (or file a fix card) before the session after.
+3. [ ] **Plan shows the new weights.** The night after that session, Plan's next day of that focus shows each exercise one step up where she hit every rep at the planned weight (0.5 kg on handles and the rope, 1 kg on the barbell), her own weight where she changed it on the machine, and the same weight where she missed reps. The night's log says `strength: next weights set on N day(s)`, never a weight.

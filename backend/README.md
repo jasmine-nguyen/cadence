@@ -218,8 +218,9 @@ target reps, reps done, the weight most reps were done at, the lighter on a tie,
 session's length (`workouts.actual_duration_seconds`) and total volume (`workouts.strength_volume_raw`). Reps done
 is NULL on an exercise sent at weight 0 with none counted (bodyweight warm-ups); a weighted set with none is 0.
 Rope speed, power and per-rep lists are left out. Weights are stored as Speediance sends them and converted on read
-(`SPEEDIANCE_WEIGHT_TO_KG`, 1.0: assumed kg until the check below confirms it); on two-handle exercises the weight
-may be per hand while volume counts both (unconfirmed). Saving never marks a day done. A failed read prints
+(`SPEEDIANCE_WEIGHT_TO_KG`, 1.0: they read back in kg, confirmed on her 31 Dec 2026 session, which settles the
+"unconfirmed" in migrations 0042 and 0045); on two-handle exercises the weight is per hand (confirmed there too),
+while volume may count both (unconfirmed). Saving never marks a day done. A failed read prints
 `strength: results read failed …` (counts and error types only) and the next night tries again; the whole step
 gets 45 s (`RESULTS_BUDGET_S`, in the night's worst case in `coach_calls.py`) and stops at the first read Speediance
 doesn't answer, leaving the rest for a later night (`strength: results left for a later night: N`); a day with
@@ -254,6 +255,58 @@ shown yet (CAD-187 sends them). It prints a count only (`strength: achievements 
 `strength: achievements check failed (<type>)` and never fails the night. Plan removal keeps them (no foreign key
 on `workout_id`).
 
+#### Next strength weights (`strength_progression.py`)
+
+Just before tomorrow's GM2 send (after any earlier failure too), upcoming planned strength days of the active plan
+with no `strength_push_history` row for their date get each weighted exercise's next sets from her last saved
+session of the same exercise id. Plain code, no Claude; the numbers are in the constants block at the top:
+
+| Last time | Next time |
+| -- | -- |
+| Finished above the planned weight (any size, up to the cap) | Start there, no step, reps missed or not (`raised`) |
+| Finished below it | Start there (`lowered`) |
+| Every rep hit at the planned weight | One step harder (`step_weight`; tone: `step_reps`) |
+| Missed reps | Same weight and reps (`held_missed`) |
+| Missed reps this time and the session before, neither held | One step down (`down`) |
+| Never done it | Unchanged (`first_time`) |
+
+- **Step** (`STEP_KG`): 0.5 kg on handles and the rope, 1 kg on the barbell. `running` steps the weight; `tone` adds
+  one rep a set up to 15 (`TONE_TOP_REPS`), then steps the weight with reps back to 10. Tone reps carry on from last
+  time's planned reps only when that workout was written for the same goal and length; after a goal or length change
+  the new workout's reps stand and the weight doesn't step up (`new_reps`). A tone rep rise that makes the session
+  longer than her length (`estimate_strength_seconds`) becomes a weight step with reps unchanged, the last exercise
+  first, until it fits.
+- **Hit**: every counted set reached its target and no fewer sets were done than planned. A 0-rep set is a miss;
+  reps not counted (NULL) never are. The weight she finished on is her last set with reps done (a skipped set can be
+  saved at weight 0). Within half a step of the planned weight it counts as the planned weight (the machine's unit
+  rounding); further off it's her own change, kept exactly as read (never put onto Cadence's step grid).
+- **Held**: a day on or before the last day of any of tonight's recovery, cycle or pain windows
+  (`plan_easing.ease_windows`) gets no step up (`held_easy`). It's saved as `held` in `workouts.strength_progress_json`
+  (migration 0046), and a miss on a held day never counts towards two in a row. A missing or unreadable value, as on
+  days from before this, counts as not held. `held` is saved even on a day with no exercise done before, so an eased
+  first session's miss never counts.
+- **Break**: judged once per focus, from her last saved session (any exercise) to that focus's earliest upcoming
+  unsent day: 14 days or more (`BREAK_DAYS`) starts every day of that focus a step lower (`after_break`).
+- **Limits**: at least one step, at most what she has lifted (with reps done) plus
+  one step, and never above `SAFETY_MAX_KG` (barbell 40, two handles 25, one handle 15, rope 25 kg). The cap is the
+  only sanity limit: a reading above it changes nothing (`unreadable`). The coach gets the same limit per exercise
+  (`exercise_ceilings_kg`) and `check_strength_workout` holds it to it, so a rewrite never drops back to
+  `STARTING_WEIGHTS_KG`, which stays the limit only for exercises she hasn't done.
+- Sets, rest, mode and order never change; bodyweight exercises stay at 0. With no saved results nothing changes. A
+  rerun changes nothing. It also runs after `write_strength_workouts` stores the coach's workouts and after the app's
+  strength change copies one (`strength_schedule`), so neither brings the light weights back.
+- It prints counts only (`strength: next weights set on N day(s)`; practice: `would set …`). A real night's failure
+  prints `run_nightly: strength next weights failed (<type>)` and never fails the night: tomorrow's workout goes with
+  its old weights.
+- **Why, in the app**: until a day has results, the strength page shows one line under each exercise from its saved
+  reason (`progress_lines`, `progress` on the strength day's reply, left out with none), in kg: e.g. `Up to 5.5 kg:
+  you hit every rep last time.`, `Same again: a few reps short last time.`; a held day says only `Same weight: an
+  easier few days.` (never why it's easier). `first_time`, `unreadable` and `new_reps` say nothing, and so does
+  `at_limit`: a step up or down that the cap or the one-step floor left at the weight she finished on (reps unchanged
+  too). Storing another workout on a day clears its saved reason.
+- **Assumption**: weights are kg per hand, read and sent (`SPEEDIANCE_WEIGHT_TO_KG`). Not confirmed: see the P0 check
+  in `docs/pending-manual-checks.md`.
+
 A local `python -m backend.nightly --user-id <user id>` now runs the tool too, so her Speediance login must be stored on any
 night with a strength day tomorrow; without it the night fails after the sync.
 
@@ -284,7 +337,8 @@ It prints counts per accessory and tab, then what it left out: other tabs, bad i
 
 The coach writes one GM2 session from her saved shortlist: `legs`, or `upper_core` (no leg or
 full-body exercises). It sees the shortlist text, each attachment's starting weight
-(`STARTING_WEIGHTS_KG`, cautious defaults she adjusts on the machine; also the ceiling for now) and
+(`STARTING_WEIGHTS_KG`, cautious defaults; the ceiling for an exercise she hasn't done), each done exercise's
+ceiling (`exercise_ceilings_kg`: what she lifted plus one step, "Next strength weights" above) and
 her recovery and cycle summaries. `plan_validation.check_strength_workout` checks the reply (ids,
 weights, 3–10 exercises, 1–5 sets, 1–30 reps, 30–240 s rest, mode 1, the focus, and at most 2 sets
 an exercise and 12 in all on an eased day, and the session length below) and sends a failing one
@@ -701,10 +755,17 @@ and the night still reports the earlier one.
   adjustment row is set once saved, or when nothing needs changing (a conflict tries again the
   next night). A Sunday coach that night gets `eased_until` (the week back's last day) and
   can't put a hard session back.
+- **Daytime results check** (`run_results_check`, `--results-only`): hourly from 06:00 to 21:00, the same starter and
+  Lambda with `{"results_only": true}` mark today's planned runs and added walks done once COROS has them, and
+  yesterday's late ones (below). Done only: never missed, no plan change, coach, COROS write or GM2 send. Runs outside
+  a Cadence entry wait for 22:00. COROS is contacted only while such a run sent to the watch isn't done yet, else it
+  prints `results check: nothing to look for`. From 22:00 it does nothing. A failure only logs (`results check
+  [ab12cd34]: failed`), with no email: the next hour tries again and a failed night emails.
 - **22:00 cut-off:** an activity that reaches COROS after the 22:00 run (finished late, or the watch synced
   late) counts as missed that night: the night lets the run go or moves it in plain code, never adding running time.
-- **Late results** (`late_results.py`): the next night first compares yesterday's still-missed runs and added walks
-  with COROS again (only when there is one; the entry's link only, never day or length) and saves any found as done
+- **Late results** (`late_results.py`): the next morning's results check, or else the next night first, compares
+  yesterday's still-missed runs and added walks with COROS again (only when there is one; the entry's link only,
+  never day or length) and saves any found as done
   with its actuals, splits and benchmark distance. The copy the missed-run rule moved to today is replaced in the same
   save, unless she ran it too or skipped it for a reason other than too busy, so it's never run twice; the sessions
   that shift slid a day stay. A copy she or the coach changed since stays. It prints
@@ -1389,8 +1450,8 @@ a done session inside the transaction:
   sends stay in `strength_push_history`, so a new plan's day on a date it sent goes as
   the next version (or `already sent`), never a second v1.
 
-A run done today isn't a done session until the 22:00 check saves it: a replace
-earlier that day can remove the old plan, and that night's check saves today's run
+A run done today isn't a done session until the hourly results check or the 22:00 check saves it: a replace
+before that can remove the old plan, and that night's check saves today's run
 as a run outside the plan. If the old plan changed meanwhile, nothing is saved, the
 run ends `failed` (the app's usual "Nothing was changed" screen) and only the log
 says `failed (the current plan changed while building)`. A plan `finish_past_plan`
