@@ -19,6 +19,7 @@ with no minutes, its planned distance), `partial` below that, `missed` with no a
 A run she added herself (`plan_id` NULL) is a one-off: its outcome is saved like any other.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -56,6 +57,10 @@ class DayComparison:
     def walks(self) -> list[CompletedActivity]:
         """Extras that are walks or hikes (WALK_SPORT_TYPES), saved as watch walks, never as runs."""
         return [a for a in self.extras if a["sport_type"] in WALK_SPORT_TYPES]
+
+    def only(self, keep: Callable[[WorkoutOutcome], bool]) -> "DayComparison":
+        """The outcomes and added walks `keep` accepts, with no extras."""
+        return DayComparison([o for o in self.outcomes if keep(o)], [], [o for o in self.added_walks if keep(o)])
 
 
 def _target(row: dict) -> tuple[str, float] | None:

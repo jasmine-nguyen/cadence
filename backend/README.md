@@ -209,6 +209,114 @@ session's title equals the sent name exactly (the tool's session date is ignored
 prints a count only (`strength: 1 marked done from the machine`, never titles); a failed read prints its type
 and never fails the night. Nights with nothing sent skip the Speediance login.
 
+Then, still before the push (so the next session can use them), the night saves what she lifted
+(`strength_results.py`): for each day sent in the last 7 days that is planned or done (Mark done included) and
+has no results yet, it finds the GM2 session with the exact sent name (newest version first) and reads its detail
+from Speediance's own API (`app/trainingInfo/cttTrainingInfoDetail/{training_id}`, with the session the tool left
+in its token cache, `speediance_api.py`). Saved in one batch: a `strength_sets` row per set (exercise id and name,
+target reps, reps done, the weight most reps were done at, the lighter on a tie, and the set's volume) plus the
+session's length (`workouts.actual_duration_seconds`) and total volume (`workouts.strength_volume_raw`). Reps done
+is NULL on an exercise sent at weight 0 with none counted (bodyweight warm-ups); a weighted set with none is 0.
+The same reads also give, saved in the same batch: the session's calories (`workouts.strength_calories`, from the
+session list row, kcal assumed), each set's top heart rate (`strength_sets.max_heart_rate`) and each weighted
+exercise's three form scores (`force_control_score`, `bilateral_balance_score`, `amplitude_stable_score`: control,
+left and right balance, steadiness; scale unconfirmed, so the app shows plain numbers), the same on every set of the
+exercise. Balance is missing on rope exercises and all three on bodyweight ones; 0 or missing is stored NULL (not
+recorded) and the app hides it. `workouts.strength_extras_saved_at` marks a session whose extras were read, even
+when none were recorded (migration 0048). Nothing of these goes to the coach.
+Rope speed, power and per-rep lists are left out. Weights are stored as Speediance sends them and converted on read
+(`SPEEDIANCE_WEIGHT_TO_KG`, 1.0: they read back in kg, confirmed on her 31 Dec 2026 session, which settles the
+"unconfirmed" in migrations 0042 and 0045); on two-handle exercises the weight is per hand (confirmed there too),
+while volume may count both (unconfirmed). Saving never marks a day done. A failed read prints
+`strength: results read failed …` (counts and error types only) and the next night tries again; the whole step
+gets 45 s (`RESULTS_BUDGET_S`, in the night's worst case in `coach_calls.py`) and stops at the first read Speediance
+doesn't answer, leaving the rest for a later night (`strength: results left for a later night: N`); a day with
+results is never read again, so a rerun adds nothing. `GET /workouts/{id}` returns them as `results`, and the
+strength page shows "What you lifted" (calories in the header line, and under each exercise its highest set heart
+rate and its scores). Never print or log the weights, heart rates, scores, calories, session ids, names or the reply.
+
+- `python -m backend.strength_results --backfill [--dry-run] --user-id <id>`: the same save for every sent day up
+  to 180 days back (once, to start the history). It also fills in the calories, heart rates and scores, once, of
+  sessions saved before they were kept (`strength: details filled for N session(s)`): only those columns change,
+  and a session whose `strength_extras_saved_at` is set is never read again.
+- `python -m backend.strength_results --check --date YYYY-MM-DD --user-id <id>`: read-only; prints that day's
+  session's field names, exercise and set counts, short or empty sets, and how the read weights compare with the
+  kg Cadence sent (`≈ same`, `≈ ×2.2 (pounds)`, …), never the values.
+
+#### Strength achievements (`strength_achievements.py`)
+
+Right after the results, the night looks for achievements and saves each once in `strength_achievements`
+(migration 0045; one row per `achievement_key`, so a rerun adds nothing). Plain code, no Claude; the rules'
+numbers are in the constants block at the top of the file:
+
+- **best**: a session's best set (`strength_results.best_set`: the heaviest with reps done, then the most reps at
+  it) beats every session she had already done on that exercise (saved before that night, whatever its date,
+  or that night and earlier), at a weight above 0. A first time is never a best.
+- **gain**: a session's best weight 50% (then 100%) over her first week's on that exercise, once that first week is
+  14 days older than the session.
+- **sessions**: her done strength days (hand-marked too) reach 1, 5, 10, 25, 50 or 100.
+- **streak**: every strength day done in each of the last 4 weeks (then 8, 12, …) that had one, up to the last
+  week fully past; a week with none neither continues nor breaks it, and a skip the night shifted and she then did
+  counts as done.
+
+Best and gain come only from sessions saved that night, so the backfill never earns one. Rows are ranked rarest
+first (`rank`) and weights stay raw (converted only when worded). Every row is saved `quiet`: nothing is sent or
+shown yet (CAD-187 sends them). It prints a count only (`strength: achievements saved N`); a failure prints
+`strength: achievements check failed (<type>)` and never fails the night. Plan removal keeps them (no foreign key
+on `workout_id`).
+
+#### Next strength weights (`strength_progression.py`)
+
+Just before tomorrow's GM2 send (after any earlier failure too), upcoming planned strength days of the active plan
+with no `strength_push_history` row for their date get each weighted exercise's next sets from her last saved
+session of the same exercise id. Plain code, no Claude; the numbers are in the constants block at the top:
+
+| Last time | Next time |
+| -- | -- |
+| Finished above the planned weight (any size, up to the cap) | Start there, no step, reps missed or not (`raised`) |
+| Finished below it | Start there (`lowered`) |
+| Every rep hit at the planned weight | One step harder (`step_weight`; tone: `step_reps`) |
+| Missed reps | Same weight and reps (`held_missed`) |
+| Missed reps this time and the session before, neither held | One step down (`down`) |
+| Never done it | Unchanged (`first_time`) |
+
+- **Step** (`STEP_KG`): 0.5 kg on handles and the rope, 1 kg on the barbell. `running` steps the weight; `tone` adds
+  one rep a set up to 15 (`TONE_TOP_REPS`), then steps the weight with reps back to 10. Tone reps carry on from last
+  time's planned reps only when that workout was written for the same goal and length; after a goal or length change
+  the new workout's reps stand and the weight doesn't step up (`new_reps`). A tone rep rise that makes the session
+  longer than her length (`estimate_strength_seconds`) becomes a weight step with reps unchanged, the last exercise
+  first, until it fits.
+- **Hit**: every counted set reached its target and no fewer sets were done than planned. A 0-rep set is a miss;
+  reps not counted (NULL) never are. The weight she finished on is her last set with reps done (a skipped set can be
+  saved at weight 0). Within half a step of the planned weight it counts as the planned weight (the machine's unit
+  rounding); further off it's her own change, kept exactly as read (never put onto Cadence's step grid).
+- **Held**: a day on or before the last day of any of tonight's recovery, cycle or pain windows
+  (`plan_easing.ease_windows`) gets no step up (`held_easy`). It's saved as `held` in `workouts.strength_progress_json`
+  (migration 0046), and a miss on a held day never counts towards two in a row. A missing or unreadable value, as on
+  days from before this, counts as not held. `held` is saved even on a day with no exercise done before, so an eased
+  first session's miss never counts.
+- **Break**: judged once per focus, from her last saved session (any exercise) to that focus's earliest upcoming
+  unsent day: 14 days or more (`BREAK_DAYS`) starts every day of that focus a step lower (`after_break`).
+- **Limits**: at least one step, at most what she has lifted (with reps done) plus
+  one step, and never above `SAFETY_MAX_KG` (barbell 40, two handles 25, one handle 15, rope 25 kg). The cap is the
+  only sanity limit: a reading above it changes nothing (`unreadable`). The coach gets the same limit per exercise
+  (`exercise_ceilings_kg`) and `check_strength_workout` holds it to it, so a rewrite never drops back to
+  `STARTING_WEIGHTS_KG`, which stays the limit only for exercises she hasn't done.
+- Sets, rest, mode and order never change; bodyweight exercises stay at 0. With no saved results nothing changes. A
+  rerun changes nothing. It also runs after `write_strength_workouts` stores the coach's workouts and after the app's
+  strength change copies one (`strength_schedule`), so neither brings the light weights back.
+- It prints counts only (`strength: next weights set on N day(s)`; practice: `would set …`). A real night's failure
+  prints `run_nightly: strength next weights failed (<type>)` and never fails the night: tomorrow's workout goes with
+  its old weights.
+- **Why, in the app**: until a day has results, the strength page shows one line under each exercise from its saved
+  reason (`progress_lines`, `progress` on the strength day's reply, left out with none), in kg: e.g. `Up to 5.5 kg:
+  you hit every rep last time.`, `Same again: a few reps short last time.`; a held day says only `Same weight: an
+  easier few days.` (never why it's easier). `first_time`, `unreadable` and `new_reps` say nothing, and so does
+  `at_limit`: a step up or down that the cap or the one-step floor left at the weight she finished on (reps unchanged
+  too). Storing another workout on a day clears its saved reason.
+- **Assumption**: weights are kg per hand, read and sent (`SPEEDIANCE_WEIGHT_TO_KG`). Not confirmed: see the P0 check
+  in `docs/pending-manual-checks.md`.
+
 A local `python -m backend.nightly --user-id <user id>` now runs the tool too, so her Speediance login must be stored on any
 night with a strength day tomorrow; without it the night fails after the sync.
 
@@ -239,7 +347,8 @@ It prints counts per accessory and tab, then what it left out: other tabs, bad i
 
 The coach writes one GM2 session from her saved shortlist: `legs`, or `upper_core` (no leg or
 full-body exercises). It sees the shortlist text, each attachment's starting weight
-(`STARTING_WEIGHTS_KG`, cautious defaults she adjusts on the machine; also the ceiling for now) and
+(`STARTING_WEIGHTS_KG`, cautious defaults; the ceiling for an exercise she hasn't done), each done exercise's
+ceiling (`exercise_ceilings_kg`: what she lifted plus one step, "Next strength weights" above) and
 her recovery and cycle summaries. `plan_validation.check_strength_workout` checks the reply (ids,
 weights, 3–10 exercises, 1–5 sets, 1–30 reps, 30–240 s rest, mode 1, the focus, and at most 2 sets
 an exercise and 12 in all on an eased day, and the session length below) and sends a failing one
@@ -250,7 +359,18 @@ three-quarters of it unless eased. Each strength day records the length its work
 (`workouts.planned_duration_seconds` on the strength day), and a new day copies only a workout of the plan's length. Her
 strength goal (`plans.strength_goal`: `running` or `tone`, migration 0036; older plans `running`) shapes the session:
 `tone` asks for 10–15 reps over several muscles and holds each muscle to 4 sets a session (`TONE_SETS_PER_MUSCLE`,
-checked). The plan coach gets it too and fits a weekly leg day when the week's rules leave room. The workout is named
+checked). The plan coach gets it too and fits a weekly leg day when the week's rules leave room. Each workout records
+the goal it was written for (`workouts.strength_goal`, migration 0043; NULL counts as the plan's), and copies match it as
+they match the length. `POST /plan/strength-goal` (`strength_schedule.change_strength_goal`, plain code) changes
+the goal on a plan with strength days: never a day's count, date or length. With `addLegDays` (`tone` only, the same
+goal again too) one planned, unsent upper/core day a plan week also becomes a light leg day where the leg-day rule
+leaves room (`plan_leg_day_switches`: a day with no run the next day first, then the earliest; a week that has a leg
+day, a skipped one included, is left alone; a week with one strength day gives that one up). It copies the plan's light
+leg workout or has its exercises cleared for the fill (asking again retries a fill that never stored them). One save with the goal: a run or strength day changed meanwhile
+fails it all (`plan_changed`). Upcoming unsent planned days (from the
+earliest change day an hour from now) copy a workout of the new goal when the plan has one, else the fill job
+(`plan_generation.fill_strength_days`) asks the coach once per focus, under a `strength_fill` place. A rewrite overwrites the upcoming days, so switching back
+is free only while a sent, past or done day still holds a workout for that goal and length. The workout is named
 `Cadence · <title>`. A new plan asks it once per focus its strength days use and stores the workout
 on those days (the strength day's `workouts.steps_json`, see plan generation); the nightly check sends it to
 the machine the night before (see "Nightly push to the GM2"). Print a sample to review (one paid Claude call, two on a retry):
@@ -274,34 +394,55 @@ standard library's `secrets` module.
 All credentials come from one function, `backend.secrets.get_secrets()`, which
 returns a `dict[str, str]`:
 
-- **In AWS:** when the env var `CADENCE_AWS_SECRET_ID` is set, it reads the SSM
-  Parameter Store parameter of that name (decrypted) once and keeps it in memory.
-  Call `clear_cache()` at the start of each run, because a warm Lambda keeps memory
-  between runs.
+- **In AWS:** when the env var `CADENCE_AWS_PARAMETER_KEYS` is set (comma-separated key names), it
+  reads each key's SSM Parameter Store parameter, `CADENCE_AWS_PARAMETER_PREFIX` + key name, in one
+  decrypted `GetParameters` call, once, and keeps them in memory. A listed key that isn't there stops the
+  read with `secret key missing: <KEY>` (the name only). Call `clear_cache()` at the start of each run,
+  because a warm Lambda keeps memory between runs.
 - **On the Mac:** otherwise it reads `.env` in the repo root. Copy
   `.env.example`, then `chmod 600 .env`. `.env` is gitignored.
 
-The secret (`/cadence/prod`, a standard-tier SecureString with the default `aws/ssm` key, at most
-4 KB) is one JSON object with the same keys as `.env`:
-`CLAUDE_API_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `CADENCE_INVITED_EMAILS`
-(people exempt from the usage limits: comma-separated emails, any case; empty or missing means nobody), `CADENCE_CREDS_KEY` (encrypts the stored
-logins, below), `EXPO_ACCESS_TOKEN` (sent with each reminder push; without it Expo refuses them with
-`UNAUTHORIZED` while enhanced push security is on) and optional `SPEEDIANCE_DEVICE_TYPE` (default `1`, the GM2's catalogue).
-`COROS_EMAIL`, `COROS_PASSWORD`, `COROS_REGION`, `SPEEDIANCE_EMAIL`, `SPEEDIANCE_PASSWORD` and
-`SPEEDIANCE_REGION` are read only by `copy-from-secret`, which stores them in the database; no
-sign-in uses them. Terraform never creates or reads it (its value would land in state); set the
-value yourself:
+Each key is its own standard-tier SecureString `/cadence/prod/<KEY>` (default `aws/ssm` key), with the same
+names as `.env`: `CLAUDE_API_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `CADENCE_INVITED_EMAILS`
+(people exempt from the usage limits: comma-separated emails, any case; `,` means nobody, as Parameter
+Store can't hold an empty value), `CADENCE_CREDS_KEY` (encrypts the stored logins, below) and
+`EXPO_ACCESS_TOKEN` (sent with each reminder push; without it Expo refuses them with `UNAUTHORIZED` while
+enhanced push security is on). `SPEEDIANCE_DEVICE_TYPE` (default `1`, the GM2's catalogue) is `.env`
+only: no Lambda lists it. No COROS or Speediance login is kept here: sign-ins use the stored logins below.
+
+`parameter_keys` in `infra/main/main.tf` lists which keys each Lambda reads (at most 10, one call). It
+sets both env vars on each Lambda and allows `ssm:GetParameters` on those parameters only, so e.g. the
+reminder can read Turso and Expo and nothing else. The release's migration step reads the two Turso
+parameters. Terraform never creates or reads them (a value would land in state); set each one yourself:
 
 ```sh
-aws ssm put-parameter --region ap-southeast-2 --name /cadence/prod --type SecureString --overwrite --value file://creds.json > /dev/null
-rm creds.json   # creds.json is gitignored, but don't keep it around
+# Change one key, the others untouched: type or paste the value at the prompt (not shown, not in history)
+read -rs value && aws ssm put-parameter --region ap-southeast-2 --name /cadence/prod/CLAUDE_API_KEY --type SecureString --overwrite --value "$value" > /dev/null; unset value
 ```
 
-`infra/main` sets `CADENCE_AWS_SECRET_ID` on each Lambda to `/cadence/prod` and allows
-`ssm:GetParameter` on that parameter only.
+A key a Lambda newly needs goes in its `parameter_keys` list in the same change, and its parameter is made
+before the release.
+
+**One-off copy from the old all-in-one `/cadence/prod` parameter** (from the Mac, with AWS credentials; prints key
+names only, never values):
+
+```sh
+old=$(aws ssm get-parameter --region ap-southeast-2 --name /cadence/prod --with-decryption --query Parameter.Value --output text)
+jq -r 'keys[]' <<<"$old"   # names only: check nothing a Lambda needs is left out
+for key in TURSO_DATABASE_URL TURSO_AUTH_TOKEN CLAUDE_API_KEY CADENCE_CREDS_KEY CADENCE_INVITED_EMAILS EXPO_ACCESS_TOKEN; do
+  value=$(jq -r --arg k "$key" '.[$k] // empty' <<<"$old")
+  if [ -z "$value" ] && [ "$key" = CADENCE_INVITED_EMAILS ]; then value=","; fi
+  if [ -z "$value" ]; then echo "$key: not in /cadence/prod"; continue; fi
+  aws ssm put-parameter --region ap-southeast-2 --name "/cadence/prod/$key" --type SecureString --overwrite --value "$value" > /dev/null && echo "$key: copied"
+done
+unset old value
+```
+
+The old `/cadence/prod` parameter stays until the new layout has run a full night; a later change deletes it.
 
 Never log or print the dict. Errors (`SecretsError`) carry no values. Command-line tools read the
-secret inside `with cli_failures(...)`, which turns any `SecretsError` into `error: could not read secret`.
+secret inside `with cli_failures(...)`, which shows a missing key as `error: secret key missing: <KEY>` and any
+other `SecretsError` as `error: could not read secret`. The Lambdas' logs name a missing key the same way.
 
 ### Stored COROS and Speediance logins
 
@@ -310,7 +451,8 @@ encrypted in `account_logins` (`backend/account_logins.py`), and `user_credentia
 user_id)` builds the creds dict every sign-in uses. With no stored login there's no fallback: the night
 fails with `COROS credentials missing`.
 
-1. Once: make the key and add it to `/cadence/prod` and `.env` as `CADENCE_CREDS_KEY`:
+1. Once: make the key and save it as `CADENCE_CREDS_KEY` in `.env` and in Parameter Store
+   (`aws ssm put-parameter --region ap-southeast-2 --name /cadence/prod/CADENCE_CREDS_KEY --type SecureString --value ...`):
    `.venv/bin/python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
    Losing it makes every stored login unreadable (connect them again).
 2. Each person connects (or fixes) their logins in the app: Settings → Connected accounts, or onboarding
@@ -320,8 +462,8 @@ fails with `COROS credentials missing`.
 3. Keep `COROS_EMAIL`, `COROS_PASSWORD`, `COROS_REGION`, `SPEEDIANCE_EMAIL`, `SPEEDIANCE_PASSWORD` and
    `SPEEDIANCE_REGION` out of the secret and `.env`.
 
-**Last resort (the app can't be used):** `copy-from-secret` stores every login the secret (or, without
-`CADENCE_AWS_SECRET_ID`, `.env`) holds into one person's row, overwriting it, with no live sign-in and no
+**Last resort (the app can't be used):** `copy-from-secret` stores every login `.env` holds (the AWS
+parameters hold no COROS or Speediance logins) into one person's row, overwriting it, with no live sign-in and no
 "account in use" check. So first make sure the source holds only that person's logins for the service you
 mean to fix (remove any `COROS_*` keys when fixing Speediance, and the other way round), always pass
 `--user-id`, and dry-run first (`would copy` lines only):
@@ -354,8 +496,8 @@ turso db tokens create cadence          # -> TURSO_AUTH_TOKEN
 ```
 
 You can give the token an expiry with `--expiration 90d`; then create a new one
-before it runs out and update `.env` and the secret. Put both values in `.env` and
-in `/cadence/prod` (see Secrets above).
+before it runs out and update `.env` and Parameter Store. Put both values in `.env` and
+in `/cadence/prod/TURSO_DATABASE_URL` and `/cadence/prod/TURSO_AUTH_TOKEN` (see Secrets above).
 
 ### Migrations and the connection check
 
@@ -411,7 +553,8 @@ both back ends.
   planner's kind of run, finer than `type`), `plans.rationale`. Written by
   `plan_generation.py`; a resume copies them to the moved runs.
 - `period_starts` (`0015_create_period_starts.sql`): the days her period started, logged in
-  the app; one row per user per day, nothing else about the cycle. Health data: never logged.
+  the app or synced from Apple Health (`source`, migration 0039); one row per user per day,
+  nothing else about the cycle. Health data: never logged.
 - `exercise_catalog` (`0017_create_exercise_catalog.sql`): her GM2 exercise shortlist, one
   row per user per Speediance `exercise_id`. See "Exercise catalogue".
 - `strength_pushes` (`0020_create_strength_pushes.sql`): every strength workout sent to the GM2,
@@ -424,7 +567,11 @@ both back ends.
   its user). It copied every `users.push_token`; that column stays (additive) but is no longer read or written.
 - `ease_offer_dismissals` (`0029_create_ease_offer_dismissals.sql`): her hard-rating count when she last dismissed
   Today's "ease the plan?" card (or held next week, or started a pace change), one row per user. The same migration
-  adds `feedback_by_user_felt` on `feedback(user_id, felt, workout_id)` for the offer's read on every Today load.
+  adds `feedback_by_user_felt` on `feedback(user_id, felt, workout_id)` (no longer read since 0040).
+- `workouts.effort_rating` (`0040_add_effort_rating_to_workouts.sql`): her rating of a done run on the COROS watch's
+  five-step scale (`very_light`, `light`, `moderate`, `hard`, `max_effort`; NULL: not rated), copied from
+  `feedback.felt` (easy is light, just right moderate, hard hard), with `workouts_by_user_effort` for the ease offer's
+  count. Two bridge triggers copy any old-style `feedback.felt` write across (`backend/migrations/README.md`).
 
 ### Weekly split (`weekly_split.py`)
 
@@ -521,6 +668,17 @@ and the night still reports the earlier one.
   `run_nightly: eased N run(s) to easy runs` (`would ease` in a practice run). Today's missed or skipped run is then
   let go (a move never shares a night with an ease or hold, nor happens while something hurts). The Sunday coach still
   sees the eased week; after a skip, pain or a long break's ease it gets `eased_until` and its reply must keep those days easy.
+- **Why a run was eased (the app only):** each eased copy also saves the reasons that eased it in
+  `workouts.ease_reasons` (migration 0041, in the same save): JSON `{from, shortened_only, reasons}`, `from` its old
+  session type, each reason `{reason, until}` in the order `cycle` (plus `expected_on`, `on_period`), `recovery`,
+  `skip`, `pain`, `break`. `GET /today`'s workout `why` and `GET /workouts/{id}`'s `why` word them
+  (`backend/ease_explanations.py`, one sentence each, all of them, while the run is planned or done), e.g. `Your
+  period is expected around 20 Nov, so hard runs are easy until 21 Nov.` (on a run past that day, `Your period is due
+  any day now, …`), `Your recovery has been low, so hard and
+  long runs are easy until 27 Nov.`, `You skipped a run as not up to it or injured, …`, `You said something hurts,
+  …`, `You're back after a long break, so this first week back is gentler.` A run eased before this, a run held
+  only (no reasons), or an eased run later moved or copied by the coach keeps its WHY TODAY line. Health data: only
+  to her own login, never printed, logged, sent to the coach or put in a push.
 - **Off-plan runs (plain code, no Claude):** a plan run done only partly changes nothing. After an unplanned run,
   the night weighs the plan week's running (whole running minutes, walks left out): its planned level is
   `week_level`'s running total (every plan run at its planned length, missed and skipped ones too, a moved run
@@ -612,9 +770,23 @@ and the night still reports the earlier one.
   adjustment row is set once saved, or when nothing needs changing (a conflict tries again the
   next night). A Sunday coach that night gets `eased_until` (the week back's last day) and
   can't put a hard session back.
-- **22:00 cut-off, today only:** an activity finished after the 22:00 run counts as missed
-  and stays missed unless the check is rerun for that day. That's the cautious side: the
-  night lets the run go or moves it in plain code, never adding running time.
+- **Daytime results check** (`run_results_check`, `--results-only`): hourly from 06:00 to 21:00, the same starter and
+  Lambda with `{"results_only": true}` mark today's planned runs and added walks done once COROS has them, and
+  yesterday's late ones (below). Done only: never missed, no plan change, coach, COROS write or GM2 send. Runs outside
+  a Cadence entry wait for 22:00. COROS is contacted only while such a run sent to the watch isn't done yet, else it
+  prints `results check: nothing to look for`. From 22:00 it does nothing. A failure only logs (`results check
+  [ab12cd34]: failed`), with no email: the next hour tries again and a failed night emails.
+- **22:00 cut-off:** an activity that reaches COROS after the 22:00 run (finished late, or the watch synced
+  late) counts as missed that night: the night lets the run go or moves it in plain code, never adding running time.
+- **Late results** (`late_results.py`): the next morning's results check, or else the next night first, compares
+  yesterday's still-missed runs and added walks with COROS again (only when there is one; the entry's link only,
+  never day or length) and saves any found as done
+  with its actuals, splits and benchmark distance. The copy the missed-run rule moved to today is replaced in the same
+  save, unless she ran it too or skipped it for a reason other than too busy, so it's never run twice; the sessions
+  that shift slid a day stay. A copy she or the coach changed since stays. It prints
+  `late result: saved 1 done yesterday, 1 moved copy dropped` (`would save` in a practice run). A failed read prints
+  `late results: not available (<error type>)` and never fails the night. Yesterday only: later than that it stays
+  missed, and a late run she did outside its entry isn't picked up.
 
 ### Failure email (`nightly_failure_reasons.py`)
 
@@ -689,6 +861,16 @@ the same database, and `app_api.handle_request` runs the route.
   (`{"date"}`) fixes a date and keeps the id; `DELETE` removes one. All three reply 204. Dates must be from a year
   back to her today (else 400); a day already logged is 409; another user's or an unknown id
   is 404. Errors are fixed text and never echo a date. Health data: never log it.
+  Each start has a `source` (`app`: by hand, `health`: from Apple Health) and `users.period_source`
+  (migration 0039) says whether Health is connected, for all her phones; `GET` adds `source`.
+  `PUT /period-starts/source` (`{"source": "app"|"health"}`) connects or disconnects, keeping every
+  saved start. While connected, hand `POST`, `PUT` and `DELETE` are 409 `health connected`.
+  `PUT /period-starts/health` (`{"dates": [...]}`, at most 60, each in the same year-back range, else
+  400 with nothing saved; 409 `health not connected` when not connected) is the app's sync, one
+  batch that saves nothing if Health was disconnected meanwhile: a hand start within 7 days of a
+  Health date is replaced by it (8 or more apart, both stay); a Health start from a year back on that
+  isn't in the list is deleted (changed or deleted in Health); each date is saved once, so a resend
+  adds nothing. An empty list changes nothing: it may only mean permission was turned off.
 - **Shoes** (`running_shoes.py`, table `shoes`: one current pair per user, retired pairs kept):
   `GET /shoes/current` returns `{"shoe": {id, name, startingKm, startDate, km} | null}`; `POST /shoes`
   (`{"name", "startingKm"?}`: name trimmed, 1–40 printable characters; km 0–2000, default 0) retires the
@@ -717,7 +899,9 @@ the same database, and `app_api.handle_request` runs the route.
   It logs the error's type only (e.g. `api: server unavailable (TursoError)`) and forgets the saved
   secret, so the next request reads it again (a rotated Turso token is picked up without a cold start).
   The event (which holds the token) is never logged.
-- **Exempting someone from the limits:** add their email to `CADENCE_INVITED_EMAILS` in `/cadence/prod`.
+- **Exempting someone from the limits:** add their email to the list and save the whole list with
+  `aws ssm put-parameter --region ap-southeast-2 --name /cadence/prod/CADENCE_INVITED_EMAILS --type SecureString --overwrite --value '<emails, comma-separated>'`
+  (`,` for nobody).
   The server reads the secret on a cold start and after an outage, so an edit applies within about an hour in
   practice (a warm server keeps the old list until then).
 
@@ -773,7 +957,7 @@ them there. This stops their logins and everything that runs for them. The exemp
    `.env` isn't read; must print `turso False`):
 
    ```sh
-   CADENCE_AWS_SECRET_ID=/cadence/prod AWS_DEFAULT_REGION=ap-southeast-2 .venv/bin/python -c "from backend.db import backend_name, connect; from backend.secrets import get_secrets; from backend.planned_workouts import list_users_for_nightly; d = connect(get_secrets()); print(backend_name(d), '<their user id>' in list_users_for_nightly(d))"
+   CADENCE_AWS_PARAMETER_PREFIX=/cadence/prod/ CADENCE_AWS_PARAMETER_KEYS=TURSO_DATABASE_URL,TURSO_AUTH_TOKEN AWS_DEFAULT_REGION=ap-southeast-2 .venv/bin/python -c "from backend.db import backend_name, connect; from backend.secrets import get_secrets; from backend.planned_workouts import list_users_for_nightly; d = connect(get_secrets()); print(backend_name(d), '<their user id>' in list_users_for_nightly(d))"
    ```
 
 4. Don't delete their `users` or `coach_usage` rows: their usage stays counted. The same email can't start over
@@ -790,8 +974,8 @@ The API has one `$default` route, so there's no Terraform change.
 
 ### First time
 
-1. Add `CADENCE_INVITED_EMAILS` (Jas's login email, so she's exempt from the usage limits) to the
-   `/cadence/prod` secret (see Secrets).
+1. Save `CADENCE_INVITED_EMAILS` (Jas's login email, so she's exempt from the usage limits) as the
+   `/cadence/prod/CADENCE_INVITED_EMAILS` parameter (see Secrets).
 2. Remove any hand-made test user (like a `'jas'` row from the old calendar-sync check). First check it has no
    plans:
 
@@ -875,8 +1059,9 @@ user row. "Today" is her date in `users.timezone` (Melbourne when unset or unkno
   entry saved missed), else the plan's missed one, else an added run still planned (`adHoc`).
   `why` is `why_today`, else the linked adjustment's reason. Null on a rest day. Strip dots count runs outside the plan; `week`'s totals don't.
 - Today's run done: `state` is `completed` and `result` = `{distanceKm, durationS,
-  avgPaceSPerKm, felt, coachMessage}` from what COROS recorded (no pace without a distance).
-  `felt` is her rating, left out until she gives one; once there, Today hides "How did it feel?".
+  avgPaceSPerKm, effortRating, felt, coachMessage}` from what COROS recorded (no pace without a distance).
+  `effortRating` is her five-step rating and `felt` its nearest old one (for older apps), both left out until she
+  gives one; once there, Today hides "How did it feel?".
   `coachMessage` is the "Nice work" line (`backend/post_run_message.py`): two plain-code
   sentences in `users.units`, from her actuals vs planned minutes, her rating (never the note)
   and the next planned session. Built on each load, nothing stored, no Claude.
@@ -989,7 +1174,8 @@ week: {number, total} (null for an added run), canSkip, blocks}`; a replaced, un
 stray run's done one-off, is 404. `blocks` are rebuilt from
 `steps_json`, the steps sent to COROS (`step_blocks` in `workout_steps.py`): one per top-level step or repeat
 group, an opening and closing single walk as `warmup` / `cooldown`. `canSkip` = planned, today or later, active
-plan (or an added run). A strength day's id replies with that day instead: the strength day as on `GET /plan`, plus
+plan (or an added run). `why` is its WHY TODAY line, or why the nightly check eased it (**Why a run was eased**).
+A strength day's id replies with that day instead: the strength day as on `GET /plan`, plus
 `{date, week, minutes, why, canSkip, canMarkDone}` (`minutes` the session's length, `why` its WHY TODAY line,
 `canMarkDone` today and the last 7 days).
 
@@ -1045,7 +1231,18 @@ the latest saved values (HRV is COROS sleep-HRV, rounded; no sleep figure, ADR-0
 yesterday. `benchmark` (needs a saved
 result): `{metres, previousMetres}`, her latest 5-min distance and the one before it (null with one); the app
 writes them in metres or yards. `shoe` (needs a current pair, see Shoes):
-`{name, km, startDate}`; the app compares `km` with her Settings limit (gold from 85%).
+`{name, km, startDate}`; the app compares `km` with her Settings limit (gold from 85%). `strength`
+(`backend/strength_progress.py`; needs a saved GM2 session, locked `"reason": "no_sessions"`): `{sessionsThisWeek,
+volumeKgThisWeek, weeks, months, gains, sessionsNeeded, readyExercises}`, kg through `SPEEDIANCE_WEIGHT_TO_KG` only
+(never her Units). `weeks` (8 Mon–Sun) and `months` (6) carry `volumeKg` and `sessions` of days with saved sets.
+A gain compares an exercise's first session with her best set since (`strength_results.best_set`: heavier, then
+more reps), same exercise id only, once it has 3 sessions with counted reps; `sessionsNeeded` is how many more the
+closest exercise needs. Top 3 by weight rise share, then reps rise share (bodyweight: reps only).
+
+**`GET /strength/exercises/{id}`** (`strength_progress.read_exercise_history`, read-only): one exercise's history
+from her own saved sets, `{id, title, best, points, recent, sessionsNeeded}` (each counted session's best oldest
+first; her last 5 sessions newest first, `reps` null when not counted), in kg. An id that isn't a positive whole
+number, or one she has never done, is 404 `not found`, never echoed.
 
 **`GET /plan`** (`backend/plan_overview.py`) reads only, for today in her time zone like `GET /today`.
 
@@ -1086,7 +1283,8 @@ her planned runs to another day of its Mon–Sun plan week; a planned run alread
   swap that would put a run before the earliest change day. 400 for a bad body or date (never echoed), 404 for an
   unknown, other user's or replaced run (so a retry after a move is 404).
 - The week's rules are checked in plain code (`check_reschedule`: one session a date, one hard session a week,
-  never three run days in a row (across the week's edges too), no leg strength next to a run, the weekly split).
+  never three run days in a row (across the week's edges too), "the leg-day rule" in AGENTS.md, the weekly
+  split).
   A move that newly breaks one is 409 `{"error": "breaks the week's rules", "rule": code}` and saves nothing.
 - Saved like every plan change: old rows `replaced`, copies on the new dates under one `app_edit` / `reschedule`
   adjustment, all or nothing (`replace_all_or_fail`): if the nightly check saved a run meanwhile, the batch rolls
@@ -1097,18 +1295,23 @@ her planned runs to another day of its Mon–Sun plan week; a planned run alread
 
 **`POST /workouts/{id}/feedback`** (`backend/workout_feedback.py`) saves how one of her done runs felt.
 
-- Body: `{"felt": "easy" | "just_right" | "hard", "note"?: text or null, "hurts"?: true or false}`. The note is trimmed
-  (blank is stored as null) and holds at most 500 characters.
-- 200 `{felt, note, nextUp}`. `nextUp` = `{date, title, minutes}` for her first live planned run
+- Body: `{"effortRating": "very_light" | "light" | "moderate" | "hard" | "max_effort", "note"?: text or null,
+  "hurts"?: true or false}` (the COROS watch's five steps, saved as `workouts.effort_rating`). Older apps send
+  `{"felt": "easy" | "just_right" | "hard", …}` instead: Light, Moderate, Hard, except that a saved rating with that
+  nearest old one is kept (Max Effort stays when an older app re-saves `hard` with a note). `feedback.felt` gets the
+  nearest old rating (Very Light and Light: easy; Moderate: just right; Hard and Max Effort: hard) until a later card
+  removes it. The note is trimmed (blank is stored as null) and holds at most 500 characters.
+- 200 `{effortRating, felt, note, nextUp}` (`felt` the nearest old rating). `nextUp` = `{date, title, minutes}` for her first live planned run
   of the active plan after today, or null. Saving again overwrites the rating and note (one row per run).
 - `hurts` true ("Something hurts") saves when she said it (`feedback.hurts_at`, migration 0035; said again: the later
   time), false clears it, left out keeps it (older apps). The nightly check eases the next 3 days (**Easing** above):
   a report before 22:00 that same night, a later one the next night, a day later.
-- 400 `bad request body` (not an object, unknown or missing `felt`, a `hurts` that isn't true or false, a note that isn't text or is too
+- 400 `bad request body` (not an object, no rating, an unknown `effortRating` or `felt`, a `hurts` that isn't true or false, a note that isn't text or is too
   long), 404 `not found` (unknown or someone else's run), 409 `workout not done`. No error writes a row
   or echoes the note.
 - The nightly coach's input carries the last 7 days of ratings, notes and `hurts` (`recent_feedback`, one-offs
-  included). Hard is a reason to hold back; Easy alone never makes the plan harder.
+  included; `effort_rating`). Hard or Max Effort is a reason to hold back; Very Light or Light alone never makes the
+  plan harder. Activities (the list and a run's page) carry `effortRating` and `felt` the same way.
 
 ## Plan generation
 
@@ -1137,7 +1340,9 @@ With no `target_date` it runs 10 weeks (5K), 12 (10K) or 8 (habit) from week 1's
 cap; whole 20–180). Both are checked in code (`check_new_plan`) and saved on `plans` (migration 0025; older plans
 read as balanced with no cap). The app sends them from onboarding step 3.
 `--dry-run` writes nothing (no database, no COROS) and needs only
-`CLAUDE_API_KEY`.
+the new-plan coach's key (`CLAUDE_API_KEY`). It can try another coach for that run only, the task table untouched:
+`--provider <name> --model <model>`, or `--model <model>` alone for the table's provider (see "The coach's AI
+provider").
 
 Without `--dry-run` it saves the checked plan and its runs in one transaction
 (`plans.rationale`; each run's `why_today`, `session_type` and watch steps from
@@ -1228,8 +1433,10 @@ start up to 26 weeks on, else the goal's default length. The app sends no health
 Each step prints a timing line, `<label>: <step> <whole seconds> s<detail>`:
 `checks and COROS read`, `plan call`, `save`, `done after` (from the claim),
 `COROS sync`, `<focus> strength call` and `total` (the command prints the plan
-call, save and sync lines too). A Claude call that didn't pass on its first try
-adds its tries, e.g. `plan call 310 s (tries: 170 s invalid: run_cap, weekly_volume; 140 s ok)`:
+call, save and sync lines too). A coach call names who answered and its tokens, e.g.
+`plan call 95 s (claude claude-opus-5-5, tokens in/out 4200/1900)` (a missing key: `(missing CLAUDE_API_KEY)`), and
+one that didn't pass on its first try adds its tries, e.g.
+`plan call 310 s (claude claude-opus-5-5, tokens in/out 8400/3800) (tries: 170 s invalid: run_cap, weekly_volume; 140 s ok)`:
 outcomes (`ok`, `malformed`, `invalid`, or the call's failed status) and rule labels
 (`plan_validation.new_plan_problems_by_rule`) only, never the request, the reply, a
 problem's text, the goal or any health data. To see where a build's time went, read
@@ -1258,8 +1465,8 @@ a done session inside the transaction:
   sends stay in `strength_push_history`, so a new plan's day on a date it sent goes as
   the next version (or `already sent`), never a second v1.
 
-A run done today isn't a done session until the 22:00 check saves it: a replace
-earlier that day can remove the old plan, and that night's check saves today's run
+A run done today isn't a done session until the hourly results check or the 22:00 check saves it: a replace
+before that can remove the old plan, and that night's check saves today's run
 as a run outside the plan. If the old plan changed meanwhile, nothing is saved, the
 run ends `failed` (the app's usual "Nothing was changed" screen) and only the log
 says `failed (the current plan changed while building)`. A plan `finish_past_plan`
@@ -1316,8 +1523,8 @@ rules (status `invalid`). New plan: dates inside the plan and in the right week,
 every run has watch steps (blocks repeated at least once, steps over 0 seconds),
 one workout a date, exactly `run_days` runs a week (at most, in a part week at
 the end) and at most `strength_days` strength days, never three runs in a row,
-at most one interval or fartlek a week, no leg strength next
-to a run day (its title must say upper or core), and weekly run minutes within
+at most one interval or fartlek a week, "the leg-day rule" in
+AGENTS.md (a strength title without upper or core is a leg day; every leg workout is written light), and weekly run minutes within
 10% (20% under 60 min; the week after a deload may climb back). Adjustment:
 dates from tomorrow to today + 7, each change fits its action and the coming
 week, every added or changed run has watch steps (as a new plan), only today's missed or skipped workouts can be moved
@@ -1351,6 +1558,31 @@ check-in calls wait at most 240 s each, a call and its retry share 300 s, and th
 plus the COROS sync and GM2 push fit in the 900s Lambda. A timeout, 429, 5xx or
 connection error is an `api_error` (no retry): the night still syncs the
 unchanged week and fails, so the failure email says why.
+
+## The coach's AI provider
+
+Every coach task (new plan, nightly review, check-in, pace change, strength workout) is asked through
+`coach_calls.py`: it builds the prompts, fences her data as untrusted, checks the reply against our own format and
+rules, sends one retry, and owns the time limits (`CLIENT_TIMEOUT_S`, `COACH_CALL_TIMEOUT_S`, `COACH_CALLS_BUDGET_S`,
+`MIN_RETRY_S`) and each try's timing. A provider only sends the request and returns the text, token counts and a
+status. Which provider and model answer each task is one line each in `COACH_TASKS`
+(`workout_planners/__init__.py`): change a line to move that task; the others stay. All start on Claude Opus 5.5 at
+medium effort. Logs name the provider, model and token counts, never the prompt, the reply or health data. A missing
+key fails only the tasks on that provider, as `api_error` naming the key (`missing <KEY>`).
+
+### Adding a provider
+
+1. One file, `workout_planners/<name>.py`, with `make_provider(model, api_key, client=None)` returning an object
+   whose `send(request)` sends a neutral request (`system`, `messages`, `schema`, `max_tokens`, `timeout` when
+   set) and returns `(status, text, usage, error_type)`: status `None` with the text, else `refusal` or
+   `max_tokens`; usage `{input_tokens, output_tokens}`. Let an SDK error raise: the shared code reports it as an
+   `api_error`. Import its SDK inside the function (the app server's
+   start stays quick), turn SDK retries off, and keep its own settings there. It may adapt the format it sends
+   (a provider may refuse a large schema); our checks still judge the reply against the full one.
+2. One `PROVIDERS` line in `workout_planners/__init__.py`: name → (module, key name).
+3. Its key (`<SERVICE>_API_KEY`) in `.env.example` and the SSM secret; its package in `requirements.txt` here (the
+   Lambda zip installs it from there, as it does `anthropic`).
+4. Try it with a dry run (`plan_generation --dry-run --provider <name> --model <model>`) before moving a task.
 
 ## Plan adjustment preview
 

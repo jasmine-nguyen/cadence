@@ -4,7 +4,7 @@ Seam: `summarise_cycle(starts, today)`, pure: her logged starts (as `read_period
 the phase, the days to her next period and (inside the easing window) `easy_days` out. Never a date.
 """
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -67,3 +67,57 @@ def test_her_cycle_length_counts_only_gaps_of_21_to_45_days_and_only_her_latest_
     from backend.menstrual_cycle import summarise_cycle
 
     assert summarise_cycle(_starts(*days_back), TODAY) == expected
+
+
+def _saved_starts(database, user_id):
+    rows = database.execute("SELECT start_date, source FROM period_starts WHERE user_id = ? ORDER BY start_date",
+                            (user_id,))
+    return [(row["start_date"], row["source"]) for row in rows]
+
+
+def _her_saved_starts(database, period_source, starts):
+    """Her user row with `period_source` and `starts` [(day, source)] saved; returns her id."""
+    from backend import db
+    from tests.support.core_rows import new_id, user_row
+
+    db.apply_migrations(database)
+    user_id = new_id()
+    database.batch([user_row(user_id),
+                    ("UPDATE users SET period_source = ? WHERE id = ?", (period_source, user_id))] + [
+        ("INSERT INTO period_starts (id, user_id, start_date, created_at, source) VALUES (?, ?, ?, ?, ?)",
+         (new_id(), user_id, day, "2026-01-01T00:00:00+00:00", source)) for day, source in starts])
+    return user_id
+
+
+WINDOW_START = TODAY - timedelta(days=365)  # 3 Dec 2025
+NOW = datetime(2026, 12, 3, 0, 0, tzinfo=timezone.utc)
+
+
+def test_a_health_sync_replaces_a_hand_start_up_to_7_days_after_a_health_day_and_follows_health_from_the_window_edge(
+    backend_db,
+):
+    # [A1] [A2] Health says 2 Nov. Hand starts 7 days after (same period) and 8 days after (another period); Health
+    # starts no longer in the list on the window's first day (followed) and the day before it (older: kept).
+    from backend.menstrual_cycle import sync_health_starts
+
+    database = backend_db[0]
+    user_id = _her_saved_starts(database, "health", [
+        ("2026-11-09", "app"), ("2026-11-10", "app"), ("2025-12-03", "health"), ("2025-12-02", "health")])
+
+    sync_health_starts(database, user_id, [date(2026, 11, 2)], WINDOW_START, NOW)
+
+    assert _saved_starts(database, user_id) == [
+        ("2025-12-02", "health"), ("2026-11-02", "health"), ("2026-11-10", "app")]
+
+
+def test_a_health_sync_that_lands_after_a_disconnect_saves_and_deletes_nothing(backend_db):
+    # [A3] The sync's reply check passed, then another phone disconnected before its batch ran.
+    from backend.menstrual_cycle import sync_health_starts
+
+    database = backend_db[0]
+    before = [("2026-10-01", "health"), ("2026-11-05", "app")]
+    user_id = _her_saved_starts(database, "app", before)
+
+    sync_health_starts(database, user_id, [date(2026, 11, 2)], WINDOW_START, NOW)
+
+    assert _saved_starts(database, user_id) == before

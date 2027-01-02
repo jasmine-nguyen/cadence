@@ -18,7 +18,15 @@
     "plugins": [
       "expo-router",
       "expo-secure-store",
-      "expo-notifications"
+      "expo-notifications",
+      [
+        "@kingstinct/react-native-healthkit",
+        {
+          "NSHealthShareUsageDescription": "Cadence reads your period start dates to ease hard runs around your period.",
+          "NSHealthUpdateUsageDescription": "Cadence only reads your period start dates. It never adds or changes anything in Apple Health.",
+          "background": false
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

@@ -3,6 +3,7 @@ import { DarkTheme, Stack, ThemeProvider, useRouter, useSegments } from 'expo-ro
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { shouldGoToLogin } from '@/auth/signedOutRedirect';
+import { HealthPeriodSyncProvider } from '@/features/useHealthPeriodSync';
 import { useReminderTap } from '@/notifications/pushRegistration';
 import { StoreProvider, useStore } from '@/state/store';
 import { colors } from '@/theme';
@@ -51,35 +52,43 @@ function ReminderTapRedirect() {
   return null;
 }
 
+/** Her Apple Health period starts sync while she's signed in, whichever screen is open (Settings reads the result). */
+function HealthPeriodSync({ children }: { children: React.ReactNode }) {
+  const { auth } = useStore();
+  return <HealthPeriodSyncProvider enabled={auth.status === 'signedIn'}>{children}</HealthPeriodSyncProvider>;
+}
+
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <StoreProvider>
         <SignedOutRedirect />
         <ReminderTapRedirect />
-        <ThemeProvider value={navTheme}>
-          <StatusBar style="light" />
-          <Stack
-            screenOptions={{
-              headerShown: false,
-              contentStyle: { backgroundColor: colors.bg },
-              // Every screen change cross-fades, matching the tab switches.
-              animation: 'fade',
-            }}
-          >
-            <Stack.Screen name="index" />
-            <Stack.Screen name="login" />
-            <Stack.Screen name="onboarding" />
-            <Stack.Screen name="generating" />
-            <Stack.Screen name="(tabs)" />
-            <Stack.Screen name="workout" />
-            <Stack.Screen name="activity" />
-            <Stack.Screen name="feedback" options={{ presentation: 'transparentModal' }} />
-            {/* iOS page sheets always slide up and ignore `animation`; full-screen modals honour the fade. */}
-            <Stack.Screen name="checkin" options={{ presentation: 'fullScreenModal' }} />
-            <Stack.Screen name="plan-complete" options={{ presentation: 'fullScreenModal' }} />
-          </Stack>
-        </ThemeProvider>
+        <HealthPeriodSync>
+          <ThemeProvider value={navTheme}>
+            <StatusBar style="light" />
+            <Stack
+              screenOptions={{
+                headerShown: false,
+                contentStyle: { backgroundColor: colors.bg },
+                // Every screen change cross-fades, matching the tab switches.
+                animation: 'fade',
+              }}
+            >
+              <Stack.Screen name="index" />
+              <Stack.Screen name="login" />
+              <Stack.Screen name="onboarding" />
+              <Stack.Screen name="generating" />
+              <Stack.Screen name="(tabs)" />
+              <Stack.Screen name="workout" />
+              <Stack.Screen name="activity" />
+              <Stack.Screen name="feedback" options={{ presentation: 'transparentModal' }} />
+              {/* iOS page sheets always slide up and ignore `animation`; full-screen modals honour the fade. */}
+              <Stack.Screen name="checkin" options={{ presentation: 'fullScreenModal' }} />
+              <Stack.Screen name="plan-complete" options={{ presentation: 'fullScreenModal' }} />
+            </Stack>
+          </ThemeProvider>
+        </HealthPeriodSync>
       </StoreProvider>
     </SafeAreaProvider>
   );

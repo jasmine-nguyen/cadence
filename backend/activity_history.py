@@ -17,12 +17,13 @@ from backend.db import Database
 from backend.distance_units import in_units
 from backend.planned_workouts import RUNS_AND_WALKS_SQL
 from backend.run_splits import KM_PER_MILE, cut_into_splits
+from backend.workout_feedback import rating_reply
 
 MISSING = "–"
 
 _DONE_SQL = (
     "SELECT w.id, w.title, w.type, w.scheduled_date, w.actual_started_at, w.actual_duration_seconds,"
-    " w.actual_distance_km, w.actual_avg_hr, w.actual_splits_json, f.felt, f.note, f.hurts_at"
+    " w.actual_distance_km, w.actual_avg_hr, w.actual_splits_json, w.effort_rating, f.note, f.hurts_at"
     " FROM workouts w LEFT JOIN feedback f ON f.workout_id = w.id"
     f" WHERE w.user_id = ? AND w.status = 'completed' AND w.{RUNS_AND_WALKS_SQL}"
 )
@@ -99,9 +100,7 @@ def _activity(row, units: str, with_splits: bool = False) -> dict:
         "avgHr": str(hr) if hr is not None else MISSING,
         "splits": _splits(row["actual_splits_json"], units) if with_splits else [],
     }
-    if row["felt"]:
-        activity["felt"] = row["felt"]
-    return activity
+    return {**activity, **rating_reply(row["effort_rating"])}
 
 
 def list_activities(database: Database, user_id: str, units: str) -> dict:

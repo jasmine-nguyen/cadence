@@ -18,16 +18,11 @@ import { Check } from '@/components/icons';
 import { fetchActivity } from '@/api/server';
 import { useServerData } from '@/api/useServerData';
 import { reloadFailed, serverLoadState } from '@/api/serverLoadState';
-import { Activity, Split } from '@/state/types';
-import { centredColumn, colors, contentWidth, radius as radii, screenPadding } from '@/theme';
+import { effortLabel, isHardEffort } from '@/features/feedback/feedbackView';
+import { Split } from '@/state/types';
+import { alpha, centredColumn, colors, contentWidth, radius as radii, screenPadding } from '@/theme';
 
 const GRADIENT_HEIGHT = 230;
-
-const FELT_LABEL: Record<NonNullable<Activity['felt']>, string> = {
-  easy: 'Felt easy',
-  just_right: 'Felt just right',
-  hard: 'Felt hard',
-};
 
 /** Activity detail — stats grid + felt tag + splits, from the server. */
 export default function ActivityDetail() {
@@ -51,7 +46,8 @@ export default function ActivityDetail() {
     );
   }
 
-  const feltIsHard = activity.felt === 'hard';
+  const rating = activity.effortRating;
+  const feltIsHard = !!rating && isHardEffort(rating);
   const feltColor = feltIsHard ? colors.gold : colors.accentGreen;
 
   return (
@@ -74,11 +70,11 @@ export default function ActivityDetail() {
             <Text variant="h1" style={styles.title}>
               {activity.title}
             </Text>
-            {activity.felt ? (
-              <View style={[styles.feltTag, { backgroundColor: feltIsHard ? 'rgba(224,175,104,0.15)' : 'rgba(158,206,106,0.15)' }]}>
+            {rating ? (
+              <View style={[styles.feltTag, { backgroundColor: feltIsHard ? alpha.goldTile : alpha.greenFill }]}>
                 <Check size={14} color={feltColor} strokeWidth={2} />
                 <Text variant="meta" weight="600" style={{ color: feltColor }}>
-                  {FELT_LABEL[activity.felt]}
+                  Felt {effortLabel(rating).toLowerCase()}
                 </Text>
               </View>
             ) : null}
@@ -108,14 +104,14 @@ export default function ActivityDetail() {
               watch gets no feedback (the server refuses it). */}
           {activity.type === 'walk' ? null : (
             <Button
-              label={activity.felt ? 'Change how it felt' : 'How did it feel?'}
+              label={rating ? 'Change how it felt' : 'How did it feel?'}
               variant="secondary"
               onPress={() =>
                 router.push({
                   pathname: '/feedback',
                   params: {
                     workoutId: activity.id,
-                    ...(activity.felt ? { felt: activity.felt } : {}),
+                    ...(rating ? { effortRating: rating } : {}),
                     ...(activity.note ? { note: activity.note } : {}),
                     ...(activity.hurts ? { hurts: '1' } : {}),
                   },

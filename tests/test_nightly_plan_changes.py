@@ -10,6 +10,7 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from backend.coros_client import MELBOURNE
+from backend.ease_explanations import ease_explanation
 from backend.nightly_plan_changes import apply_nightly_plan_changes
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from tests.support.core_rows import (
@@ -17,7 +18,7 @@ from tests.support.core_rows import (
 )
 from tests.support.health_summaries import LUTEAL_CYCLE, POOR_RECOVERY
 from tests.support.fake_coros_api import (
-    INTERVALS_30, melbourne_day, melbourne_today, timed_run, unplanned_run, walk_then_run_steps,
+    EASY_30, INTERVALS_30, melbourne_day, melbourne_today, timed_run, unplanned_run, walk_then_run_steps,
 )
 
 
@@ -297,7 +298,6 @@ def test_an_unplanned_run_is_weighed_by_the_weeks_planned_running_minutes_never_
 def _week_with_an_unplanned_run(database):
     """The plan week from 2 days ago (the plan started 9 days ago): a 30-min run missed, today's 30 done, and two
     30-min runs still to come (+2 and +4 days): a level of 120 running minutes. Returns (user_id, plan_id)."""
-    from tests.support.fake_coros_api import EASY_30
 
     return seed_user_with_plan(
         database, dict(EASY_30, day=melbourne_day(-2), status="missed"),
@@ -358,12 +358,68 @@ def test_an_unplanned_run_past_the_whole_weeks_level_keeps_every_run_ahead_at_it
     database, backend_name, _, _ = backend_db
     user_id, plan_id = _week_with_an_unplanned_run(database)
     unplanned = unplanned_run(200)
+    # The later run was eased on an earlier night: held only tonight, its copy drops those old reasons.
+    database.execute("UPDATE workouts SET ease_reasons = ? WHERE id = 'later'", (json.dumps(
+        {"from": "intervals", "shortened_only": False, "reasons": [{"reason": "recovery", "until": melbourne_day(1)}]}),))
 
     outcome = apply_nightly_plan_changes(database, user_id, melbourne_today(), DayComparison([], [unplanned]), [],
                                          None, None, datetime.now(MELBOURNE), missed_run=False)
 
     assert outcome.changes == 2, backend_name
-    live = database.execute("SELECT scheduled_date, steps_json, planned_duration_seconds FROM workouts"
+    live = database.execute("SELECT scheduled_date, steps_json, planned_duration_seconds, ease_reasons FROM workouts"
                             " WHERE plan_id = ? AND status = 'planned' ORDER BY scheduled_date", (plan_id,))
     assert [row["scheduled_date"] for row in live] == [melbourne_day(2), melbourne_day(4)]
     assert all(0 < whole_minutes(row).running < 30 for row in live)
+    assert [row["ease_reasons"] for row in live] == [None, None]
+
+
+def test_a_night_that_eases_two_runs_for_different_reasons_saves_each_its_own(backend_db):
+    # [A1] Wed 18 Nov 2026, 22:00: poor recovery and her cycle (expected Fri 20 Nov) to Sat 21 Nov. Thursday's
+    # intervals are eased by both, her cycle first; Saturday's long run only by poor recovery (her cycle never eases a
+    # long run); Friday's easy run isn't eased, so it has none. WHY TODAY stays neutral.
+    database, backend_name, _, _ = backend_db
+    user_id, plan_id = seed_user_with_plan(
+        database, dict(INTERVALS_30, day="2026-11-19", workout_id="intervals"),
+        dict(timed_run("Easy run", "easy_run", 30), day="2026-11-20", workout_id="easy"),
+        dict(timed_run("Long run", "long_easy_run", 60), day="2026-11-21", workout_id="long"),
+        start_date="2026-11-16")
+
+    outcome = apply_nightly_plan_changes(database, user_id, date(2026, 11, 18), DayComparison([], []), [],
+                                         POOR_RECOVERY, LUTEAL_CYCLE, datetime(2026, 11, 18, 22, tzinfo=MELBOURNE),
+                                         missed_run=False)
+
+    assert outcome.changes == 2, (backend_name, outcome.lines)
+    rows = {row["scheduled_date"]: row for row in database.execute(
+        "SELECT scheduled_date, session_type, why_today, ease_reasons FROM workouts"
+        " WHERE plan_id = ? AND status = 'planned'", (plan_id,))}
+    eased = rows["2026-11-19"]
+    assert (eased["session_type"], eased["why_today"]) == ("easy_run", "Eased to an easy run tonight.")
+    assert {day: ease_explanation(row["ease_reasons"], day) for day, row in rows.items()} == {
+        "2026-11-19": "Your period is expected around 20 Nov, so hard runs are easy until 21 Nov."
+                      " Your recovery has been low, so hard and long runs are easy until 21 Nov.",
+        "2026-11-20": None,
+        "2026-11-21": "Your recovery has been low, so hard and long runs are easy until 21 Nov.",
+    }
+
+
+def test_a_run_eased_and_held_the_same_night_keeps_its_reason_and_a_run_only_held_gets_none(backend_db):
+    # [A2] Poor recovery eases the intervals in 2 days, and an unplanned 40 min run takes the week over its level, so
+    # both runs ahead are held too: the eased one keeps its reason, the one only held has none and a neutral line.
+    database, backend_name, _, _ = backend_db
+    user_id, plan_id = seed_user_with_plan(
+        database, dict(EASY_30, day=melbourne_day(-2), status="missed"),
+        dict(EASY_30, day=melbourne_day(0), status="completed", actual_duration_seconds=1800),
+        dict(INTERVALS_30, day=melbourne_day(2), workout_id="later"),
+        dict(EASY_30, day=melbourne_day(4), workout_id="last"), start_date=melbourne_day(-9))
+
+    outcome = apply_nightly_plan_changes(database, user_id, melbourne_today(), DayComparison([], [unplanned_run(40)]),
+                                         [], POOR_RECOVERY, None, datetime.now(MELBOURNE), missed_run=False)
+
+    assert outcome.changes == 2, (backend_name, outcome.lines)
+    rows = {row["scheduled_date"]: row for row in database.execute(
+        "SELECT scheduled_date, why_today, ease_reasons FROM workouts WHERE plan_id = ? AND status = 'planned'",
+        (plan_id,))}
+    until = date.fromisoformat(melbourne_day(3)).strftime("%-d %b")
+    assert ease_explanation(rows[melbourne_day(2)]["ease_reasons"], melbourne_day(2)) == (
+        f"Your recovery has been low, so hard and long runs are easy until {until}.")
+    assert (rows[melbourne_day(4)]["why_today"], rows[melbourne_day(4)]["ease_reasons"]) == ("Shortened tonight.", None)

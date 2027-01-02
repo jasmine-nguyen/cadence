@@ -3,6 +3,7 @@ import TestRenderer, { act } from 'react-test-renderer';
 import { Keyboard, KeyboardAvoidingView, ScrollView, Text, TextInput } from 'react-native';
 import { FooterScreen } from '@/components/FooterScreen';
 import { pressableLabelled } from '@/test-support/rendered';
+import { unmountAfterTest } from '@/test-support/unmountAfterTest';
 
 const hasTestID = (id: string) => (n: TestRenderer.ReactTestInstance) => n.props.testID === id;
 
@@ -58,7 +59,6 @@ test('More below shows while there is more to scroll to, scrolls down on a tap, 
 describe('when the keyboard opens', () => {
   const FOOTER_TOP = 500;
   let keyboardDidShow: () => void;
-  let tree: TestRenderer.ReactTestRenderer | undefined;
 
   function renderWithFieldAt(fieldTop: number, fieldHeight = 48) {
     jest.spyOn(Keyboard, 'addListener').mockImplementation(((_event: string, handler: () => void) => {
@@ -68,6 +68,7 @@ describe('when the keyboard opens', () => {
     jest.spyOn(TextInput.State, 'currentlyFocusedInput').mockReturnValue({
       measureInWindow: (cb: (x: number, y: number, w: number, h: number) => void) => cb(0, fieldTop, 300, fieldHeight),
     } as unknown as ReturnType<typeof TextInput.State.currentlyFocusedInput>);
+    let tree!: TestRenderer.ReactTestRenderer;
     act(() => {
       tree = TestRenderer.create(
         <FooterScreen footer={<Text>Verify</Text>}>
@@ -75,7 +76,7 @@ describe('when the keyboard opens', () => {
         </FooterScreen>,
       );
     });
-    const root = tree!.root;
+    const { root } = unmountAfterTest(tree);
     const footer = root.find((n) => n.props.collapsable === false && n.instance != null);
     footer.instance.measureInWindow = (cb: (x: number, y: number) => void) => cb(0, FOOTER_TOP);
     const scroll = root.findByType(ScrollView);
@@ -85,10 +86,7 @@ describe('when the keyboard opens', () => {
     return { scroll, scrollTo };
   }
 
-  afterEach(() => {
-    act(() => tree?.unmount());
-    jest.restoreAllMocks();
-  });
+  afterEach(() => jest.restoreAllMocks());
 
   test('a focused field hidden behind the footer is scrolled up just clear of it', () => {
     const { scroll, scrollTo } = renderWithFieldAt(480);

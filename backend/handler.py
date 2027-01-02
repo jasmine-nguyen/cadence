@@ -17,7 +17,13 @@ from datetime import datetime
 from backend import app_api, coach_limits, db, secrets
 from backend.account_logins import AccountLoginsError, user_credentials
 from backend.db import TursoError
-from backend.secrets import SecretsError
+from backend.secrets import MissingSecretKeyError, SecretsError
+
+
+def _error_label(error: Exception) -> str:
+    """What a failed handler logs: a missing key's fixed text (`secret key missing: EXPO_ACCESS_TOKEN`, key names
+    only), else the error's type only, as other errors' text may hold SQL, responses or credentials."""
+    return str(error) if isinstance(error, MissingSecretKeyError) else type(error).__name__
 
 
 def short_user_id(user_id: str) -> str:
@@ -31,12 +37,14 @@ def handler(event, context):
     The starter (`nightly_starter_handler`) sends `{"source": "schedule", "user_id": ...}`, one per person; without
     `user_id` (a manual run) it's the only user. A manual `{"practice_run": true}` runs a practice night; a manual
     `{"speediance_login_check": true}` only logs in to Speediance and runs no night. The schedule's event
-    (`source: schedule`) never does either.
+    (`source: schedule`) never does either. `{"results_only": true}` (the hourly schedule's) only marks finished runs
+    done: a failed one is logged without an email or an error, as the next hour tries again and 22:00 emails.
     """
-    user_id = event.get("user_id") if isinstance(event, dict) else None
+    event = event if isinstance(event, dict) else {}
+    user_id = event.get("user_id")
     if not (isinstance(user_id, str) and user_id):
         user_id = None
-    manual = isinstance(event, dict) and event.get("source") != "schedule"
+    manual = event.get("source") != "schedule"
     if manual and event.get("speediance_login_check") is True:
         return _check_speediance_login(user_id)
 
@@ -44,10 +52,12 @@ def handler(event, context):
     from backend.nightly_failure_reasons import FailureReport
 
     practice = manual and event.get("practice_run") is True
-    label = "nightly practice run" if practice else "nightly run"
+    results_only = not practice and event.get("results_only") is True
+    label = "nightly practice run" if practice else "results check" if results_only else "nightly run"
     if user_id:
         label += f" [{short_user_id(user_id)}]"
     argv = (["--user-id", user_id] if user_id else []) + (["--practice"] if practice else [])
+    argv += ["--results-only"] if results_only else []
     secrets.clear_cache()  # a warm Lambda keeps memory: re-read the secret every night
     report = FailureReport(user_id=user_id)
     try:
@@ -56,6 +66,8 @@ def handler(event, context):
         if exit_.code not in (None, 0):
             # fail() already printed the fixed reason to stderr (CloudWatch); mark the run failed.
             print(f"{label}: failed", file=sys.stderr)
+            if results_only:
+                return {"status": "failed"}
             if practice:  # manual: she sees why on screen
                 raise RuntimeError("nightly run failed") from None
             try:
@@ -67,7 +79,7 @@ def handler(event, context):
             return {"status": "failed"}  # not an error: the alarm would send a second email
         print(f"{label}: ok")
     else:
-        print(f"{label}: ok · {result.summary()}")
+        print(f"{label}: ok" + (f" · {result.summary()}" if result else ""))
     return {"status": "ok"}
 
 
@@ -141,20 +153,27 @@ def nightly_starter_handler(event, context):
     """The 22:00 schedule's target: start one nightly run (`cadence-nightly`, async) per person who gets a night
     (`list_users_for_nightly`), so each has its own 15 minutes and fails alone. Never runs a night itself.
     One failed start doesn't stop the rest; the invocation fails after all were tried. Logs name a person by
-    `short_user_id` only and an error by its type only."""
+    `short_user_id` only and an error by its type only.
+
+    The hourly schedule's `{"results_only": true}` starts each person's results check the same way, but a failure only
+    logs (`status: failed`): the alarm would email every hour of an outage, which 22:00 reports anyway."""
     from backend.planned_workouts import list_users_for_nightly
 
+    results_only = isinstance(event, dict) and event.get("results_only") is True
     secrets.clear_cache()  # a warm Lambda keeps memory: re-read the secret every night
     try:
         user_ids = list_users_for_nightly(db.connect(secrets.get_secrets()))
-    except (SecretsError, TursoError, sqlite3.Error) as error:  # the type only: the text may hold SQL or responses
-        print(f"nightly starter: failed ({type(error).__name__})", file=sys.stderr)
+    except (SecretsError, TursoError, sqlite3.Error) as error:
+        print(f"nightly starter: failed ({_error_label(error)})", file=sys.stderr)
+        if results_only:
+            return {"status": "failed", "started": 0}
         raise RuntimeError("nightly starter failed") from None
     function_name = os.environ["CADENCE_NIGHTLY_FUNCTION"]
+    flags = {"results_only": True} if results_only else {}
     failed = 0
     for user_id in user_ids:
         try:
-            _invoke_async(function_name, {"source": "schedule", "user_id": user_id})
+            _invoke_async(function_name, {"source": "schedule", "user_id": user_id, **flags})
         except Exception as error:  # the type only: AWS text may hold the payload
             failed += 1
             print(f"nightly starter: failed to start [{short_user_id(user_id)}] ({type(error).__name__})",
@@ -163,6 +182,8 @@ def nightly_starter_handler(event, context):
             print(f"nightly starter: started [{short_user_id(user_id)}]")
     if failed:
         print(f"nightly starter: {failed} of {len(user_ids)} failed to start", file=sys.stderr)
+        if results_only:
+            return {"status": "failed", "started": len(user_ids) - failed}
         raise RuntimeError("nightly starter failed")
     return {"status": "ok", "started": len(user_ids)}
 
@@ -261,8 +282,7 @@ def api_handler(event, context):
             start_pace_change=_start_pace_change,
         )
     except (TursoError, SecretsError, sqlite3.Error, AccountLoginsError) as error:
-        # the type only: the error's text may hold SQL or response details
-        print(f"api: server unavailable ({type(error).__name__})", file=sys.stderr)
+        print(f"api: server unavailable ({_error_label(error)})", file=sys.stderr)
         secrets.clear_cache()  # the token may have changed: the next request re-reads the secret
         return _response(503, {"error": "server unavailable"})
     return _response(response.status, response.body)
@@ -284,7 +304,7 @@ def reminder_handler(event, context):
     try:
         tick = daily_reminder.send_reminders_now(secrets.get_secrets())
     except Exception as error:
-        print(f"reminder: failed ({type(error).__name__})", file=sys.stderr)
+        print(f"reminder: failed ({_error_label(error)})", file=sys.stderr)
         raise RuntimeError("reminder failed") from None
     for user_id, reason in tick.failed:
         print(f"reminder: failed [{short_user_id(user_id)}] ({reason})", file=sys.stderr)

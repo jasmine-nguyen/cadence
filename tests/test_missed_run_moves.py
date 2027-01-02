@@ -5,6 +5,7 @@ skip branches are covered through `run_nightly` (tests/test_nightly.py); these c
 the shift of the week back a day up to the next rest day, and when it's held back. Turso is the only boundary faked (`backend_db`).
 """
 
+import json
 from datetime import date, datetime, time, timedelta
 
 import pytest
@@ -17,6 +18,7 @@ from tests.support.database import RacingDatabase
 from tests.support.fake_coros_api import EASY_30, EASY_45, INTERVALS_30, timed_run, unplanned_run
 from tests.support.fake_speediance_cli import SPEEDIANCE_CREDS, FakeSpeedianceCli, install_fake_tool
 from tests.support.health_summaries import CALM_RECOVERY, LUTEAL_CYCLE, POOR_RECOVERY
+from tests.support.strength_replies import sample_strength_workout
 
 # The plan starts Mon 16 Nov, so Mon 23 Nov begins plan week 2 (to Sun 29 Nov).
 MONDAY = date(2026, 11, 23)
@@ -349,7 +351,7 @@ def test_a_missed_or_too_busy_session_shifts_the_sessions_up_to_the_next_rest_da
     [strength_day] = [day for day, columns in week if columns == STRENGTH]
     skipped_today = status == "skipped"  # today's strength day, skipped as too busy in the app
     database.batch([strength_workout_row(user_id, plan_id, day=strength_day, focus="upper_core",
-                                         title="Upper body and core", steps_json=GM2_UPPER,
+                                         title="Upper body and core", steps_json=GM2_UPPER, strength_goal="tone",
                                          status="skipped" if skipped_today else "planned", strength_id="gym",
                                          skip_reason="too-busy" if skipped_today else None)])
     # The night's comparison and skipped rows list runs only: a strength skip is read by the rule itself.
@@ -366,11 +368,13 @@ def test_a_missed_or_too_busy_session_shifts_the_sessions_up_to_the_next_rest_da
     assert (outcome.action, outcome.status, outcome.to_date, outcome.shifted) == (
         "moved", status, date(2026, 11, 25), shifted), backend_name
     live = database.execute(
-        "SELECT scheduled_date, title, status, type, steps_json FROM workouts"
+        "SELECT scheduled_date, title, status, type, steps_json, strength_goal FROM workouts"
         " WHERE user_id = ? AND status != 'replaced' ORDER BY scheduled_date", (user_id,))
     assert [(row["scheduled_date"], row["title"], row["status"]) for row in live] == after
-    # The strength day slides with its GM2 workout, so tonight's push sends it on its new day.
-    assert {row["steps_json"] for row in live if row["type"] == "strength"} == {GM2_UPPER}
+    # The strength day slides with its GM2 workout (and the goal it was written for), so tonight's push sends it on
+    # its new day and a goal change doesn't rewrite it.
+    assert {(row["steps_json"], row["strength_goal"]) for row in live if row["type"] == "strength"} == {
+        (GM2_UPPER, "tone")}
     # Everything after the used rest day, next week and the goal date stay as they were: the same rows, unchanged.
     kept = database.execute(f"SELECT id, scheduled_date FROM workouts WHERE status = 'planned'"
                             f" AND id IN ({', '.join('?' for _ in untouched)})", tuple(untouched))
@@ -433,21 +437,25 @@ def test_a_practice_night_says_where_the_shift_would_go_and_saves_nothing(backen
     assert database.execute("SELECT id FROM adjustments") == []
 
 
-@pytest.mark.parametrize("focus, title, action, live_strength_day", [
-    ("legs", "Legs and glutes", "no_day", None),  # Wednesday's leg day would sit next to Thursday's run
-    ("upper_core", "Upper body and core", "moved", "2026-11-25"),  # only a leg day can't be next to a run
-], ids=["leg_day_next_to_a_run_is_let_go", "upper_core_day_next_to_a_run_shifts"])
-def test_a_too_busy_strength_skip_moved_onto_tomorrow_keeps_the_leg_day_rules(backend_db, focus, title, action,
+@pytest.mark.parametrize("focus, title, sets, action, live_strength_day", [
+    ("legs", "Legs and glutes", 3, "no_day", None),  # a full-size leg day would sit next to Thursday's run
+    ("legs", "Legs and glutes", 2, "moved", "2026-11-25"),  # a light one may sit next to an easy run
+    ("upper_core", "Upper body and core", 3, "moved", "2026-11-25"),  # upper body and core may sit next to any run
+], ids=["full_size_leg_day_next_to_a_run_is_let_go", "light_leg_day_next_to_an_easy_run_shifts",
+        "upper_core_day_next_to_a_run_shifts"])
+def test_a_too_busy_strength_skip_moved_onto_tomorrow_keeps_the_leg_day_rules(backend_db, focus, title, sets, action,
                                                                               live_strength_day):
-    # [A2] Tue's strength day skipped as too busy; Wed is a rest day and Thu holds a run. Moving the strength day to
-    # Wed puts it next to Thursday's run: fine for upper body and core, a broken week rule for a leg day.
+    # [A2] Tue's strength day skipped as too busy; Wed is a rest day and Thu holds an easy run. Moving the strength
+    # day to Wed puts it next to Thursday's run: fine for upper body and core or a light leg day, a broken week rule
+    # for a full-size leg day.
     from backend.missed_run_moves import handle_missed_run
 
     database, backend_name, _, _ = backend_db
     tuesday = date(2026, 11, 24)
     user_id, plan_id = seed_user_with_plan(database, dict(EASY_30, day="2026-11-26"), strength_days_per_week=1)
     database.batch([strength_workout_row(user_id, plan_id, day=tuesday.isoformat(), focus=focus, title=title,
-                                         status="skipped", strength_id="gym", skip_reason="too-busy")])
+                                         status="skipped", strength_id="gym", skip_reason="too-busy",
+                                         steps_json=json.dumps(sample_strength_workout(sets_per_exercise=sets)))])
 
     outcome = handle_missed_run(database, user_id, tuesday, DayComparison([], []), [], CALM_RECOVERY, None,
                                 _ten_pm(tuesday))

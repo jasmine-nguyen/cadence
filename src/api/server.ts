@@ -12,7 +12,7 @@ import type {
   ActivityHistory,
   CheckinReason,
   DotFor,
-  FeltRating,
+  EffortRating,
   GoalType,
   Injury,
   PauseDuration,
@@ -256,6 +256,31 @@ export interface InsightsReply {
   benchmark: Locked | { dataReady: true; metres: number; previousMetres: number | null };
   /** Her current shoes and their km (starting km + done runs from `startDate`); locked before she adds a pair. */
   shoe: Locked | { dataReady: true; name: string; km: number; startDate: string };
+  /** Her strength progress from saved GM2 sets, in kg; locked before her first saved session (an older server leaves it out). */
+  strength?: (Locked & { reason?: "no_sessions" }) | StrengthProgress;
+}
+
+/** Her first session of an exercise against her best set since (weight 0: bodyweight). */
+export interface StrengthGain {
+  exerciseId: number;
+  title: string;
+  from: { weightKg: number; reps: number };
+  to: { weightKg: number; reps: number };
+  weeks: number;
+}
+
+export interface StrengthProgress {
+  dataReady: true;
+  sessionsThisWeek: number;
+  volumeKgThisWeek: number;
+  /** Mon–Sun weeks (`start`: the Monday) and calendar months (`month`: YYYY-MM), oldest first. */
+  weeks: { start: string; volumeKg: number; sessions: number }[];
+  months: { month: string; volumeKg: number; sessions: number }[];
+  /** Biggest first; empty until an exercise has enough sessions and has gone up. */
+  gains: StrengthGain[];
+  /** More sessions of one exercise before a gain can show; 0 once one has enough. */
+  sessionsNeeded: number;
+  readyExercises: number;
 }
 
 export function fetchInsights(): Promise<InsightsReply> {
@@ -290,8 +315,10 @@ export interface TodayResult {
   durationS: number | null;
   /** Missing without a distance (e.g. an indoor run). */
   avgPaceSPerKm?: number;
-  /** Her rating; missing until she gives one, and on older servers. */
-  felt?: FeltRating;
+  /** Her five-step rating; missing until she gives one, and on older servers. */
+  effortRating?: EffortRating;
+  /** The nearest of the old three ratings: what an older server sends alone. */
+  felt?: 'easy' | 'just_right' | 'hard';
   /** The coach's line after this run, in her units. Missing on older servers. */
   coachMessage?: string;
 }
@@ -419,6 +446,8 @@ export interface WorkoutDetailReply {
   blocks: WorkoutStepBlock[];
   /** Run easy all through (easy, walk-run, long easy): it gets the how-it-should-feel tips. Missing on older servers. */
   easySession?: boolean;
+  /** Its WHY TODAY line: why the nightly check eased it, else its saved line. Missing on older servers. */
+  why?: string | null;
 }
 
 export function fetchWorkout(id: string): Promise<WorkoutDetailReply> {
@@ -438,10 +467,53 @@ export interface StrengthDetailReply extends StrengthDay {
   canSkip: boolean;
   /** Planned, today or the last 7 days, active plan. */
   canMarkDone: boolean;
+  /** What she lifted, once the nightly check read it from the GM2; null before (older servers leave it out). */
+  results?: StrengthResults | null;
+  /** Exercise id → why its weight or reps changed since last time, on a day not done yet; left out with none. */
+  progress?: Record<string, string>;
+}
+
+/** What she did in a strength session on the GM2, in kg, exercises and sets in order. */
+export interface StrengthResults {
+  /** The session's length; null when the GM2 didn't say. */
+  minutes: number | null;
+  /** The session's total volume. */
+  volumeKg: number | null;
+  /** The session's calories; null (or left out by an older server): not recorded. */
+  calories?: number | null;
+  exercises: {
+    id: number;
+    title: string;
+    /** The exercise's form scores as the GM2 gives them (scale unconfirmed); a score null: not recorded; null (or
+     * left out by an older server): none recorded. */
+    scores?: { control: number | null; balance: number | null; steadiness: number | null } | null;
+    /** `reps` null: the machine didn't count them (a bodyweight exercise). `maxHeartRate`: the set's top heart rate
+     * in whole bpm; null (or left out by an older server): no reading. */
+    sets: { targetReps: number | null; reps: number | null; weightKg: number; maxHeartRate?: number | null }[];
+  }[];
 }
 
 export function fetchStrengthDay(id: string): Promise<StrengthDetailReply> {
   return serverFetch<StrengthDetailReply>(`/workouts/${encodeURIComponent(id)}`);
+}
+
+/** `GET /strength/exercises/{id}`: one exercise's history from her saved GM2 sets, in kg (weight 0: bodyweight). */
+export interface ExerciseHistoryReply {
+  id: number;
+  title: string;
+  /** Her best set (heaviest, then most reps); null while no set has counted reps. */
+  best: { weightKg: number; reps: number; date: string } | null;
+  /** Each session's best set, oldest first (sessions with counted reps only). */
+  points: { date: string; weightKg: number; reps: number }[];
+  /** Her last few sessions, newest first; `reps` null: the machine didn't count them. */
+  recent: { workoutId: string; date: string; sets: { reps: number | null; weightKg: number }[] }[];
+  /** More sessions before a gain can show; 0 once she has enough. */
+  sessionsNeeded: number;
+}
+
+/** A 404 when she has never done it. */
+export function fetchExerciseHistory(id: string): Promise<ExerciseHistoryReply> {
+  return serverFetch<ExerciseHistoryReply>(`/strength/exercises/${encodeURIComponent(id)}`);
 }
 
 export type WeatherCondition = 'clear' | 'partly-cloudy' | 'cloudy' | 'fog' | 'drizzle' | 'rain' | 'snow' | 'storm';
@@ -605,12 +677,23 @@ export interface PauseReply {
   pausedOn: string;
 }
 
-/** `POST /plan/resume`'s reply. ISO dates: the day runs start again, her today, the plan's first day. */
+/** Leg days a resume's moved runs landed beside (ISO dates): made upper body and core, taken off, or already sent. */
+export interface ResumedLegDays {
+  madeUpperCore: string[];
+  removed: string[];
+  alreadySent: string[];
+}
+
+/**
+ * `POST /plan/resume`'s reply. ISO dates: the day runs start again, her today, the plan's first day, and `legDays`
+ * only when a moved run changed a leg day.
+ */
 export interface ResumeReply {
   status: "active";
   resumedFrom: string;
   today: string;
   firstPlanDay: string;
+  legDays?: ResumedLegDays;
 }
 
 /** `POST /plan/pause`: pauses the active plan from today; replies with the pause day. */
@@ -660,6 +743,36 @@ export function setStrengthDays(
   return serverFetch<StrengthDaysReply>("/plan/strength-days", {
     method: "POST",
     body: JSON.stringify({ strengthDays, sessionMinutes, strengthGoal }),
+  });
+}
+
+/** `POST /plan/strength-goal`'s reply. `firstDay`: ISO, the first day whose workout can follow the new goal. */
+export interface StrengthGoalReply {
+  strengthGoal: StrengthGoal;
+  /** False when the goal was already this one. */
+  changed: boolean;
+  /**
+   * Upper body and core days turned into a light leg day: `added` of the `weeks` that had none and a day to turn.
+   * Null when not asked for.
+   */
+  legDays: { added: number; weeks: number } | null;
+  firstDay: string;
+  /** Workouts for the new goal are being written now. */
+  exercisesPending: boolean;
+  /** They needed writing but that couldn't start: her days keep their workouts for now. */
+  exercisesNotStarted: boolean;
+}
+
+/**
+ * `POST /plan/strength-goal`: sets the active plan's strength goal (never its strength days' dates or session length).
+ * Tone also turns one upper body and core day a week into a light leg day where her runs leave room, on a plan
+ * already on tone too.
+ * A 409's `code` says why it was refused (nothing saved).
+ */
+export function setStrengthGoal(strengthGoal: StrengthGoal): Promise<StrengthGoalReply> {
+  return serverFetch<StrengthGoalReply>("/plan/strength-goal", {
+    method: "POST",
+    body: JSON.stringify({ strengthGoal, addLegDays: strengthGoal === "tone" }),
   });
 }
 
@@ -716,15 +829,32 @@ export interface PeriodStart {
   date: string;
 }
 
+/** Where her period starts come from now, for all her phones: logged in Cadence, or synced from Apple Health. */
+export type PeriodSource = "app" | "health";
+
 /** Her latest logged starts, newest first. */
 export interface PeriodStartsReply {
   starts: PeriodStart[];
+  source: PeriodSource;
 }
 
 const PERIOD_STARTS_PATH = "/period-starts";
 
 export function fetchPeriodStarts(): Promise<PeriodStartsReply> {
   return serverFetch<PeriodStartsReply>(PERIOD_STARTS_PATH);
+}
+
+/** Connect (`health`) or disconnect (`app`) Apple Health; saved starts stay either way. */
+export function setPeriodSource(source: PeriodSource): Promise<void> {
+  return serverFetch<void>(`${PERIOD_STARTS_PATH}/source`, { method: "PUT", body: JSON.stringify({ source }) });
+}
+
+/**
+ * Sends Health's starts of the last year (ISO, never empty: an empty list may only mean permission was turned off).
+ * The server replaces a hand-logged start within a week and drops Health starts missing from the list.
+ */
+export function syncHealthPeriodStarts(dates: string[]): Promise<void> {
+  return serverFetch<void>(`${PERIOD_STARTS_PATH}/health`, { method: "PUT", body: JSON.stringify({ dates }) });
 }
 
 /** Log a start: today (her time zone) without a date. 409 when that day is already logged. */
@@ -816,7 +946,7 @@ export interface FeedbackNextUp {
 
 /** `POST /workouts/{id}/feedback`: what was saved, plus her next run (null when there's none). */
 export interface FeedbackReply {
-  felt: FeltRating;
+  effortRating: EffortRating;
   note: string | null;
   nextUp: FeedbackNextUp | null;
 }
@@ -824,7 +954,7 @@ export interface FeedbackReply {
 /** Save how her done run felt. Saving again overwrites it. `hurts` left out: what she said before stays. */
 export function postFeedback(
   workoutId: string,
-  felt: FeltRating,
+  effortRating: EffortRating,
   note: string | null,
   hurts?: boolean,
 ): Promise<FeedbackReply> {
@@ -832,7 +962,7 @@ export function postFeedback(
     `/workouts/${encodeURIComponent(workoutId)}/feedback`,
     {
       method: "POST",
-      body: JSON.stringify({ felt, note, hurts }),
+      body: JSON.stringify({ effortRating, note, hurts }),
     },
   );
 }

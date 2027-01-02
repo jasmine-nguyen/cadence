@@ -11,10 +11,12 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from tests.support.core_rows import freeze_plan_read, new_id, plan_row, planned_dates, seed_user_with_plan, user_row
-from tests.support.core_rows import watch_walk_row, workout_row
+from tests.support.core_rows import strength_push_rows, strength_workout_row, watch_walk_row, workout_row
 from tests.support.account_logins import SECRET_WITH_OLD_LOGINS, STORED_COROS, STORED_LOGIN_KEYS, store_logins_from
 from tests.support.fake_coros_api import FakeCorosCalendar, easy_run_steps, melbourne_day, melbourne_today, unreadable_secret
 from tests.support.fake_coros_api import MELBOURNE
+
+from tests.support.strength_replies import FULL_LEGS, LIGHT_LEGS
 
 CREDS = SECRET_WITH_OLD_LOGINS
 
@@ -457,6 +459,142 @@ def test_resume_moves_every_run_even_onto_a_day_she_skipped(backend_db):
         ("2026-12-02", "replaced"), ("2026-12-04", "replaced"), ("2026-12-09", "planned"), ("2026-12-11", "planned"),
         ("2026-12-11", "skipped"),
     ]
+
+
+# Paused Tue 1 Dec, back Tue 8: Wed 2's long run moves to Wed 9, beside Thursday 10's light leg day (strength days
+# stay), and Fri 4's easy run to Fri 11, beside Saturday 12's light leg day, which is fine. Thursday's becomes upper
+# body and core with a copy of the plan's upper workout; with none it's taken off; once sent to the GM2 it stays, and then
+# Saturday's is that week's second leg day beside a run, so it changes instead. No coach.
+KEPT_LIGHT = ("planned", "legs", LIGHT_LEGS)
+UPPER_COPY = ("planned", "upper_core", "upper saved")
+
+
+@pytest.mark.parametrize("upper_saved, sent, days, line", [
+    (True, False, (UPPER_COPY, KEPT_LIGHT), "made upper body and core: 2026-12-10"),
+    (False, False, (("replaced", "legs", LIGHT_LEGS), KEPT_LIGHT), "taken off: 2026-12-10"),
+    (True, True, (KEPT_LIGHT, UPPER_COPY),
+     "made upper body and core: 2026-12-12; already sent to the GM2, left as they are: 2026-12-10"),
+], ids=["made_upper_core", "taken_off_without_an_upper_workout", "already_sent_stays"])
+def test_resume_changes_an_unsent_leg_day_a_moved_hard_or_long_run_now_sits_beside(
+        backend_db, upper_saved, sent, days, line):
+    database = backend_db[0]
+    from backend.plan_pause import resume_plan
+
+    user_id, plan_id = _seed(database, dict(day="2026-12-02", session_type="long_easy_run", workout_id="long"),
+                             dict(day="2026-12-04", session_type="easy_run", workout_id="easy"),
+                             status="paused", paused_on="2026-12-01")
+    rows = [strength_workout_row(user_id, plan_id, day=day, steps_json=LIGHT_LEGS, strength_id=day)
+            for day in ("2026-12-10", "2026-12-12")]
+    if upper_saved:
+        rows.append(strength_workout_row(user_id, plan_id, day="2026-11-30", focus="upper_core", title="Upper body",
+                                         steps_json="upper saved", status="completed"))
+    if sent:
+        rows += strength_push_rows(user_id, "2026-12-10", "2026-12-10")
+    database.batch(rows)
+    database.execute("UPDATE workouts SET strength_progress_json = '{}' WHERE type = 'strength'")
+
+    resumed = resume_plan(database, user_id, date(2026, 12, 7), date(2026, 12, 8))
+
+    strength = {row["id"]: (row["status"], row["session_type"], row["steps_json"]) for row in database.execute(
+        "SELECT id, status, session_type, steps_json FROM workouts WHERE type = 'strength' AND id LIKE '2026-12-1%'")}
+    assert strength == dict(zip(("2026-12-10", "2026-12-12"), days))
+    # Why the old weights were set goes with the leg workout a copy replaced.
+    cleared = database.execute("SELECT session_type FROM workouts WHERE type = 'strength'"
+                               " AND strength_progress_json IS NULL")
+    assert [row["session_type"] for row in cleared] == ["upper_core"] * days.count(UPPER_COPY)
+    assert resumed.leg_days_line() == f"leg days next to a moved run: {line}"
+
+
+# [A1] Paused Tue 1 Dec, back Tue 8: Fri 4's easy run moves to Fri 11, beside Saturday 12's full-size leg day: an easy
+# run may sit only beside a light one, so it becomes upper body and core.
+def test_resume_makes_a_full_size_leg_day_a_moved_easy_run_now_sits_beside_upper_body_and_core(backend_db):
+    database = backend_db[0]
+    from backend.plan_pause import resume_plan
+
+    user_id, plan_id = _seed(database, dict(day="2026-12-04", session_type="easy_run", workout_id="easy"),
+                             status="paused", paused_on="2026-12-01")
+    database.batch([
+        strength_workout_row(user_id, plan_id, day="2026-12-12", strength_id="leg",
+                             steps_json=FULL_LEGS),
+        strength_workout_row(user_id, plan_id, day="2026-11-30", focus="upper_core", title="Upper body",
+                             steps_json="upper saved", status="completed"),
+    ])
+
+    resume_plan(database, user_id, date(2026, 12, 7), date(2026, 12, 8))
+
+    [row] = database.execute("SELECT status, session_type, steps_json FROM workouts WHERE id = 'leg'")
+    assert (row["status"], row["session_type"], row["steps_json"]) == UPPER_COPY
+
+
+def test_resume_leaves_a_leg_day_alone_when_no_moved_run_comes_next_to_it(backend_db):
+    # A full-size leg day Fri 18 Dec with a run she added on Sat 19 beside it: it already broke the rule before the
+    # pause, and the run the resume moves (Wed 2 to Wed 9) lands nowhere near it.
+    database = backend_db[0]
+    from backend.plan_pause import resume_plan
+
+    user_id, plan_id = _seed(database, dict(day="2026-12-02", session_type="long_easy_run", workout_id="long"),
+                             status="paused", paused_on="2026-12-01")
+    database.batch([
+        strength_workout_row(user_id, plan_id, day="2026-12-18", strength_id="fri",
+                             steps_json=FULL_LEGS),
+        workout_row(user_id, None, day="2026-12-19", title="Added run", session_type="easy_run"),
+    ])
+
+    resumed = resume_plan(database, user_id, date(2026, 12, 7), date(2026, 12, 8))
+
+    [fri] = database.execute("SELECT status, session_type FROM workouts WHERE id = 'fri'")
+    assert (fri["status"], fri["session_type"], resumed.leg_days_line()) == ("planned", "legs", None)
+
+
+def test_resume_still_takes_off_a_leg_day_that_already_had_a_run_beside_it_when_a_moved_long_run_lands_on_its_other_side(
+    backend_db,
+):
+    # [A2] A full-size leg day Fri 18 Dec with a run she added on Sat 19 (allowed before added runs were checked). The
+    # resume moves Thu 10's long run a week to Thu 17: a long run beside a leg day is new trouble the resume caused,
+    # so the leg day can't stay just because it already broke the rule on its other side.
+    database = backend_db[0]
+    from backend.plan_pause import resume_plan
+
+    user_id, plan_id = _seed(database, dict(day="2026-12-10", session_type="long_easy_run", workout_id="long"),
+                             status="paused", paused_on="2026-12-01")
+    database.batch([
+        strength_workout_row(user_id, plan_id, day="2026-12-18", strength_id="fri",
+                             steps_json=FULL_LEGS),
+        workout_row(user_id, None, day="2026-12-19", title="Added run", session_type="easy_run"),
+    ])
+
+    resumed = resume_plan(database, user_id, date(2026, 12, 7), date(2026, 12, 8))
+
+    assert database.execute("SELECT scheduled_date FROM workouts WHERE session_type = 'long_easy_run'"
+                            " AND status = 'planned'") == [{"scheduled_date": "2026-12-17"}]
+    [fri] = database.execute("SELECT status FROM workouts WHERE id = 'fri'")
+    assert (fri["status"], resumed.legs_removed) == ("replaced", ("2026-12-18",))
+
+
+def test_resume_changes_the_unsent_leg_day_when_a_moved_run_makes_a_sent_one_the_weeks_second_beside_a_run(backend_db):
+    # [A4] Paused Tue 1 Dec, back Tue 8: Wed 2's easy run moves to Wed 9, beside Thursday 10's light leg day (unsent).
+    # Saturday 12's light leg day, already sent to the GM2, has her added easy run on Fri 11 beside it. The week now
+    # has two leg days beside a run (at most one): the sent one stays, so the unsent Thursday must change.
+    database = backend_db[0]
+    from backend.plan_pause import resume_plan
+
+    user_id, plan_id = _seed(database, dict(day="2026-12-02", session_type="easy_run", workout_id="easy"),
+                             status="paused", paused_on="2026-12-01")
+    database.batch([
+        *(strength_workout_row(user_id, plan_id, day=day, steps_json=LIGHT_LEGS, strength_id=day)
+          for day in ("2026-12-10", "2026-12-12")),
+        strength_workout_row(user_id, plan_id, day="2026-11-30", focus="upper_core", title="Upper body",
+                             steps_json="upper saved", status="completed"),
+        workout_row(user_id, None, day="2026-12-11", title="Added run", session_type="easy_run"),
+        *strength_push_rows(user_id, "2026-12-12", "2026-12-12"),
+    ])
+
+    resume_plan(database, user_id, date(2026, 12, 7), date(2026, 12, 8))
+
+    legs_beside_a_run = database.execute(
+        "SELECT id FROM workouts WHERE type = 'strength' AND status = 'planned' AND session_type = 'legs'"
+        " AND id IN ('2026-12-10', '2026-12-12')")
+    assert legs_beside_a_run == [{"id": "2026-12-12"}]
 
 
 def test_the_earliest_change_day_is_the_resume_day_but_never_before_tomorrow_in_her_own_time_zone():

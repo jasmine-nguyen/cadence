@@ -10,6 +10,7 @@ from datetime import date, datetime, timedelta
 
 from backend.check_in import check_in_state
 from backend.db import Database
+from backend.ease_explanations import run_why
 from backend.ease_offer import ease_offer_due
 from backend.planned_workouts import (
     DONE_STATUS,
@@ -30,7 +31,7 @@ from backend.planned_workouts import (
 from backend.plan_overview import day_dot, last_day_of_weeks, plan_week_and_count, week_run_counts
 from backend.post_run_message import post_run_message
 from backend.strength_days import read_strength_days, strength_reply
-from backend.workout_feedback import next_planned_workout
+from backend.workout_feedback import next_planned_workout, rating_reply
 
 
 def _minutes(value: float | None) -> int | None:
@@ -58,7 +59,7 @@ def _workout(rows: list[dict], ad_hoc_rows: list[dict], steps: dict) -> dict | N
         "date": row["scheduled_date"],
         "minutes": _minutes(planned_minutes(row, steps[row["id"]])),
         "distanceKm": row["planned_distance_km"],
-        "why": row["why_today"] or row["adjustment_reason"],
+        "why": run_why(row) or row["adjustment_reason"],
         "status": reply_status(row["status"]),
         "blocks": display_blocks(steps[row["id"]]) if row["status"] == PLANNED_STATUS else [],
         "easySession": row["session_type"] in EASY_SESSION_TYPES,
@@ -160,14 +161,10 @@ def build_today(database: Database, user_id: str, today: date, now: datetime, un
         row = next(row for row in today_rows if row["id"] == workout["id"])
         reply["result"] = _result(row)
         # The rating only: the note may hold health details.
-        rated = database.execute(
-            "SELECT felt FROM feedback WHERE workout_id = ? AND user_id = ?", (row["id"], user_id))
-        felt = rated[0]["felt"] if rated else None
-        if felt:
-            reply["result"]["felt"] = felt  # the app stops asking how it felt
+        reply["result"].update(rating_reply(row["effort_rating"]))  # once rated, the app stops asking how it felt
         if not workout.get("adHoc"):  # an added run has no plan minutes to compare: the app's neutral line covers it
             reply["result"]["coachMessage"] = post_run_message(
-                row, felt, next_planned_workout(database, user_id, today), units, today)
+                row, row["effort_rating"], next_planned_workout(database, user_id, today), units, today)
     if paused:
         reply["paused"] = _paused(database, user_id, plan, today)
     else:

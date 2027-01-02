@@ -174,10 +174,15 @@ def read_day_comparison_workouts(database: Database, user_id: str, day: str) -> 
     return database.execute(_DAY_COMPARISON_SQL, (user_id, day, day))
 
 
+def held_workouts_statement(user_id: str, first_day: str, last_day: str) -> tuple[str, tuple]:
+    """`read_held_workouts` as a statement, to read with others in one trip (`database.read_many`)."""
+    return _LIVE_HELD_SQL, (user_id, first_day, last_day)
+
+
 def read_held_workouts(database: Database, user_id: str, first_day: str, last_day: str) -> list[dict]:
     """The user's live workouts from first_day to last_day still planned or done (not missed), by date,
     including the done one-offs saved for unplanned runs."""
-    return database.execute(_LIVE_HELD_SQL, (user_id, first_day, last_day))
+    return database.execute(*held_workouts_statement(user_id, first_day, last_day))
 
 
 TOO_BUSY_SKIP_REASON = "too-busy"  # the one skip the nightly check makes up like a miss (`missed_run_moves`)
@@ -200,13 +205,14 @@ def read_skipped_workouts(database: Database, user_id: str, first_day: str, last
 # change's adjustment. Each helper returns one (sql, params) for `database.batch`; replace old rows before
 # inserting new ones, or the one-live-workout-per-day index refuses a new row on a still-planned day.
 
-# What a copy of a workout keeps: everything but its date, status, results and COROS name.
+# What a copy of a workout keeps: everything but its date, status, results, COROS name and `ease_reasons` (only the
+# save that eases or holds a run passes those on: a run moved or copied by the coach loses them).
 COPY_COLUMNS = ("type", "title", "steps_json", "planned_duration_seconds", "planned_distance_km", "session_type",
-                "why_today")
+                "why_today", "strength_goal")
 _INSERT_INTO = (
-    "INSERT INTO workouts (id, user_id, plan_id, adjustment_id, scheduled_date, {columns}, status, created_at)"
+    "INSERT INTO workouts (id, user_id, plan_id, adjustment_id, scheduled_date, {columns}, ease_reasons, status, created_at)"
 ).format(columns=", ".join(COPY_COLUMNS))
-_INSERT_VALUES = "?, ?, ?, ?, ?, {marks}, 'planned', ?".format(marks=", ".join("?" * len(COPY_COLUMNS)))
+_INSERT_VALUES = "?, ?, ?, ?, ?, {marks}, ?, 'planned', ?".format(marks=", ".join("?" * len(COPY_COLUMNS)))
 _INSERT_SQL = f"{_INSERT_INTO} VALUES ({_INSERT_VALUES})"
 # The same insert, run only while its adjustment row exists (see `replace_all_or_fail`).
 _GUARDED_INSERT_SQL = f"{_INSERT_INTO} SELECT {_INSERT_VALUES} WHERE EXISTS (SELECT 1 FROM adjustments WHERE id = ?)"
@@ -220,10 +226,11 @@ def read_workout_for_copy(database: Database, user_id: str, workout_id: str) -> 
 
 
 def copied_workout_insert(row: dict, user_id: str, plan_id: str, adjustment_id: str | None, day: str,
-                          why_today: str | None, now: str) -> tuple[str, tuple]:
-    """A new planned copy of `row` (its COPY_COLUMNS) on `day`, with `why_today` as its WHY TODAY line."""
+                          why_today: str | None, now: str, ease_reasons: str | None = None) -> tuple[str, tuple]:
+    """A new planned copy of `row` (its COPY_COLUMNS) on `day`, with `why_today` as its WHY TODAY line and an eased
+    run's `ease_reasons`."""
     values = tuple(why_today if column == "why_today" else row[column] for column in COPY_COLUMNS)
-    return _INSERT_SQL, (str(uuid.uuid4()), user_id, plan_id, adjustment_id, day, *values, now)
+    return _INSERT_SQL, (str(uuid.uuid4()), user_id, plan_id, adjustment_id, day, *values, ease_reasons, now)
 
 
 def planner_workout_insert(workout: dict, user_id: str, plan_id: str, adjustment_id: str | None,
@@ -233,7 +240,7 @@ def planner_workout_insert(workout: dict, user_id: str, plan_id: str, adjustment
     row = {"type": "run", "title": workout["title"],
            "steps_json": json.dumps(coros_steps(workout["blocks"], bands)),
            "planned_duration_seconds": block_seconds(workout["blocks"]),
-           "planned_distance_km": None, "session_type": workout["session_type"]}
+           "planned_distance_km": None, "session_type": workout["session_type"], "strength_goal": None}
     return copied_workout_insert(row, user_id, plan_id, adjustment_id, workout["date"], workout["why_today"], now)
 
 
@@ -242,18 +249,20 @@ def replace_workout_update(workout_id: str) -> tuple[str, tuple]:
     return "UPDATE workouts SET status = 'replaced' WHERE id = ? AND status = 'planned'", (workout_id,)
 
 
-def shift_planned_workouts_statements(database: Database, user_id: str, plan_id: str, from_date: str, days: int,
-                                      adjustment_id: str, now: str, keep_off_skipped_days: bool = False,
-                                      ) -> tuple[list[tuple[str, tuple]], list[str]]:
-    """Move every planned run of the plan from `from_date` (ISO) on `days` later: (statements for `database.batch`,
-    the new dates in order). Old rows are replaced first, then copies carrying `adjustment_id` keep their WHY TODAY.
-    With `keep_off_skipped_days` (check-ins), a run that would land on a day she skipped is dropped, not moved:
-    that day stays free. Resume leaves it off and moves every run."""
-    rows = database.execute(
-        f"SELECT id, scheduled_date, status, {', '.join(COPY_COLUMNS)} FROM {RUNS_TABLE}"
-        " WHERE plan_id = ? AND status IN ('planned', 'skipped') AND scheduled_date >= ? ORDER BY scheduled_date",
-        (plan_id, from_date),
-    )
+def shift_rows_statement(plan_id: str, from_date: str) -> tuple[str, tuple]:
+    """The read `shift_planned_workouts_statements` needs: the plan's planned and skipped runs from `from_date` (ISO)."""
+    return (f"SELECT id, scheduled_date, status, {', '.join(COPY_COLUMNS)} FROM {RUNS_TABLE}"
+            " WHERE plan_id = ? AND status IN ('planned', 'skipped') AND scheduled_date >= ? ORDER BY scheduled_date",
+            (plan_id, from_date))
+
+
+def shift_planned_workouts_statements(rows: list[dict], user_id: str, plan_id: str, days: int, adjustment_id: str,
+                                      now: str, keep_off_skipped_days: bool = False,
+                                      ) -> tuple[list[tuple[str, tuple]], dict[str, str]]:
+    """Move every planned run of `rows` (`shift_rows_statement`'s) `days` later: (statements for `database.batch`, each
+    moved run's id → its new ISO day, in date order). Old rows are replaced first, then copies carrying `adjustment_id`
+    keep their WHY TODAY. With `keep_off_skipped_days` (check-ins), a run that would land on a day she skipped is
+    dropped, not moved: that day stays free. Resume leaves it off and moves every run."""
     skipped = {row["scheduled_date"] for row in rows if row["status"] == "skipped" and keep_off_skipped_days}
     planned = [row for row in rows if row["status"] == "planned"]
     moved = [(row, (date.fromisoformat(row["scheduled_date"]) + timedelta(days=days)).isoformat()) for row in planned]
@@ -262,7 +271,7 @@ def shift_planned_workouts_statements(database: Database, user_id: str, plan_id:
     kept = [(row, day) for row, day in moved if day not in skipped]
     statements += [copied_workout_insert(row, user_id, plan_id, adjustment_id, day, row["why_today"], now)
                    for row, day in kept]
-    return statements, [day for _, day in kept]
+    return statements, {row["id"]: day for row, day in kept}
 
 
 def move_goal_date_statement(plan_id: str, weeks: int, new_target: str) -> tuple[str, tuple]:
@@ -364,8 +373,8 @@ _MOVED_COPY_SQL = (
 )
 _SCREEN_ROWS_SQL = (
     "SELECT w.id, w.scheduled_date, w.type, w.title, w.steps_json, w.planned_duration_seconds, w.planned_distance_km,"
-    " w.status, w.session_type, w.why_today, a.reason AS adjustment_reason, w.actual_duration_seconds, w.actual_distance_km"
-    "{moved_copy}"
+    " w.status, w.session_type, w.why_today, a.reason AS adjustment_reason, w.actual_duration_seconds, w.actual_distance_km,"
+    " w.effort_rating, w.ease_reasons, w.strength_goal{moved_copy}"
     " FROM {table} w LEFT JOIN adjustments a ON a.id = w.adjustment_id"
     " WHERE w.user_id = ? AND {owner} AND w.scheduled_date BETWEEN ? AND ? AND w.status IN ({statuses})"
     " ORDER BY w.scheduled_date, w.created_at, w.id"
@@ -584,9 +593,9 @@ def replace_all_or_fail(workout_ids: list[str], adjustment_id: str, user_id: str
 
 
 def guarded_copy_insert(row: dict, user_id: str, plan_id: str, adjustment_id: str, day: str,
-                        why_today: str | None, now: str) -> tuple[str, tuple]:
+                        why_today: str | None, now: str, ease_reasons: str | None = None) -> tuple[str, tuple]:
     """`copied_workout_insert`, inserted only while the adjustment `adjustment_id` exists."""
-    _, params = copied_workout_insert(row, user_id, plan_id, adjustment_id, day, why_today, now)
+    _, params = copied_workout_insert(row, user_id, plan_id, adjustment_id, day, why_today, now, ease_reasons)
     return _GUARDED_INSERT_SQL, (*params, adjustment_id)
 
 
@@ -633,14 +642,14 @@ def save_replaced_rows(database: Database, rows: list[dict], user_id: str, plan_
                        guards: tuple[tuple[str, tuple], ...] = ()) -> bool:
     """Replace each planned run in `rows` by its changed row (same id, same day, its own `why_today`) under one new
     adjustment, all or nothing (`replace_all_or_fail`, `save_app_change`): whether it saved. `guards` run first in
-    the batch (e.g. `nightly_not_adjusted_guard`)."""
+    the batch (e.g. `nightly_not_adjusted_guard`). A row's `ease_reasons` (an eased run's) is saved on its copy."""
     adjustment_id = str(uuid.uuid4())
     days = {row["id"]: row["scheduled_date"] for row in rows}
     statements = [
         *guards,
         *replace_all_or_fail(list(days), adjustment_id, user_id, plan_id, kind, reason, created_at, source=source),
         *[guarded_copy_insert(row, user_id, plan_id, adjustment_id, row["scheduled_date"], row["why_today"],
-                              created_at) for row in rows],
+                              created_at, row.get("ease_reasons")) for row in rows],
     ]
     return save_app_change(database, statements, adjustment_id, days)
 

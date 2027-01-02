@@ -24,6 +24,7 @@ One exception: a comment may name the card that will finish pending work, e.g. `
 - A test lives with the function it calls: a `generate_plan` test goes in `test_plan_generation.py` even when it checks the Claude request.
 - Fakes and sample data used by more than one file live in `tests/support/`.
 - Database tests take `backend_db` (the fake Turso, as in production). `both_backends_db` runs a test twice, so it's for the connection tests in `test_db.py` only: nothing past `backend/db.py` knows which back end it has.
+- Never write a real migration's number in a test: name it without the number through `tests/support/migrations.py` (made-up migrations in the runner's own tests keep theirs).
 - Extend an existing test before adding one. Add a parametrized case only when it would fail for a break no other case catches: one case on each side of a limit, not several.
 - Test names say what happens and when: `test_local_mode_returns_env_file_credentials_without_aws`.
 
@@ -32,7 +33,7 @@ One exception: a comment may name the card that will finish pending work, e.g. `
 `UPPER_SNAKE`, service first, so related keys sort together and anyone can tell which service a key is for:
 
 - **An outside service's credentials:** `<SERVICE>_<THING>`, e.g. `COROS_EMAIL`, `CLAUDE_API_KEY`, `TURSO_AUTH_TOKEN`, `SPEEDIANCE_REGION`.
-- **Cadence's own settings:** `CADENCE_<SERVICE>_<THING>`, e.g. `CADENCE_AWS_SECRET_ID` (which SSM parameter holds the credentials). `CADENCE_` marks it as ours. Leave bare `AWS_` names to AWS: its SDK reads them and Lambda reserves some.
+- **Cadence's own settings:** `CADENCE_<SERVICE>_<THING>`, e.g. `CADENCE_AWS_PARAMETER_KEYS` (which keys a Lambda reads from Parameter Store). `CADENCE_` marks it as ours. Leave bare `AWS_` names to AWS: its SDK reads them and Lambda reserves some.
 - Claude's key is `CLAUDE_API_KEY`. `ANTHROPIC_API_KEY` in the environment switches the build's agents to per-token billing.
 
 Every key is listed in `.env.example` with an empty value. The AWS secret uses the same key names.

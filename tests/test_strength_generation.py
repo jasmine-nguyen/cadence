@@ -17,11 +17,13 @@ from backend.menstrual_cycle import add_period_start
 from backend.plan_validation import check_strength_workout
 from backend.recovery_signals import save_daily_signals
 from backend.workout_planner import STRENGTH_WORKOUT_JSON_SCHEMA
-from backend.workout_planners import claude
 from tests.support.commands import command_exit_code
 from tests.support.core_rows import new_user
-from tests.support.fake_claude_client import FakeClient, sent_strength_request
-from tests.support.strength_replies import LIBRARY, OWNED, sample_strength_reply, strength_request
+from tests.support.fake_claude_client import FakeClient, sent_strength_request, use_claude_client
+from tests.support.strength_replies import (
+    LIBRARY, OWNED, sample_strength_reply, sample_upper_core_reply, strength_request,
+)
+from tests.support.strength_sets import save_session
 
 SECRET_USER_ID = "4242-secret-user-id"
 CREDS = {"CLAUDE_API_KEY": "sk-test", "SPEEDIANCE_EMAIL": "jas@example.com", "SPEEDIANCE_PASSWORD": "gm2-password"}
@@ -43,7 +45,7 @@ def _fake_speediance_cli(monkeypatch, tmp_path, exit_code=0):
 def _fake_coach(monkeypatch, database, replies):
     """A fake secret, `database` as the connection and a fake Claude giving `replies`. Returns the fake client."""
     client = FakeClient(texts=[json.dumps(reply) for reply in replies])
-    monkeypatch.setattr(claude, "make_client", lambda api_key: client)
+    use_claude_client(monkeypatch, client)
     monkeypatch.setattr(strength_generation, "get_secrets", lambda: dict(CREDS))
     monkeypatch.setattr(strength_generation, "connect", lambda secrets: database)
     return client
@@ -56,6 +58,9 @@ def test_command_prints_a_checked_leg_workout_eased_for_poor_recovery_and_passes
     now = datetime.now(timezone.utc)
     today = now.astimezone(ZoneInfo("Australia/Melbourne")).date()
     refresh_exercise_catalog(database, user_id, LIBRARY, OWNED, now)
+    # She has squatted 12 kg (a reading over the barbell's 40 kg cap is left out).
+    save_session(database, user_id, None, "2026-12-30", [(1, 0, 202, "Barbell Back Squat", 10, 10, 12, 120),
+                                                         (1, 1, 202, "Barbell Back Squat", 10, 10, 90, 900)])
     save_daily_signals(database, user_id, [{"date": (today - timedelta(days=back)).isoformat(), "rhr": 58,
                                             "load_ratio": 1.87} for back in range(-1, 7)], now)
     add_period_start(database, user_id, today - timedelta(days=1), now)
@@ -80,6 +85,7 @@ def test_command_prints_a_checked_leg_workout_eased_for_poor_recovery_and_passes
     assert sent["focus"] == "legs"
     assert "202 Barbell Back Squat" in sent["catalog"]
     assert sent["starting_weights_kg"]["barbell"] == 10 and sent["starting_weights_kg"]["bodyweight"] == 0
+    assert sent["exercise_ceilings_kg"] == {"202": 13}, "what she lifted plus one step"
     assert sent["recovery"]["poor"] is True
     assert sent["ease_off"] is True, "poor recovery (and period days 1-2) ease the session off"
     assert "exercises_by_id" not in sent, "code-only keys stay out of the prompt"
@@ -129,21 +135,23 @@ def test_command_refuses_before_asking_the_coach_when_no_shortlist_is_saved(back
     assert "python -m backend.exercise_catalog" in capsys.readouterr().err
 
 
-# [A1] Each trigger eases the session on its own; an ordinary day with calm recovery doesn't.
+# [A1] Each trigger eases the session on its own; an ordinary upper-body-and-core day with calm recovery doesn't. A
+# legs day is always light: it may sit beside an easy run.
 EASE_OFF_CASES = {
-    "ordinary_day": (False, 0.9, None, False),
-    "asked_for": (True, 0.9, None, True),
-    "poor_recovery_only": (False, 1.87, None, True),
-    "her_period_day_2": (False, 0.9, 1, True),
-    "her_period_due_in_2_days": (False, 0.9, 26, True),
-    "mid_cycle": (False, 0.9, 10, False),
+    "ordinary_day": ("upper_core", False, 0.9, None, False),
+    "asked_for": ("upper_core", True, 0.9, None, True),
+    "poor_recovery_only": ("upper_core", False, 1.87, None, True),
+    "her_period_day_2": ("upper_core", False, 0.9, 1, True),
+    "her_period_due_in_2_days": ("upper_core", False, 0.9, 26, True),
+    "mid_cycle": ("upper_core", False, 0.9, 10, False),
+    "an_ordinary_legs_day": ("legs", False, 0.9, None, True),
 }
 
 
-@pytest.mark.parametrize("asked, load_ratio, period_started_days_ago, eased", EASE_OFF_CASES.values(),
+@pytest.mark.parametrize("focus, asked, load_ratio, period_started_days_ago, eased", EASE_OFF_CASES.values(),
                          ids=EASE_OFF_CASES)
-def test_the_session_is_eased_when_asked_on_poor_recovery_or_in_her_cycles_easy_window(
-        backend_db, asked, load_ratio, period_started_days_ago, eased):
+def test_the_session_is_eased_when_asked_on_poor_recovery_in_her_cycles_easy_window_or_on_a_legs_day(
+        backend_db, focus, asked, load_ratio, period_started_days_ago, eased):
     database = backend_db[0]
     user_id = new_user(database)
     today, now = date(2026, 12, 4), datetime(2026, 12, 4, 9, tzinfo=timezone.utc)
@@ -152,11 +160,12 @@ def test_the_session_is_eased_when_asked_on_poor_recovery_or_in_her_cycles_easy_
     if period_started_days_ago is not None:
         add_period_start(database, user_id, today - timedelta(days=period_started_days_ago), now)
 
-    request = strength_generation.build_strength_request(database, user_id, "legs", today, ease_off=asked)
+    request = strength_generation.build_strength_request(database, user_id, focus, today, ease_off=asked)
 
     assert request["ease_off"] is eased
     # The checks hold her to it: three sets an exercise pass only on a day that isn't eased.
-    assert (check_strength_workout(sample_strength_reply(sets_per_exercise=3), request) == []) is not eased
+    three_sets = sample_strength_reply(sets_per_exercise=3) if focus == "legs" else sample_upper_core_reply()
+    assert (check_strength_workout(three_sets, request) == []) is not eased
 
 
 def test_command_prints_no_workout_and_exits_1_when_the_coach_fails_twice(backend_db, monkeypatch, capsys, tmp_path):
@@ -182,7 +191,7 @@ def test_command_prints_only_a_fixed_error_when_speediance_refuses_the_dry_run(
     # [A4]
     database = backend_db[0]
     refresh_exercise_catalog(database, new_user(database), LIBRARY, OWNED, datetime.now(timezone.utc))
-    _fake_coach(monkeypatch, database, [sample_strength_reply()])
+    _fake_coach(monkeypatch, database, [sample_strength_reply(sets_per_exercise=2)])  # a legs day is light
     _fake_speediance_cli(monkeypatch, tmp_path, exit_code=65)
 
     assert command_exit_code(strength_generation.main, ["--focus", "legs", "--speediance-dry-run"]) == 1

@@ -30,6 +30,7 @@ from backend.iso_dates import parse_iso_date
 from backend.plan_overview import build_plan_overview, read_coach_state
 from backend.plan_pause import PlanPauseError, earliest_change_day, nightly_check_done, pause_plan, resume_plan
 from backend.plan_validation import PROGRESSIONS, valid_run_cap
+from backend.strength_progress import read_exercise_history
 from backend.today_summary import build_today
 from backend.user_time_zone import local_today
 from backend.workout_detail import build_strength_detail, build_workout, mark_workout_done, skip_workout
@@ -250,6 +251,16 @@ def get_activity(database: Database, request: Request) -> Response:
     return Response(200, activity) if activity else Response(404, {"error": "not found"})
 
 
+def get_strength_exercise(database: Database, request: Request) -> Response:
+    """One exercise's history for its page, from her own saved GM2 sets only. An id that isn't a positive whole
+    number, or an exercise she has never done (another person's included), is 404, never echoed."""
+    raw = request.path_params["id"]
+    exercise_id = int(raw) if raw.isascii() and raw.isdigit() else 0
+    in_range = 0 < exercise_id < 2**63  # past SQLite's integer limit the database refuses it: never saved, so not found
+    history = read_exercise_history(database, request.user_id, exercise_id) if in_range else None
+    return Response(200, history) if history else Response(404, {"error": "not found"})
+
+
 def _user_today(database: Database, user_id: str) -> date:
     """Today in her time zone (Melbourne when unset or unknown)."""
     rows = database.execute("SELECT timezone FROM users WHERE id = ?", (user_id,))
@@ -365,8 +376,9 @@ def post_plan_pause(database: Database, request: Request) -> Response:
 def post_plan_resume(database: Database, request: Request) -> Response:
     """Resume the paused plan from tomorrow (the day after from 22:00 Melbourne).
 
-    Replies with `resumedFrom` (the first day back), `today` and `firstPlanDay` (the plan's first day); the app
-    reloads the plan itself.
+    Replies with `resumedFrom` (the first day back), `today` and `firstPlanDay` (the plan's first day), plus
+    `legDays` ({madeUpperCore, removed, alreadySent}: ISO dates) when a moved run changed a leg day; the app reloads
+    the plan itself.
     """
     user_id = request.user_id
     today = _user_today(database, user_id)
@@ -375,8 +387,13 @@ def post_plan_resume(database: Database, request: Request) -> Response:
         summary = resume_plan(database, user_id, today, first_day)
     except PlanPauseError:
         return Response(409, {"error": "can't resume"})
-    return Response(200, {"status": "active", "resumedFrom": summary.first_day, "today": today.isoformat(),
-                          "firstPlanDay": summary.plan_start})
+    reply = {"status": "active", "resumedFrom": summary.first_day, "today": today.isoformat(),
+             "firstPlanDay": summary.plan_start}
+    leg_days = {"madeUpperCore": list(summary.legs_to_upper_core), "removed": list(summary.legs_removed),
+                "alreadySent": list(summary.legs_sent_kept)}
+    if any(leg_days.values()):  # only when a moved run changed one, so the app's message can name them
+        reply["legDays"] = leg_days
+    return Response(200, reply)
 
 
 def _start_worker(database: Database, start: Callable[[str], None], table: str, job_id: str,
@@ -398,9 +415,9 @@ def post_plan_strength_days(database: Database, request: Request) -> Response:
     `strengthDaysPerWeek`, `strengthSessionMinutes` and `strengthChange` {added, removed, weeksShort, firstDay,
     lengthChanged, exercisesPending}.
 
-    New days copy the plan's workout of their kind at its length; a kind the plan has none for, and upcoming unsent
-    days written for another length, get their exercises from the plan-build Lambda (`exercisesPending`; until then a
-    day keeps its old workout); if it can't start, `--strength-only` writes them. Refused with 409 and a `code`
+    New days copy the plan's workout of their kind at its length and goal; a kind the plan has none for, and upcoming
+    unsent days written for another length or goal, get their exercises from the plan-build Lambda (`exercisesPending`;
+    until then a day keeps its old workout); if it can't start, `--strength-only` writes them. Refused with 409 and a `code`
     (nothing saved; `gym_not_connected`: strength days without a Speediance login); errors never echo the input.
     """
     body = request.body
@@ -418,18 +435,52 @@ def post_plan_strength_days(database: Database, request: Request) -> Response:
             return Response(400, {"error": "bad strength days"})
         return Response(409, {"error": "can't change strength days", "code": error.code})
     plan_id, claim_id = change.pop("planId"), change.pop("claimId")
-    pending = change.pop("fillNeeded")
+    pending = change.pop("fillNeeded") and _start_strength_fill_or_release(database, request, plan_id, claim_id)
     minutes = change.pop("sessionMinutes")
-    if pending:
-        try:
-            request.start_strength_fill(plan_id)
-        except Exception as error:  # the type only: AWS text may hold the payload
-            print(f"strength fill: couldn't start ({type(error).__name__}); --strength-only fills the days",
-                  file=sys.stderr)
-            pending = False
-            coach_limits.release_claim(database, claim_id)  # the coach was never asked: her place goes back
     return Response(200, {"strengthDaysPerWeek": count, "strengthSessionMinutes": minutes,
                           "strengthChange": {**change, "exercisesPending": pending}})
+
+
+def _start_strength_fill_or_release(database: Database, request: Request, plan_id: str, claim_id: str) -> bool:
+    """Start the plan-build Lambda's strength fill for a change that needs it; whether it started. One that can't
+    start gives her claimed place back (`--strength-only` fills the days)."""
+    try:
+        request.start_strength_fill(plan_id)
+    except Exception as error:  # the type only: AWS text may hold the payload
+        print(f"strength fill: couldn't start ({type(error).__name__}); --strength-only fills the days",
+              file=sys.stderr)
+        coach_limits.release_claim(database, claim_id)  # the coach was never asked: her place goes back
+        return False
+    return True
+
+
+def post_plan_strength_goal(database: Database, request: Request) -> Response:
+    """Set her active plan's strength goal (`{"strengthGoal": "running"|"tone", "addLegDays"?: bool}`): her strength
+    days' dates and session length never change. `addLegDays` (`tone` only; older apps leave it out) also turns one
+    upper/core day a week into a light leg day where her runs leave room. Replies {strengthGoal, changed, firstDay,
+    legDays ({added, weeks}, or null when not asked), exercisesPending, exercisesNotStarted}: upcoming
+    unsent days copy a workout the plan has for the goal, else the plan-build Lambda rewrites them
+    (`exercisesPending`; until then a day keeps its old workout, but a new leg day has no exercises);
+    `exercisesNotStarted` when that job couldn't start (the same call with `addLegDays`, or `--strength-only`, tries
+    again). Refused with 409 and a `code` (nothing saved); errors
+    never echo the input."""
+    body = request.body if isinstance(request.body, dict) else {}
+    add_leg_days = body.get("addLegDays", False)
+    if not isinstance(add_leg_days, bool):
+        return Response(400, {"error": "bad strength goal"})
+    try:
+        change = strength_schedule.change_strength_goal(
+            database, request.user_id, body.get("strengthGoal"), datetime.now(timezone.utc),
+            limits_exempt=request.limits_exempt, add_leg_days=add_leg_days)
+    except strength_schedule.StrengthDaysError as error:
+        if error.code == "bad_goal":
+            return Response(400, {"error": "bad strength goal"})
+        return Response(409, {"error": "can't change strength goal", "code": error.code})
+    needed = change["fillNeeded"]
+    pending = needed and _start_strength_fill_or_release(database, request, change["planId"], change["claimId"])
+    return Response(200, {"strengthGoal": change["strengthGoal"], "changed": change["changed"],
+                          "firstDay": change["firstDay"], "legDays": change["legDays"], "exercisesPending": pending,
+                          "exercisesNotStarted": needed and not pending})
 
 
 def _watch_update(now: datetime) -> str:
@@ -452,14 +503,20 @@ def post_plan_hold_week(database: Database, request: Request) -> Response:
 
 
 def post_workout_feedback(database: Database, request: Request) -> Response:
-    """Save how her done run felt: {"felt": "easy"|"just_right"|"hard", "note"?: text, "hurts"?: bool}. Saving again overwrites;
-    without `hurts` (older apps) what she said before stays. The nightly check eases the days after a `hurts`.
+    """Save how her done run felt on the watch's five-step scale: {"effortRating": "very_light"|"light"|"moderate"|
+    "hard"|"max_effort", "note"?: text, "hurts"?: bool}. Older apps send {"felt": "easy"|"just_right"|"hard"} instead
+    (Light, Moderate, Hard; a saved rating with that nearest old one, e.g. Max Effort for "hard", is kept). Saving
+    again overwrites; without `hurts` (older apps) what she said before stays. The nightly check eases the days after
+    a `hurts`.
 
-    The reply carries her next planned run (`nextUp`, null when none). Errors never echo the note.
+    The reply carries the saved `effortRating`, its nearest old rating (`felt`, for older apps) and her next planned
+    run (`nextUp`, null when none). Errors never echo the body.
     """
     body = request.body
-    if not isinstance(body, dict) or body.get("felt") not in workout_feedback.FELT_VALUES:
+    rating = workout_feedback.rating_from_request(body) if isinstance(body, dict) else None
+    if rating is None:
         return Response(400, {"error": "bad request body"})
+    effort_rating, from_old_app = rating
     note = body.get("note")
     if note is not None and not isinstance(note, str):
         return Response(400, {"error": "bad request body"})
@@ -469,15 +526,16 @@ def post_workout_feedback(database: Database, request: Request) -> Response:
     hurts = body.get("hurts")
     if hurts is not None and not isinstance(hurts, bool):
         return Response(400, {"error": "bad request body"})
-    result = workout_feedback.save_feedback(database, request.user_id, request.path_params["id"], body["felt"], note,
-                                            datetime.now(timezone.utc), hurts)
+    result, saved_rating = workout_feedback.save_feedback(
+        database, request.user_id, request.path_params["id"], effort_rating, note, datetime.now(timezone.utc), hurts,
+        from_old_app=from_old_app)
     if result == "not_found":
         return Response(404, {"error": "not found"})
     if result == "not_done":
         return Response(409, {"error": "workout not done"})
     next_up = workout_feedback.next_planned_workout(
         database, request.user_id, _user_today(database, request.user_id))
-    return Response(200, {"felt": body["felt"], "note": note, "nextUp": next_up})
+    return Response(200, {**workout_feedback.rating_reply(saved_rating), "note": note, "nextUp": next_up})
 
 
 def post_workout_reschedule(database: Database, request: Request) -> Response:
@@ -720,6 +778,17 @@ PERIOD_START_MAX_DAYS_BACK = 365
 _BAD_PERIOD_START = Response(400, {"error": "bad request body"})  # fixed text: never echo a date
 _PERIOD_START_REFUSALS = {"not_found": Response(404, {"error": "not found"}),
                           "duplicate": Response(409, {"error": "already logged"})}
+_HEALTH_CONNECTED = Response(409, {"error": "health connected"})
+_HEALTH_NOT_CONNECTED = Response(409, {"error": "health not connected"})
+_PERIOD_SOURCES = ("app", "health")
+
+
+def _period_day_in_range(text: Any, today: date) -> date | None:
+    """`text` as a period start day, a year back at most and never after her today, or None when refused."""
+    day = parse_iso_date(text) if isinstance(text, str) else None
+    if day is None or not today - timedelta(days=PERIOD_START_MAX_DAYS_BACK) <= day <= today:
+        return None
+    return day
 
 
 def _period_start_day(database: Database, request: Request, today_by_default: bool) -> date | None:
@@ -731,20 +800,26 @@ def _period_start_day(database: Database, request: Request, today_by_default: bo
     today = _user_today(database, request.user_id)
     if "date" not in body and today_by_default:
         return today
-    text = body.get("date")
-    day = parse_iso_date(text) if isinstance(text, str) else None
-    if day is None or not today - timedelta(days=PERIOD_START_MAX_DAYS_BACK) <= day <= today:
-        return None
-    return day
+    return _period_day_in_range(body.get("date"), today)
+
+
+def _health_connected(database: Database, request: Request) -> bool:
+    return menstrual_cycle.read_period_source(database, request.user_id) == "health"
 
 
 def get_period_starts(database: Database, request: Request) -> Response:
-    """Her latest period starts: {starts: [{id, date}]}, newest first."""
-    return Response(200, {"starts": menstrual_cycle.read_period_starts(database, request.user_id)})
+    """Her latest period starts, newest first, and where they come from now: {starts: [{id, date}], source:
+    app|health}."""
+    user_id = request.user_id
+    return Response(200, {"starts": menstrual_cycle.read_period_starts(database, user_id),
+                          "source": menstrual_cycle.read_period_source(database, user_id)})
 
 
 def post_period_start(database: Database, request: Request) -> Response:
-    """Log a period start (`{"date"?}`, her today by default) and reply 204. 409 when already logged."""
+    """Log a period start (`{"date"?}`, her today by default) and reply 204. 409 when already logged, or while
+    Apple Health is connected."""
+    if _health_connected(database, request):
+        return _HEALTH_CONNECTED
     day = _period_start_day(database, request, today_by_default=True)
     if day is None:
         return _BAD_PERIOD_START
@@ -754,7 +829,9 @@ def post_period_start(database: Database, request: Request) -> Response:
 
 def put_period_start(database: Database, request: Request) -> Response:
     """Fix a start's date (`{"date"}`), keeping its id, and reply 204. 404 for another user's or an unknown id,
-    409 when the day is already logged."""
+    409 when the day is already logged or while Apple Health is connected."""
+    if _health_connected(database, request):
+        return _HEALTH_CONNECTED
     day = _period_start_day(database, request, today_by_default=False)
     if day is None:
         return _BAD_PERIOD_START
@@ -763,9 +840,40 @@ def put_period_start(database: Database, request: Request) -> Response:
 
 
 def delete_period_start(database: Database, request: Request) -> Response:
-    """Delete one of her starts (204). 404 for another user's or an unknown id."""
+    """Delete one of her starts (204). 404 for another user's or an unknown id, 409 while Apple Health is
+    connected."""
+    if _health_connected(database, request):
+        return _HEALTH_CONNECTED
     result = menstrual_cycle.delete_period_start(database, request.user_id, request.path_params["id"])
     return _PERIOD_START_REFUSALS.get(result, Response(204))
+
+
+def put_period_source(database: Database, request: Request) -> Response:
+    """Connect (`{"source": "health"}`) or disconnect (`"app"`) Apple Health for all her phones; reply 204.
+    Saved starts stay either way."""
+    source = request.body.get("source") if isinstance(request.body, dict) else None
+    if source not in _PERIOD_SOURCES:
+        return _BAD_PERIOD_START
+    menstrual_cycle.set_period_source(database, request.user_id, source)
+    return Response(204)
+
+
+def put_health_period_starts(database: Database, request: Request) -> Response:
+    """Apple Health's period starts of the last year (`{"dates": [...]}`), saved by
+    `menstrual_cycle.sync_health_starts`'s rules; reply 204. Any bad date is a 400 with nothing saved; 409 when
+    Health isn't connected (a stale phone after a disconnect)."""
+    if not _health_connected(database, request):
+        return _HEALTH_NOT_CONNECTED
+    texts = request.body.get("dates") if isinstance(request.body, dict) else None
+    if not isinstance(texts, list) or len(texts) > menstrual_cycle.HEALTH_SYNC_MAX_STARTS:
+        return _BAD_PERIOD_START
+    today = _user_today(database, request.user_id)
+    days = [_period_day_in_range(text, today) for text in texts]
+    if None in days:
+        return _BAD_PERIOD_START
+    window_start = today - timedelta(days=PERIOD_START_MAX_DAYS_BACK)
+    menstrual_cycle.sync_health_starts(database, request.user_id, days, window_start, datetime.now(timezone.utc))
+    return Response(204)
 
 
 _BAD_SHOE = Response(400, {"error": "bad shoe"})  # fixed text: never echo her shoe's name
@@ -875,6 +983,7 @@ ROUTES: dict[str, Handler] = {
     "GET /activities/{id}": get_activity,
     "GET /today": get_today,
     "GET /insights": get_insights,
+    "GET /strength/exercises/{id}": get_strength_exercise,
     "POST /workouts": post_workout,
     "GET /workouts/{id}": get_workout,
     "GET /weather/{date}": get_weather,
@@ -884,6 +993,7 @@ ROUTES: dict[str, Handler] = {
     "POST /plan/pause": post_plan_pause,
     "POST /plan/resume": post_plan_resume,
     "POST /plan/strength-days": post_plan_strength_days,
+    "POST /plan/strength-goal": post_plan_strength_goal,
     "POST /plan/pace": post_plan_pace,
     "GET /plan/pace": get_plan_pace,
     "POST /plan/pace/estimate": post_plan_pace_estimate,
@@ -899,6 +1009,8 @@ ROUTES: dict[str, Handler] = {
     "POST /today/ease-offer/dismiss": post_today_ease_offer_dismiss,
     "GET /period-starts": get_period_starts,
     "POST /period-starts": post_period_start,
+    "PUT /period-starts/source": put_period_source,  # before {id}: the first matching route wins
+    "PUT /period-starts/health": put_health_period_starts,
     "PUT /period-starts/{id}": put_period_start,
     "DELETE /period-starts/{id}": delete_period_start,
     "GET /shoes/current": get_current_shoe,

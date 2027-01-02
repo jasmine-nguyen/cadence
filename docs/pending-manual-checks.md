@@ -130,7 +130,7 @@ These run in AWS, not against the database, so they don't need a saved plan. Run
 4. [ ] **A good run logs a clean summary.** Run `AWS_MAX_ATTEMPTS=1 aws lambda invoke --region ap-southeast-2 --cli-read-timeout 0 --function-name cadence-nightly --cli-binary-format raw-in-base64-out --payload '{"practice_run": true, "user_id": "<her user id>"}' /tmp/out.json && cat /tmp/out.json` (a practice night: any time, writes nothing; the flags stop the CLI starting a second one), then `aws logs tail /aws/lambda/cadence-nightly --region ap-southeast-2 --since 10m`. Not a real night (`{"user_id": …}` alone): during the day it saves today's run as missed if it isn't done yet and can make a paid coach call that stops the 22:00 night asking the coach.
    - The last line is `nightly practice run [xxxxxxxx]: ok · N full, N partial, N missed, N extra; planner …`.
    - No workout titles, minutes or passwords anywhere in the log.
-5. [ ] **A real failure emails you.** Not near 22:00 Melbourne, and only briefly: the other person's saves, builds and check-ins fail while the key is out. Break the run on purpose: copy `CADENCE_CREDS_KEY` somewhere safe, remove it from the secret, invoke the practice night as in check 4 (with `"user_id": "<her user id>"`; it fails with `run_nightly: logins key missing` like a real night would), then put it back exactly as it was (a new key makes every stored login unreadable). The COROS password in the secret no longer affects the night: logins come from `account_logins`.
+5. [ ] **A real failure emails you.** Not near 22:00 Melbourne, and only briefly: the other person's saves, builds and check-ins fail while the key is out. Break the run on purpose: copy the value of the `/cadence/prod/CADENCE_CREDS_KEY` parameter somewhere safe, delete that parameter, invoke the practice night as in check 4 (with `"user_id": "<her user id>"`; it fails with `run_nightly: secret key missing: CADENCE_CREDS_KEY` like a real night would), then put it back exactly as it was (a new key makes every stored login unreadable).
    - The log ends with `error: …` then `nightly practice run [xxxxxxxx]: failed` (`xxxxxxxx`: the first 8 characters of her user id).
    - One alarm email arrives.
 6. [ ] **The budget is set.** In Billing → Budgets, `cadence-monthly-cost` shows a US$5 monthly limit that emails you when actual spend goes over 100%.
@@ -184,7 +184,7 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 
 ## Daily reminder (CAD-18)
 
-Notifications are a native add-on: test on a new TestFlight build. Before building it, upload Apple's push key once with `eas credentials` (iOS → Push Notifications → set up a new key), so Expo can reach the phone. Add an Expo access token to `/cadence/prod` as `EXPO_ACCESS_TOKEN` too (Expo → Account settings → Access tokens): without it Expo refuses each push (`UNAUTHORIZED`).
+Notifications are a native add-on: test on a new TestFlight build. Before building it, upload Apple's push key once with `eas credentials` (iOS → Push Notifications → set up a new key), so Expo can reach the phone. Save an Expo access token as the `/cadence/prod/EXPO_ACCESS_TOKEN` parameter too (Expo → Account settings → Access tokens): without it Expo refuses each push (`UNAUTHORIZED`).
 
 1. [ ] **Turn it on.** Settings → Daily reminder on: iOS asks to allow notifications. Allow.
 2. [ ] **It arrives.** On a day with a planned run, at 6 PM (Melbourne) or within 15 minutes after: "Easy run · 30 min" (the run's name and minutes) with "Tap for why today". No WHY TODAY text or anything about your health in it.
@@ -197,7 +197,7 @@ Notifications are a native add-on: test on a new TestFlight build. Before buildi
 
 ## Speediance reads and dry-run push (CAD-28)
 
-On the Mac, from the main checkout, with the Turso keys and `CADENCE_CREDS_KEY` in its `.env` (or the commands prefixed with `CADENCE_AWS_SECRET_ID=/cadence/prod`, as in CAD-111's copy), with the pinned `speediance-cli` on PATH. No cost, and nothing reaches the machine. Put her Cognito user id (`sub`) in place of `<her user id>`: there's more than one user now.
+On the Mac, from the main checkout, with the Turso keys and `CADENCE_CREDS_KEY` in its `.env` (or the commands prefixed with `CADENCE_AWS_PARAMETER_PREFIX=/cadence/prod/ CADENCE_AWS_PARAMETER_KEYS=TURSO_DATABASE_URL,TURSO_AUTH_TOKEN,CADENCE_CREDS_KEY`), with the pinned `speediance-cli` on PATH. No cost, and nothing reaches the machine. Put her Cognito user id (`sub`) in place of `<her user id>`: there's more than one user now.
 
 1. [ ] **Catalogue and workouts.** `.venv/bin/python -c "from backend import account_logins, db, secrets, speediance_client as s; c=secrets.get_secrets(); d=db.connect(c); k=account_logins.user_credentials(d, c, '<her user id>'); print(len(s.get_library(k))); print(len(s.get_workouts(k, 7)))"` prints about 914, then the number of strength sessions in the last 7 days. No `library.json` appears in the checkout.
 2. [ ] **Dry-run push.** `.venv/bin/python -c "from backend import account_logins, db, secrets, speediance_client as s; c=secrets.get_secrets(); d=db.connect(c); k=account_logins.user_credentials(d, c, '<her user id>'); p={'name':'Cadence · Test','exercises':[{'id':<an id from the catalogue>,'title':'Test','sets':[{'reps':10,'weight':5,'mode':1,'rest':60}]}]}; print(sorted(s.push_plan(k, p, dry_run=True)))"` prints only the payload's keys, and no workout shows up in the Speediance app.
@@ -222,11 +222,24 @@ On the Mac, from the main checkout, with the pinned `speediance-cli` on PATH and
 2. [ ] **Review what was left out.** Each `no equipment word` line (and any other tab) is something you might be able to do: add its equipment word to `NAME_WORD_ACCESSORY`, or a misleading exercise's id to `EXCLUDED_IDS`, in `backend/exercise_catalog.py`, and run the dry run again until the list looks right.
 3. [ ] **Save it.** Run it without `--dry-run` (keep `--user-id <her user id>`): it prints `database: turso` and `saved <n> exercises`.
 
+## Speediance's own equipment data
+
+On the Mac, with the pinned `speediance-cli` on PATH. Read-only and free: about 20 reads, nothing saved.
+
+1. [ ] **Run it.** `.venv/bin/python -m backend.speediance_accessories --user-id <her user id>`. It prints accessory names, counts and exercise names only, so the output is safe to paste.
+2. [ ] **Is it good enough to replace equipment words in names?** `all accessories` has flat bench, incline bench, belt and ankle straps apart; nearly every `Training` exercise has equipment listed; the `Incline` ones name the incline bench and the flat presses don't.
+
+## Hourly results check
+
+1. [ ] **Same evening.** After release, do a run from its Cadence entry before 21:00 and open the COROS app. Within about an hour Today shows it done, and `aws logs tail /aws/lambda/cadence-nightly --region ap-southeast-2 --since 2h` shows `results check: saved 1 done today`.
+2. [ ] **The night agrees.** That 22:00 log counts the run `full` or `partial`, and it isn't saved twice.
+3. [ ] **COROS sign-ins.** After a few days, no `results check [xxxxxxxx]: failed` lines suggest COROS is refusing the extra sign-ins, and the COROS phone app stays logged in.
+
 ## Known gaps (not bugs, so don't fail a check on these)
 
 - If a run is saved as a one-off and is linked to its calendar entry only later the same day, the planned workout stays missed. The one-off keeps the run.
 - A night the job never starts (e.g. the schedule is switched off) sends no email. Only a failed run does.
-- A run finished after the 22:00 check stays `missed`. Only today is checked, so it changes to done only if the check is run again for that day.
+- A run that reaches COROS after the 22:00 check shows `missed` until the next results check (hourly from 06:00), which saves it as done (yesterday's runs only, started from their Cadence entry).
 
 ## Strength coach sample (CAD-30)
 
@@ -242,7 +255,7 @@ Each command is one paid Claude call (two on a retry). Needs her shortlist saved
 2. [ ] **A plan with strength days** (paid: the plan call plus one strength call per focus). After the build, `SELECT scheduled_date, session_type, title, steps_json IS NOT NULL FROM workouts WHERE type = 'strength' AND user_id = '<her user id>'` lists each strength day with its focus, and every day has its workout.
 3. [ ] **Plan and Today.** Plan shows each strength day (dumbbell icon) with its exercise names; on a strength day Today shows the strength card with each exercise's sets instead of the rest note.
 4. [ ] **Skip a strength day.** On Today, Skip strength → pick a reason → Skip workout: the card goes and Plan shows the day skipped. A done strength day shows no Skip strength.
-5. [ ] **Runs stay off leg days.** On Plan, dragging a run onto a strength day isn't offered; dropping it the day before or after a leg day says "That would put leg strength next to a run".
+5. [ ] **Runs stay off leg days.** On Plan, dragging a run onto a strength day isn't offered; dropping a long or hard run the day before or after a leg day says "That would put leg strength next to a run" (an easy run may sit beside one light leg day a week).
 
 ## Tomorrow's strength workout on the GM2 (CAD-31)
 
@@ -255,6 +268,28 @@ Needs a plan with a strength day tomorrow whose exercises are saved, and her Spe
 5. [ ] **Done from the machine.** Do a sent `Cadence · <date> · <focus>` workout on the GM2 without tapping Mark done; that night prints `strength: 1 marked done from the machine` and Plan shows the day done (confirms the session keeps the name we sent). If it prints 0, check the session's name in the Speediance app.
 6. [ ] **Strength page.** View full workout on Today's strength card, and a tap on a strength day in Plan, open its page: sets,
    weight and rest match the GM2. Mark done there turns it to Done; Skip goes back.
+
+## Strength results (CAD-180)
+
+On the Mac, after a sent `Cadence · <date> · <focus>` session done on the GM2 in the last few days, with her Speediance login stored. Read-only and free.
+
+1. [x] **Check how a session reads.** Done on her 31 Dec 2026 session. `PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.strength_results --check --date <that day> --user-id <her user id>`. It prints field names and counts only, so the output is safe to paste.
+2. [x] **The unit.** kg (31 Dec 2026 session): first sets left at the planned weight read exactly as planned. `read weight against sent` said mostly `other`, as she raised the weight on most sets: that isn't a unit problem.
+3. [ ] **Per hand or total.** The weight is per hand (same session: `weights`, `leftWeights` and `rightWeights` were equal). Still to check: does a session's total kg lifted count both hands? Compare it with the Speediance app and note it in `backend/README.md`.
+4. [x] **The ids.** `ids matching a sent one` equals `exercises read`.
+5. [x] **The length field.** `list row fields` includes `duration_secs` (the session's length). If not, the length is left empty: rename the key in `strength_results.py`.
+6. [ ] **A skipped set and a stopped session.** Skip one set, and on another day stop a session early: `sets with fewer reps than the target` and `exercise N: sets sent …, read …` show how they read.
+7. [ ] **Fill in earlier sessions.** `.venv/bin/python -m backend.strength_results --backfill --dry-run --user-id <her user id>` prints `would read N strength session(s)`; then run it without `--dry-run`: `strength: results saved for N session(s)`. A done strength day's page then shows "What you lifted".
+
+## Calories, heart rate and form scores from strength sessions (CAD-192)
+
+On the Mac after the release, with her Speediance login stored.
+
+1. [ ] **Where the scores are, before filling in.** `PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.strength_results --check --date 2026-12-31 --user-id <her user id>`: `exercise fields` lists `forceControlScore`, `bilateralBalanceScore` and `amplitudeStableScore`, `set fields` lists `maxHeartRate` and `list row fields` lists `calories`. If any is elsewhere, stop: a day is filled in only once.
+2. [ ] **Fill in earlier sessions.** `PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.strength_results --backfill --dry-run --user-id <her user id>` prints `would read N strength session(s)`; then without `--dry-run`: `strength: details filled for N session(s)`. A second run prints no `details filled` line.
+3. [ ] **The score scale.** In the Speediance app, open a session's control, balance and steadiness scores: what are they out of? If 5, add "of 5" to the note in `src/features/workout/strengthView.ts` (`doneExerciseNote`).
+4. [ ] **The calories unit.** The Speediance app's calories for a session match the page's `kcal` figure.
+5. [ ] **The strength page.** In the Simulator (or on her phone), a done strength day shows `· N kcal` after kg lifted, and under each weighted exercise a line like `Top heart rate 150 bpm · Control 4 · Balance 5 · Steadiness 3`; the warm-up has none, a rope exercise no Balance.
 
 ## Email already linked to another login (CAD-92)
 
@@ -283,7 +318,7 @@ https://github.com/jasmine-nguyen/cadence/pull/104
 
 https://github.com/jasmine-nguyen/cadence/pull/103
 
-1. [ ] **Nightly timing.** On the first flagged night after release, open CloudWatch logs for the nightly Lambda → the adjustment call's `duration_ms` is well under 240000 (one call's cap; the call and its retry share 300 s) and the night's REPORT duration is under 900 s. If calls get near 240 s, revisit `COACH_CALL_TIMEOUT_S` and `COACH_CALLS_BUDGET_S` (`backend/workout_planners/claude.py`).
+1. [ ] **Nightly timing.** On the first flagged night after release, open CloudWatch logs for the nightly Lambda → the adjustment call's `duration_ms` is well under 240000 (one call's cap; the call and its retry share 300 s) and the night's REPORT duration is under 900 s. If calls get near 240 s, revisit `COACH_CALL_TIMEOUT_S` and `COACH_CALLS_BUDGET_S` (`backend/coach_calls.py`).
 2. [ ] **Check-in.** Run "Adjust my plan" in the app → it finishes (changed, or a clear failure) within 15 minutes, and the watch shows the synced week next morning.
 
 ## Today's week ring shows the real fill (CAD-104)
@@ -326,7 +361,7 @@ https://github.com/jasmine-nguyen/cadence/pull/115
 https://github.com/jasmine-nguyen/cadence/pull/117
 
 1. [ ] **Logged.** In a real outage (or with Turso access briefly broken), open any app screen → cadence-api logs show one `api: server unavailable (TursoError)` line (or SecretsError / OperationalError), with no SQL, URL or token.
-2. [ ] **Token change.** After a new Turso token is saved in `/cadence/prod`, open the app → at most the first request fails; the next loads normally with no redeploy.
+2. [ ] **Token change.** After a new Turso token is saved in `/cadence/prod/TURSO_AUTH_TOKEN`, open the app → at most the first request fails; the next loads normally with no redeploy.
 
 ## Copied code and dead buttons removed (CAD-108)
 
@@ -393,10 +428,10 @@ https://github.com/jasmine-nguyen/cadence/pull/134
 
 ## Each person's COROS and Speediance logins (CAD-111)
 
-1. [ ] **Before release.** Make a key (`backend/README.md` → Stored COROS and Speediance logins) and add it to `/cadence/prod` as `CADENCE_CREDS_KEY`, and to `.env`.
-2. [ ] **Right after release, before 10 pm.** `CADENCE_AWS_SECRET_ID=/cadence/prod .venv/bin/python -m backend.account_logins copy-from-secret --user-id <her user id>` (only while the secret holds only her logins; see the warnings in `backend/README.md` → Stored COROS and Speediance logins) → prints `coros: copied` and `speediance: copied`, nothing else. Without it that night fails with `COROS credentials missing` and the alarm email.
+1. [ ] **Before release.** Make a key (`backend/README.md` → Stored COROS and Speediance logins) and save it as the `/cadence/prod/CADENCE_CREDS_KEY` parameter, and in `.env`.
+2. [ ] **Right after release, before 10 pm.** `.venv/bin/python -m backend.account_logins copy-from-secret --user-id <her user id>` (with her logins in `.env`, only while it holds only hers; see the warnings in `backend/README.md` → Stored COROS and Speediance logins) → prints `coros: copied` and `speediance: copied`, nothing else. Without it that night fails with `COROS credentials missing` and the alarm email.
 3. [ ] **Next morning.** The night ran normally (log ends `nightly run [xxxxxxxx]: ok · …`, `xxxxxxxx` the first 8 characters of her user id), runs on the watch and tomorrow's strength workout on the GM2 as usual.
-4. [ ] **Then.** Remove `COROS_EMAIL`, `COROS_PASSWORD`, `COROS_REGION`, `SPEEDIANCE_EMAIL`, `SPEEDIANCE_PASSWORD`, `SPEEDIANCE_REGION` from `/cadence/prod`; the next night still runs. The manual `{"speediance_login_check": true, "user_id": "<her user id>"}` event signs in once (her own token cache, so expect a fresh login).
+4. [ ] **Then.** Remove `COROS_EMAIL`, `COROS_PASSWORD`, `COROS_REGION`, `SPEEDIANCE_EMAIL`, `SPEEDIANCE_PASSWORD`, `SPEEDIANCE_REGION` from `.env` (the per-key `/cadence/prod/<KEY>` parameters never hold logins); the next night still runs. The manual `{"speediance_login_check": true, "user_id": "<her user id>"}` event signs in once (her own token cache, so expect a fresh login).
 5. [ ] **COROS wrong-password code.** Once, on the Mac, try your COROS email with a wrong password: `PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -c "from backend.coros_client import check_login; check_login('<your email>', 'wrong-password', 'us')"` → it should end `CorosLoginError: COROS login refused`. If it says `unavailable`, COROS uses another code for a real account: add it to `_WRONG_LOGIN_CODES` in `backend/coros_client.py` (only `1030`, an unknown account, is confirmed).
 6. [ ] **Settings → Connected accounts (Simulator, after release).** Both rows say `Connected` after the copy. Open COROS and type a wrong password → "That email or password didn't work." within about 15 s, the sheet stays open and the row still says `Connected`. Type the right one → "Connection verified", Done closes the sheet, and the next night still runs. Same for Speediance.
 6b. [ ] **Wrong COROS region.** Settings → Connected accounts → COROS: your right login with EU picked → "That login works, but not in this region. Try another one." and nothing changes. With US → "Connection verified".
@@ -536,3 +571,54 @@ On Jas's phone and watch. COROS keeping the link after a type change is unconfir
 2. [ ] **On the watch.** After the 22:00 check the watch has `Cadence · Added walk · N min` as a run workout with no heart-rate or pace target, so it never nags.
 3. [ ] **Started from its entry.** Start the walk from its calendar entry without changing its type. That night's log has `1 added walk(s)` and `0 unplanned run(s)`, and Activities lists it as a walk outside the totals.
 4. [ ] **Type changed to Walk.** Another day: start it from its entry, then change the recording's type to Walk in the COROS app before 22:00. It's saved done as a walk. If it's saved missed with a separate walk instead, COROS dropped the link: note it on the card.
+
+## Period starts from Apple Health
+
+On Jas's iPhone with her real Health data, in a new development build (the Simulator has no real Health data). Settings → Cycle.
+
+1. [ ] **Before the build.** The HealthKit capability is on for bundle id `jasmine.cadence.app` in the Apple Developer account (EAS syncs capabilities on `eas build`; else turn it on by hand under Identifiers).
+2. [ ] **Connect.** Not connected, Cycle shows Period started today, Last period start and Connect Apple Health. iOS asks for nothing until the tap; then it asks to read Menstrual Flow only, and nothing to write.
+3. [ ] **Past starts.** Once allowed, Last period start shows her latest Health start with "From Apple Health" under it, as plain text with no tap, and the line about the Health app. Both ways to log by hand are gone.
+4. [ ] **Start detection.** The starts saved match the first day of each period in Health over the last year (spotting before a period not counted as its own start). If not, note which on the card.
+5. [ ] **Move and delete in Health.** Move the latest start a day in Health, reopen Cadence: the new day shows. Delete it in Health, reopen: the one before shows.
+6. [ ] **No duplicates.** Close and reopen Cadence a few times: still one start per period.
+7. [ ] **Same period.** A hand-logged start 7 days or less from a Health one is replaced by it; one 8 days apart stays.
+8. [ ] **Permission off.** In Health, turn off Cadence's Menstrual Flow access and reopen: "No period dates found in Apple Health" with what to check, and no saved date is deleted. Log here instead brings hand logging back, with the dates still there.
+9. [ ] **Refused.** Disconnect, Connect again and refuse in the iOS sheet (or with access already off): the nothing-found state shows, and Log here instead works.
+10. [ ] **Disconnect.** Disconnect Apple Health keeps the dates and brings hand logging back, on her other phone too.
+11. [ ] **No dates in logs.** CloudWatch logs for `cadence-api` around these checks hold no dates.
+
+## One parameter per key (CAD-167)
+
+From the Mac, with AWS credentials. Never print a value.
+
+1. [ ] **Before merging: copy the keys.** Run the one-off copy in `backend/README.md` → Secrets. Its `jq -r 'keys[]'` line lists only key names: if `SPEEDIANCE_DEVICE_TYPE` is there with a value other than `1`, stop and add it to the `nightly`, `plan_generation` and `api` lists in `infra/main/main.tf` (it is dropped otherwise, so the GM2's default `1` applies). It ends with 6 `copied` lines (`CADENCE_INVITED_EMAILS` saved as `,` if it was empty).
+2. [ ] **Before merging: widen the release role.** `terraform apply` in `infra/bootstrap` from the branch: only `cadence-github-apply`'s policy changes (adds `ReadTursoParameters`).
+3. [ ] **The release.** Its migration step passes, and the preview showed only IAM and environment changes on the 5 Lambdas.
+4. [ ] **Right after release.** The next `cadence-reminder` tick logs normally (no `secret key missing`), the app loads Today, and the practice event `{"practice_run": true, "user_id": "<her user id>"}` ends `ok`.
+5. [ ] **That night.** The 22:00 night runs normally (`nightly run [xxxxxxxx]: ok · …`).
+6. [ ] **CloudTrail.** Event history for `GetParameters` shows each Lambda reading only its own `/cadence/prod/<KEY>` names.
+7. [ ] **Then.** File (or run) the follow-up card: delete `/cadence/prod` and remove `ReadCadenceParameter` from the release role.
+
+## Strength progress in Insights (CAD-182)
+
+In the Simulator or on her phone, with her real GM2 sessions saved.
+
+1. [ ] **Locked.** With no saved GM2 session, Insights shows Strength locked: "Shows after your first strength session on the Gym Monster".
+2. [ ] **Not enough yet.** With 1 or 2 sessions, the card shows this week's sessions and kg and "Progress shows after N more sessions of the same exercise".
+3. [ ] **Weeks and Months.** The switch changes the bars between 8 weeks and 6 months, each with its sessions under it ("—" with none).
+4. [ ] **A gain.** From 3 sessions of an exercise with a higher best, the gain reads like "Seated Row: 4 → 6 kg in 8 weeks"; a tap opens its page.
+5. [ ] **From the strength page.** A done strength day's exercise (with a chevron) opens its page; a planned day's exercises aren't tappable.
+6. [ ] **The exercise page.** Title, "Best set", "Weight and reps over time" bars with date and set under each, and the last sessions; uncounted reps read "Bodyweight · not counted", never 0. No "per hand", no body weight or size.
+7. [ ] **iPhone Duo.** Both the card and the exercise page fit the outer screen and sit in a centred column on the inner one.
+
+## Next strength weights from last time (CAD-181)
+
+This sends real weights to her GM2. Items 1 and 2 block the merge.
+
+1. [ ] **Merge decision: the unit and per hand (working assumption).** Cadence reads and sends weights as kg per hand (`SPEEDIANCE_WEIGHT_TO_KG` = 1.0 in `backend/strength_results.py`), and Jas isn't sure of either yet. Her `--check` for 2026-12-31 read `other 8, ≈ same 2, ≈ ×2 1, ≈ ×2.2 1`: that fits kg plus her own raises by hand, but it neither confirms nor rules out two-handle weights being read as a total. Worst case: if two-handle weights are read as a total but sent per hand, the next two-handle session after a normal one is sent at about double the weight a hand, up to the 25 kg cap. Jas accepts this or holds the merge.
+2. [ ] **P0, at her next strength session (both halves together confirm item 1).**
+   - Send side, before lifting: on one two-handle exercise and on the rope, the machine's starting weight equals the one Cadence shows on the strength page, in kg.
+   - Read side, after the session: on one two-handle exercise and on the rope she left unchanged, the weight the machine showed per handle while she lifted equals the weight in the strength page's "What you lifted" for that session, in kg.
+   - If the send side doesn't match, fix `SPEEDIANCE_WEIGHT_TO_KG` or the send before the session after. If the two-handle reading is double, halve two-handle reads (or file a fix card) before the session after.
+3. [ ] **Plan shows the new weights.** The night after that session, Plan's next day of that focus shows each exercise one step up where she hit every rep at the planned weight (0.5 kg on handles and the rope, 1 kg on the barbell), her own weight where she changed it on the machine, and the same weight where she missed reps. The night's log says `strength: next weights set on N day(s)`, never a weight.

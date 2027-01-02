@@ -46,6 +46,27 @@ def _install_fake_lambda(monkeypatch, fail_for=lambda payload: False) -> list[di
     return invokes
 
 
+def _failing_main(argv=None, report=None):
+    """`nightly.main` failing after it printed why."""
+    raise SystemExit(1)
+
+
+def _break_connect(monkeypatch, error):
+    def broken_connect(secrets, *args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(db, "connect", broken_connect)
+
+
+def _install_starter(monkeypatch, database, fail_for=lambda payload: False, reads=1) -> list[dict]:
+    """The nightly starter's surroundings: `reads` reads of its parameters, `database`, and the nightly Lambda.
+    Returns `_install_fake_lambda`'s invokes."""
+    fake_parameter_store.install_parameters(monkeypatch, [KEY_SECRETS] * reads)
+    monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
+    monkeypatch.setenv("CADENCE_NIGHTLY_FUNCTION", "cadence-nightly")
+    return _install_fake_lambda(monkeypatch, fail_for)
+
+
 def _route_boto3_client(monkeypatch, service: str, fake) -> None:
     """Make `boto3.client(service)` return `fake`; every other service keeps its earlier fake (Parameter Store)."""
     fake_boto3 = sys.modules["boto3"]
@@ -71,11 +92,11 @@ def test_each_invocation_re_reads_the_secret_and_a_failed_run_emails_why(
     monkeypatch.setattr(nightly, "run_nightly", fake_run_nightly)
 
     leftover_password = "old-secret-pw-not-in-coros"
-    calls = fake_parameter_store.install(monkeypatch, response=[
-        fake_parameter_store.reply(SECRET),
-        fake_parameter_store.reply(SECRET),
-        # The logins key was removed from the secret: the next run must see that, not a cached copy.
-        fake_parameter_store.reply({"COROS_EMAIL": COROS_CREDS["COROS_EMAIL"], "TURSO_AUTH_TOKEN": leftover_password}),
+    calls = fake_parameter_store.install_parameters(monkeypatch, [
+        SECRET,
+        SECRET,
+        # The logins key's parameter was removed: the next run must see that (and stop), not a cached copy.
+        {"COROS_EMAIL": COROS_CREDS["COROS_EMAIL"], "TURSO_AUTH_TOKEN": leftover_password},
     ])
 
     from backend.handler import handler
@@ -91,9 +112,10 @@ def test_each_invocation_re_reads_the_secret_and_a_failed_run_emails_why(
 
     out, err = capsys.readouterr()
     assert len(calls) == 3
-    assert err.strip().splitlines() == ["error: run_nightly: logins key missing", "nightly run: failed"]
+    assert err.strip().splitlines() == [
+        "error: run_nightly: secret key missing: COROS_PASSWORD, COROS_REGION, CADENCE_CREDS_KEY", "nightly run: failed"]
     [publish] = publishes
-    assert publish["Message"].startswith(f"Cadence nightly check failed for user {user_id[:8]}: unexpected error")
+    assert publish["Message"].startswith("Cadence nightly check failed for the only user: could not read secret")
     shown = out + err + publish["Subject"] + publish["Message"]
     for value in (COROS_CREDS["COROS_EMAIL"], COROS_CREDS["COROS_PASSWORD"], leftover_password):
         assert value not in shown
@@ -121,7 +143,7 @@ def test_a_successful_run_logs_one_ok_line_with_counts_and_the_planner_decision(
         nightly, "run_nightly",
         lambda database, creds, uid, today, **kwargs: nightly.NightlyResult(comparison, True, None),
     )
-    fake_parameter_store.install(monkeypatch, response=[fake_parameter_store.reply(SECRET)])
+    fake_parameter_store.install_parameters(monkeypatch, [SECRET])
 
     from backend.handler import handler
 
@@ -157,7 +179,7 @@ def test_a_failed_night_emails_why_once_and_only_an_unsent_email_or_a_practice_r
     monkeypatch, capsys
 ):
     # e.g. the secret has no value yet after `terraform apply`: the email says why, naming her by the short id only.
-    fake_parameter_store.install(monkeypatch, error=RuntimeError("ResourceNotFoundException"))
+    fake_parameter_store.install_parameters(monkeypatch, error=RuntimeError("ResourceNotFoundException"))
     monkeypatch.setenv("CADENCE_SNS_ALERT_TOPIC_ARN", ALERT_TOPIC)
     publishes = _install_fake_sns(monkeypatch)
     event = {"source": "schedule", "user_id": "ab12cd34-5678-person"}
@@ -212,7 +234,7 @@ def test_the_failure_email_uses_the_nights_own_date_for_the_rerun_note_and_never
         raise SystemExit(2)  # e.g. argparse, before any reason
 
     monkeypatch.setattr(nightly, "main", failing_main)
-    fake_parameter_store.install(monkeypatch)  # the fake boto3 the SNS fake routes through
+    fake_parameter_store.install_parameters(monkeypatch)  # the fake boto3 the SNS fake routes through
     monkeypatch.setenv("CADENCE_SNS_ALERT_TOPIC_ARN", ALERT_TOPIC)
     publishes = _install_fake_sns(monkeypatch)
 
@@ -283,10 +305,7 @@ def test_only_a_manual_practice_event_runs_a_practice_night_and_its_log_line_say
 
 def test_a_failed_practice_run_still_fails_the_invocation_and_logs_it_as_a_practice_run(monkeypatch, capsys):
     # [A7] The alarm emails (a practice run sends no failure email), and the log says it was only a practice run.
-    def failing_main(argv=None, report=None):
-        raise SystemExit(1)
-
-    monkeypatch.setattr(nightly, "main", failing_main)
+    monkeypatch.setattr(nightly, "main", _failing_main)
 
     from backend.handler import handler
 
@@ -306,7 +325,7 @@ def test_each_scheduled_night_runs_for_its_own_person_with_their_logins_and_a_mi
     store_logins_from(database, STORED_LOGIN_KEYS, first)
     store_logins_from(database, COROS_CREDS, second)
     monkeypatch.setattr(nightly, "connect", lambda secrets: database)
-    fake_parameter_store.install(monkeypatch, response=[fake_parameter_store.reply(KEY_SECRETS)])
+    fake_parameter_store.install_parameters(monkeypatch, [KEY_SECRETS])
     runs = []
 
     def fake_run_nightly(database, creds, uid, today, **kwargs):
@@ -357,10 +376,7 @@ def test_the_nightly_starter_starts_one_async_night_per_person_with_a_live_plan_
         plan_row(new_id(), finished, status="finished"),
     ])
     store_login(database, login_only, "coros", STORED_COROS)
-    fake_parameter_store.install(monkeypatch, response=[fake_parameter_store.reply(KEY_SECRETS)])
-    monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
-    calls = _install_fake_lambda(monkeypatch, fail_for=lambda payload: payload["user_id"] == paused)
-    monkeypatch.setenv("CADENCE_NIGHTLY_FUNCTION", "cadence-nightly")
+    calls = _install_starter(monkeypatch, database, fail_for=lambda payload: payload["user_id"] == paused)
     monkeypatch.setattr(nightly, "main", lambda argv=None: pytest.fail("the starter never runs a night itself"))
 
     with pytest.raises(RuntimeError, match="^nightly starter failed$"):
@@ -384,10 +400,7 @@ def test_the_nightly_starter_with_nobody_to_run_starts_nothing_and_succeeds(back
     db.apply_migrations(database)
     finished = new_id()
     database.batch([user_row(finished), plan_row(new_id(), finished, status="finished")])
-    fake_parameter_store.install(monkeypatch, response=[fake_parameter_store.reply(KEY_SECRETS)])
-    monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
-    invokes = _install_fake_lambda(monkeypatch)
-    monkeypatch.setenv("CADENCE_NIGHTLY_FUNCTION", "cadence-nightly")
+    invokes = _install_starter(monkeypatch, database)
 
     assert nightly_starter_handler({"source": "schedule"}, None) == {"status": "ok", "started": 0}
     assert invokes == []
@@ -404,14 +417,10 @@ def test_a_nightly_starter_that_cant_read_who_to_run_starts_nobody_and_fails_wit
     from backend.handler import nightly_starter_handler
 
     if "error" in failure:
-        fake_parameter_store.install(monkeypatch, error=failure["error"])
+        fake_parameter_store.install_parameters(monkeypatch, error=failure["error"])
     else:
-        fake_parameter_store.install(monkeypatch, response=[fake_parameter_store.reply(KEY_SECRETS)])
-
-        def broken_connect(secrets, *args, **kwargs):
-            raise failure["database"]
-
-        monkeypatch.setattr(db, "connect", broken_connect)
+        fake_parameter_store.install_parameters(monkeypatch, [KEY_SECRETS])
+        _break_connect(monkeypatch, failure["database"])
     invokes = _install_fake_lambda(monkeypatch)
     monkeypatch.setenv("CADENCE_NIGHTLY_FUNCTION", "cadence-nightly")
 
@@ -423,6 +432,39 @@ def test_a_nightly_starter_that_cant_read_who_to_run_starts_nobody_and_fails_wit
     out, err = capsys.readouterr()
     assert err.strip().splitlines()[-1].startswith("nightly starter: failed (")
     assert "turso-token-value" not in out + err
+
+
+def test_the_hourly_event_starts_and_runs_each_persons_results_check_and_its_failures_only_log(
+    backend_db, monkeypatch, capsys
+):
+    # An outage would otherwise email every hour; the 22:00 night reports it once.
+    from backend.handler import handler, nightly_starter_handler
+
+    database = backend_db[0]
+    db.apply_migrations(database)
+    first, second = sorted((new_id(), new_id()))
+    database.batch([user_row(first), user_row(second), plan_row(new_id(), first), plan_row(new_id(), second)])
+    calls = _install_starter(monkeypatch, database, fail_for=lambda payload: payload["user_id"] == first, reads=2)
+    hourly = {"source": "schedule", "results_only": True}
+
+    assert nightly_starter_handler(hourly, None) == {"status": "failed", "started": 1}
+    events = [json.loads(call["Payload"]) for call in calls]
+    assert events == [dict(hourly, user_id=first), dict(hourly, user_id=second)]
+
+    _break_connect(monkeypatch, sqlite3.OperationalError("no such table"))
+    assert nightly_starter_handler(hourly, None) == {"status": "failed", "started": 0}
+
+    seen = []
+    monkeypatch.setattr(nightly, "main", lambda argv=None, report=None: seen.append(argv))
+    assert handler(events[1], None) == {"status": "ok"}
+    assert seen == [["--user-id", second, "--results-only"]]
+    assert capsys.readouterr().out.strip().splitlines()[-1] == f"results check [{second[:8]}]: ok"
+
+    monkeypatch.setattr(nightly, "main", _failing_main)
+    publishes = _install_fake_sns(monkeypatch)
+    assert handler(events[1], None) == {"status": "failed"}
+    assert publishes == []
+    assert capsys.readouterr().err.strip().splitlines()[-1] == f"results check [{second[:8]}]: failed"
 
 
 def test_a_speediance_login_check_naming_a_person_uses_only_their_login_and_without_a_name_two_people_fail(
@@ -440,7 +482,7 @@ def test_a_speediance_login_check_naming_a_person_uses_only_their_login_and_with
     store_login(database, jas, "speediance", jas_gm2)
     store_login(database, partner, "speediance", STORED_SPEEDIANCE)
     monkeypatch.setattr(db, "connect", lambda secrets: database)
-    fake_parameter_store.install(monkeypatch, response=[fake_parameter_store.reply(KEY_SECRETS)] * 2)
+    fake_parameter_store.install_parameters(monkeypatch, [KEY_SECRETS] * 2)
     logins = []
     monkeypatch.setattr(speediance_client, "check_login", lambda given: logins.append(given["SPEEDIANCE_EMAIL"]) or 0)
     monkeypatch.setattr(nightly, "main", lambda argv=None: pytest.fail("the nightly check must not run"))
@@ -482,7 +524,7 @@ def test_a_manual_speediance_login_check_only_logs_in_and_reports_with_fixed_tex
     store_login(database, user_id, "speediance", STORED_SPEEDIANCE)
     monkeypatch.setattr(db, "connect", lambda secrets: database)
     old_login = {"SPEEDIANCE_EMAIL": "jas@example.com", "SPEEDIANCE_PASSWORD": "gm2-password"}
-    fake_parameter_store.install(monkeypatch, response=[fake_parameter_store.reply(dict(old_login, **KEY_SECRETS))])
+    fake_parameter_store.install_parameters(monkeypatch, [dict(old_login, **KEY_SECRETS)])
     logins = []
 
     def fake_check_login(given):
@@ -521,7 +563,7 @@ def test_a_speediance_login_check_for_a_person_with_no_gym_login_stored_fails_wi
     database.batch([user_row(user_id)])
     store_login(database, user_id, "coros", STORED_COROS)
     monkeypatch.setattr(db, "connect", lambda secrets: database)
-    fake_parameter_store.install(monkeypatch, response=[fake_parameter_store.reply(KEY_SECRETS)])
+    fake_parameter_store.install_parameters(monkeypatch, [KEY_SECRETS])
     monkeypatch.setattr(speediance_client, "check_login", lambda creds: pytest.fail("no login, no tool run"))
     monkeypatch.setattr(nightly, "main", lambda argv=None: pytest.fail("the nightly check must not run"))
 
@@ -536,7 +578,7 @@ def test_a_speediance_login_check_whose_secret_cant_be_read_fails_with_fixed_tex
     from backend import speediance_client
     from backend.handler import handler
 
-    fake_parameter_store.install(monkeypatch, error=RuntimeError("AccessDenied for gm2-password"))
+    fake_parameter_store.install_parameters(monkeypatch, error=RuntimeError("AccessDenied for gm2-password"))
     monkeypatch.setattr(speediance_client, "check_login", lambda creds: pytest.fail("no secret, no login"))
     monkeypatch.setattr(nightly, "main", lambda argv=None: pytest.fail("the nightly check must not run"))
 
@@ -583,7 +625,10 @@ def _allowed_claims():
 
 
 def _install_api_secret(monkeypatch, secret):
-    fake_parameter_store.install(monkeypatch, response=fake_parameter_store.reply(secret))
+    """Parameter Store holding the Turso pair every Lambda lists (the database itself is faked) plus `secret`."""
+    stored = {**fake_parameter_store.TURSO_PARAMETERS, **secret}
+    fake_parameter_store.install_parameters(monkeypatch, stored)
+    return stored
 
 
 def test_api_handler_turns_an_http_api_event_into_a_json_response_and_never_shows_the_token(
@@ -627,7 +672,7 @@ def test_api_handler_gives_503_with_a_fixed_body_when_the_secret_or_turso_fails(
     from backend.handler import api_handler
 
     def secret_unreadable():
-        fake_parameter_store.install(monkeypatch, error=RuntimeError("AccessDenied"))
+        fake_parameter_store.install_parameters(monkeypatch, error=RuntimeError("AccessDenied"))
 
     def turso_down():
         _install_api_secret(monkeypatch, {"CADENCE_INVITED_EMAILS": API_EMAIL})
@@ -650,8 +695,8 @@ def test_api_handler_logs_the_error_type_and_rereads_the_secret_after_an_outage(
 
     database = backend_db[0]
     db.apply_migrations(database)
-    calls = fake_parameter_store.install(
-        monkeypatch, response=fake_parameter_store.reply({"CADENCE_INVITED_EMAILS": API_EMAIL})
+    calls = fake_parameter_store.install_parameters(
+        monkeypatch, {"CADENCE_INVITED_EMAILS": API_EMAIL}
     )
     claims = _allowed_claims()
 
@@ -737,7 +782,7 @@ def test_sign_up_passes_every_email_through_unchanged_without_reading_the_secret
     from backend.handler import pre_sign_up_handler
 
     secrets.clear_cache()
-    calls = fake_parameter_store.install(monkeypatch, error=RuntimeError("AccessDenied secret-detail"))
+    calls = fake_parameter_store.install_parameters(monkeypatch, error=RuntimeError("AccessDenied secret-detail"))
     no_email = _sign_up_event(API_EMAIL)
     del no_email["request"]["userAttributes"]["email"]
     events = [_sign_up_event("Stranger@Example.test"), _sign_up_event(API_EMAIL), _sign_up_event(""), no_email]
@@ -876,7 +921,7 @@ def test_the_plan_build_lambda_runs_the_given_build_for_today_in_melbourne_and_i
     from backend.handler import plan_generation_handler
 
     database = backend_db[0]
-    _install_api_secret(monkeypatch, {"CLAUDE_API_KEY": "sk-test-not-real"})
+    stored = _install_api_secret(monkeypatch, {"CLAUDE_API_KEY": "sk-test-not-real"})
     monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
     builds = []
     monkeypatch.setattr(plan_generation, "run_generation",
@@ -890,7 +935,7 @@ def test_the_plan_build_lambda_runs_the_given_build_for_today_in_melbourne_and_i
 
     plan_generation_handler({"run_id": "run-1"}, None)
 
-    assert builds == [(database, {"CLAUDE_API_KEY": "sk-test-not-real"}, "run-1", date(2026, 12, 1))]
+    assert builds == [(database, stored, "run-1", date(2026, 12, 1))]
     assert "sk-test" not in "".join(capsys.readouterr())
 
 
@@ -1137,3 +1182,33 @@ def test_api_handler_lifts_the_limits_only_for_the_secrets_exempt_list_in_any_ca
     for email, exempt in [(API_EMAIL, True), ("stranger@example.test", False)]:
         assert api_handler(_api_event(login_claims(new_id(), email)), None)["statusCode"] == 200
         assert coach_limits.is_exempt(email, seen[-1]) is exempt, email
+
+
+@pytest.mark.parametrize("lambda_name", ["nightly", "nightly_starter", "api", "reminder"])
+def test_a_lambda_whose_listed_parameter_is_missing_logs_the_missing_keys_name_and_no_value(
+    lambda_name, monkeypatch, capsys
+):
+    # [A4] Sign-off Q2: a missing key stops the job "with a message naming the missing key", so a typo or a
+    # forgotten parameter shows in the Lambda's own log. Only the key's name: no stored value ever shows.
+    from backend import handler
+
+    present = fake_parameter_store.TURSO_PARAMETERS
+    fake_parameter_store.install_parameters(monkeypatch, present, keys=[*present, "CADENCE_CREDS_KEY"])
+    monkeypatch.setenv("CADENCE_SNS_ALERT_TOPIC_ARN", ALERT_TOPIC)
+    publishes = _install_fake_sns(monkeypatch)
+    monkeypatch.setenv("CADENCE_NIGHTLY_FUNCTION", "cadence-nightly")
+
+    if lambda_name == "nightly":
+        assert handler.handler({"source": "schedule", "user_id": new_id()}, None) == {"status": "failed"}
+    elif lambda_name == "api":
+        assert handler.api_handler(_api_event(_allowed_claims()), None)["statusCode"] == 503
+    else:
+        run = handler.nightly_starter_handler if lambda_name == "nightly_starter" else handler.reminder_handler
+        with pytest.raises(RuntimeError):
+            run({"source": "schedule"}, None)
+
+    out, err = capsys.readouterr()
+    assert "secret key missing: CADENCE_CREDS_KEY" in err
+    shown = out + err + "".join(p["Subject"] + p["Message"] for p in publishes)
+    for value in present.values():
+        assert value not in shown

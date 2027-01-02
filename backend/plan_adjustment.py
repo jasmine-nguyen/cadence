@@ -18,8 +18,10 @@ import sys
 import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
+from functools import partial
 
-from backend import coach_limits
+from backend import coach_limits, workout_planners
+from backend.coach_calls import ask_coach, call_line, describe_call
 from backend.coros_client import MELBOURNE
 from backend.db import Database, TursoSqlError
 from backend.menstrual_cycle import read_period_starts, summarise_cycle
@@ -34,7 +36,7 @@ from backend.planned_workouts import (
     sql_values, whole_minutes,
 )
 from backend.plan_validation import NON_RUN_SESSION_TYPES, RULE_REACH_DAYS
-from backend.recovery_signals import RECOVERY_WINDOW_DAYS, read_daily_signals, summarise_recovery
+from backend.recovery_signals import read_recovery_summary, summarise_recovery
 from backend.weekly_split import check_weekly_split
 from backend.workout_comparison import DayComparison
 from backend.workout_feedback import read_recent_feedback
@@ -42,7 +44,6 @@ from backend.workout_planner import GOAL_SHIFT_DAYS, format_failure
 from backend.secrets import fill_from_env, get_secrets
 from backend.strength_days import strength_clash_guard, strength_clash_where, strength_rule_items
 from backend.user_time_zone import local_midnight, local_today, utc_stamp
-from backend.workout_planners.claude import ask_claude
 from backend.workout_steps import heart_rate_bands, read_heart_rate
 
 # Example nights' last 3 days (oldest first), summarised the same way as a real night's (`summarise_recovery`).
@@ -149,7 +150,7 @@ def adjust_plan(creds: dict, situation: dict, client=None) -> dict:
 
     Returns {ok, status, error_type?, usage, duration_ms, adjustment?}.
     """
-    return ask_claude(creds, lambda planner: planner.adjust_plan(situation), client)
+    return ask_coach(creds, lambda planner: planner.adjust_plan(situation), client)
 
 
 def workout_item(row: dict, start: date) -> dict:
@@ -278,8 +279,7 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
         "today_outcomes": today_outcomes,
         "week_so_far": week_so_far,
         "upcoming": upcoming,
-        "recovery": summarise_recovery(read_daily_signals(
-            database, user_id, today - timedelta(days=RECOVERY_WINDOW_DAYS - 1), today), today),
+        "recovery": read_recovery_summary(database, user_id, today),
         "life_events": life_events,
         "unplanned_runs": [{"date": run["date"], "sport_name": run["sport_name"], "minutes": run["minutes"]}
                            for run in comparison.unplanned_runs],
@@ -288,7 +288,8 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
         "later_in_plan_week": later_in_plan_week,
         "strength_days": strength_days,
         "recent_feedback": [
-            {"date": row["scheduled_date"], "session_type": row["session_type"] or "run", "felt": row["felt"],
+            {"date": row["scheduled_date"], "session_type": row["session_type"] or "run",
+             "effort_rating": row["effort_rating"],
              "note": row["note"], "hurts": row["hurts_at"] is not None}
             for row in read_recent_feedback(database, user_id, (today - timedelta(days=6)).isoformat(),
                                             today.isoformat())
@@ -546,6 +547,7 @@ class AdjustmentOutcome:
     changes: list[dict] = field(default_factory=list)  # {action, kind, from_date, date}: no reasons
     skipped_reason: str | None = None
     error_type: str | None = None  # the failed step's error type name only
+    coach_call: str | None = None  # once the coach was asked: its log line (`call_line`), never its reply
 
 
 def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, comparison: DayComparison,
@@ -578,8 +580,9 @@ def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, c
     if not limits_exempt and not coach_limits.take_sunday_review(database, user_id, today, now):
         return AdjustmentOutcome(True, "skipped", skipped_reason=MONTHLY_LIMIT_REASON)
     result = adjust_plan(creds, situation, client)
+    outcome = partial(AdjustmentOutcome, coach_call=call_line(result))
     if not result["ok"]:
-        return AdjustmentOutcome(False, result["status"], error_type=result.get("error_type"))
+        return outcome(False, result["status"], error_type=result.get("error_type"))
     # A check-in or pace change can save while the coach answers (minutes): the first one saved wins. `now` was taken
     # before build_situation read the week (and is cut to the second like created_at), so a check-in saved in that same
     # second counts as a mid-answer conflict: the cautious choice. A check-in from earlier today doesn't.
@@ -587,21 +590,21 @@ def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, c
         return _saved_since_any(database, user_id, _nightly_save_conflicts(now, coach=True))
 
     if adjusted_meanwhile():
-        return AdjustmentOutcome(True, "skipped", skipped_reason="already adjusted tonight")
+        return outcome(True, "skipped", skipped_reason="already adjusted tonight")
     plan = read_active_plan(database, user_id)
     if plan is None:
-        return AdjustmentOutcome(True, "skipped", skipped_reason=PAUSED_MEANWHILE_REASON)
+        return outcome(True, "skipped", skipped_reason=PAUSED_MEANWHILE_REASON)
     try:
         changes = apply_adjustment(database, user_id, plan["id"], result["adjustment"], now, today.isoformat(),
                                    situation["strength_days"])
     except (sqlite3.IntegrityError, TursoSqlError):  # rolled back: a save meanwhile or her edit, else a real failure
         if adjusted_meanwhile():  # a check-in saved between the check above and this save
-            return AdjustmentOutcome(True, "skipped", skipped_reason=SAVE_CONFLICT_REASON)
+            return outcome(True, "skipped", skipped_reason=SAVE_CONFLICT_REASON)
         if plan_changed_meanwhile(database, user_id, plan["id"], result["adjustment"]["changes"], today.isoformat(),
                                   situation):
-            return AdjustmentOutcome(True, "skipped", skipped_reason=SAVE_CONFLICT_REASON)
+            return outcome(True, "skipped", skipped_reason=SAVE_CONFLICT_REASON)
         raise
-    return AdjustmentOutcome(True, "ok", changes)
+    return outcome(True, "ok", changes)
 
 
 def format_adjustment(result: dict) -> str:
@@ -618,11 +621,7 @@ def format_adjustment(result: dict) -> str:
             lines += format_workout_lines(change["workout"])
         lines.append(f"  why: {change.get('reason')}")
     lines.append(f"Summary: {adjustment.get('summary')}")
-    usage = result.get("usage") or {}
-    lines.append(
-        f"(tokens in/out: {usage.get('input_tokens')}/{usage.get('output_tokens')}; "
-        f"took {result.get('duration_ms')} ms. Nothing was saved.)"
-    )
+    lines.append(f"({describe_call(result)}; took {result.get('duration_ms')} ms. Nothing was saved.)")
     return "\n".join(lines)
 
 
@@ -633,7 +632,7 @@ def main(argv: list[str] | None = None) -> int:
     if choice != "all" and choice not in situations:
         print(f"Pick an example night, or all: {', '.join(situations)}")
         return 2
-    creds = fill_from_env(get_secrets(), ("CLAUDE_API_KEY",))
+    creds = fill_from_env(get_secrets(), workout_planners.task_keys("nightly_review"))
     names = list(situations) if choice == "all" else [choice]
     all_ok = True
     for name in names:

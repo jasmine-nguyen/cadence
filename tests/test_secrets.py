@@ -1,7 +1,6 @@
-"""One way to get credentials (`backend/secrets.py`): Parameter Store (one SecureString) in Lambda, `.env` on the Mac.
+"""One way to get credentials (`backend/secrets.py`): Parameter Store (one SecureString per key) in Lambda, `.env` on the Mac.
 Errors and tracebacks never show a secret value."""
 
-import json
 import os
 import sys
 import traceback
@@ -44,36 +43,41 @@ def test_local_mode_returns_env_file_credentials_without_aws(tmp_path, monkeypat
     assert out.out == "" and out.err == ""
 
 
-def test_lambda_mode_reads_secret_once_per_run_with_same_shape_and_clean_errors(monkeypatch, capsys):
-    payload = fake_parameter_store.reply(CREDS)
-    calls = fake_parameter_store.install(monkeypatch, payload)
+PARAMETER_KEYS = ["TURSO_DATABASE_URL", "TURSO_AUTH_TOKEN", "CLAUDE_API_KEY"]
 
-    # Same dict shape as local mode, from the named parameter, decrypted (it's a SecureString).
-    first = secrets.get_secrets()
-    assert first == CREDS
-    assert calls == [("/cadence/prod", True)]
 
-    # Read once per run: a second call doesn't hit Parameter Store, and caller edits don't leak back.
-    first["COROS_PASSWORD"] = "tampered"
-    assert secrets.get_secrets() == CREDS
+def test_lambda_mode_reads_its_listed_keys_in_one_get_parameters_call(monkeypatch, capsys):
+    values = {key: CREDS[key] for key in PARAMETER_KEYS}
+    calls = fake_parameter_store.install_parameters(monkeypatch, values, keys=PARAMETER_KEYS)
+
+    # One call naming every listed parameter, decrypted, mapped back to bare key names.
+    assert secrets.get_secrets() == values
+    assert calls == [(
+        ("/cadence/prod/TURSO_DATABASE_URL", "/cadence/prod/TURSO_AUTH_TOKEN", "/cadence/prod/CLAUDE_API_KEY"),
+        True,
+    )]
+
+    # Read once per run; clear_cache starts a new run.
+    assert secrets.get_secrets() == values
     assert len(calls) == 1
-
-    # A new run (clear_cache) reads again.
     secrets.clear_cache()
-    assert secrets.get_secrets() == CREDS
+    assert secrets.get_secrets() == values
     assert len(calls) == 2
-
-    # A malformed secret raises SecretsError whose message carries none of the values.
-    secrets.clear_cache()
-    payload["Parameter"]["Value"] = '{"COROS_PASSWORD": "hunter2-coros", "CLAUDE_API_KEY": "sk-ant-test-key"'
-    with pytest.raises(secrets.SecretsError) as err:
-        secrets.get_secrets()
-    for value in ("hunter2-coros", "sk-ant-test-key"):
-        assert value not in str(err.value)
-        assert value not in repr(err.value)
 
     out = capsys.readouterr()
     assert out.out == "" and out.err == ""
+
+
+def test_missing_parameter_key_stops_with_its_name_and_no_values(monkeypatch):
+    present = {"TURSO_DATABASE_URL": CREDS["TURSO_DATABASE_URL"], "TURSO_AUTH_TOKEN": CREDS["TURSO_AUTH_TOKEN"]}
+    fake_parameter_store.install_parameters(monkeypatch, present, keys=PARAMETER_KEYS)
+
+    with pytest.raises(secrets.SecretsError) as err:
+        secrets.get_secrets()
+    assert str(err.value) == "secret key missing: CLAUDE_API_KEY"
+    text = _formatted(err.value)
+    for value in present.values():
+        assert value not in text
 
 
 # Local mode with no .env file gives {} and never touches boto3.
@@ -82,12 +86,13 @@ def test_local_mode_missing_env_file_gives_empty_dict(tmp_path, monkeypatch):
     assert secrets.get_secrets(tmp_path / "nope.env") == {}
 
 
-# An empty CADENCE_AWS_SECRET_ID counts as unset: local mode, no AWS call.
-def test_empty_secret_id_falls_back_to_local(tmp_path, monkeypatch):
+# An empty key list counts as unset: local mode, no AWS call.
+def test_empty_key_list_falls_back_to_local(tmp_path, monkeypatch):
     env = tmp_path / ".env"
     env.write_text("COROS_EMAIL=local@example.com\n", encoding="utf-8")
     monkeypatch.setitem(sys.modules, "boto3", _NoBoto3())
-    monkeypatch.setenv("CADENCE_AWS_SECRET_ID", "")
+    monkeypatch.setenv("CADENCE_AWS_PARAMETER_PREFIX", "/cadence/prod/")
+    monkeypatch.setenv("CADENCE_AWS_PARAMETER_KEYS", "")
     assert secrets.get_secrets(env) == {"COROS_EMAIL": "local@example.com"}
 
 
@@ -95,15 +100,14 @@ def test_empty_secret_id_falls_back_to_local(tmp_path, monkeypatch):
 def test_aws_mode_ignores_local_env_file(tmp_path, monkeypatch):
     env = tmp_path / ".env"
     env.write_text("COROS_EMAIL=local@example.com\n", encoding="utf-8")
-    fake_parameter_store.install(monkeypatch, fake_parameter_store.reply({"COROS_EMAIL": "aws@example.com"}))
+    fake_parameter_store.install_parameters(monkeypatch, {"COROS_EMAIL": "aws@example.com"})
     assert secrets.get_secrets(env) == {"COROS_EMAIL": "aws@example.com"}
 
 
 # A failed read isn't cached: the next call (same run) tries again and succeeds.
 def test_failed_read_is_not_cached(monkeypatch):
-    calls = fake_parameter_store.install(
-        monkeypatch,
-        [fake_parameter_store.reply("not json"), fake_parameter_store.reply({"COROS_EMAIL": "a@b.c"})],
+    calls = fake_parameter_store.install_parameters(
+        monkeypatch, [{}, {"COROS_EMAIL": "a@b.c"}], keys=["COROS_EMAIL"]
     )
     with pytest.raises(secrets.SecretsError):
         secrets.get_secrets()
@@ -111,46 +115,47 @@ def test_failed_read_is_not_cached(monkeypatch):
     assert len(calls) == 2
 
 
-# A reply with no parameter value raises SecretsError.
-def test_reply_without_a_parameter_value_raises_secrets_error(monkeypatch):
-    fake_parameter_store.install(monkeypatch, {"Parameter": {"Name": PASSWORD, "Type": "SecureString"}})
+# More names than one GetParameters call takes stops before any AWS call.
+def test_more_than_ten_keys_stops_before_reading(monkeypatch):
+    calls = fake_parameter_store.install_parameters(monkeypatch, {}, keys=[f"KEY_{n}" for n in range(11)])
+    with pytest.raises(secrets.SecretsError, match="^too many secret keys$"):
+        secrets.get_secrets()
+    assert calls == []
+
+
+# [A1] Exactly 10 keys (the most one GetParameters call takes) still reads, in that one call.
+def test_ten_keys_are_read_in_one_call(monkeypatch):
+    values = {f"KEY_{n}": f"value-{n}" for n in range(10)}
+    calls = fake_parameter_store.install_parameters(monkeypatch, values)
+    assert secrets.get_secrets() == values
+    assert len(calls) == 1 and len(calls[0][0]) == 10
+
+
+# [A2] A hand-edited list with spaces and a trailing comma reads the same names, and every missing key is named.
+def test_key_list_is_trimmed_and_every_missing_key_is_named(monkeypatch):
+    fake_parameter_store.install_parameters(monkeypatch, {"TURSO_AUTH_TOKEN": "turso-token-xyz"})
+    monkeypatch.setenv(secrets.PARAMETER_KEYS_ENV, " TURSO_DATABASE_URL , TURSO_AUTH_TOKEN, CLAUDE_API_KEY ,")
     with pytest.raises(secrets.SecretsError) as err:
         secrets.get_secrets()
-    assert PASSWORD not in _formatted(err.value)
+    assert str(err.value) == "secret key missing: TURSO_DATABASE_URL, CLAUDE_API_KEY"
+    assert "turso-token-xyz" not in _formatted(err.value)
 
 
-# The full printed traceback of a bad-JSON / non-object secret holds no secret values.
-@pytest.mark.parametrize(
-    "secret_string",
-    [
-        '{"COROS_PASSWORD": "%s", "CLAUDE_API_KEY": "%s"' % (PASSWORD, API_KEY),
-        json.dumps([PASSWORD, API_KEY]),
-        json.dumps(PASSWORD),
-    ],
-)
-def test_error_tracebacks_never_show_values(monkeypatch, secret_string):
-    fake_parameter_store.install(monkeypatch, fake_parameter_store.reply(secret_string))
-    with pytest.raises(secrets.SecretsError) as err:
-        secrets.get_secrets()
-    text = _formatted(err.value)
-    assert PASSWORD not in text and API_KEY not in text
-
-
-# The client error is chained (keeps the AWS error code for debugging).
+# The client error is chained (keeps the AWS error code for debugging), and its text never shows.
 def test_client_error_keeps_cause(monkeypatch):
     boom = RuntimeError("ResourceNotFoundException")
-    fake_parameter_store.install(monkeypatch, error=boom)
+    fake_parameter_store.install_parameters(monkeypatch, error=boom)
     with pytest.raises(secrets.SecretsError) as err:
         secrets.get_secrets()
     assert err.value.__cause__ is boom
     assert str(err.value) == "could not read secret"
 
 
-# Local mode doesn't serve a cached AWS secret once CADENCE_AWS_SECRET_ID is gone.
+# Local mode doesn't serve a cached AWS secret once the key list is gone.
 def test_local_mode_does_not_return_aws_cache(tmp_path, monkeypatch):
-    fake_parameter_store.install(monkeypatch, fake_parameter_store.reply({"COROS_EMAIL": "aws@example.com"}))
+    fake_parameter_store.install_parameters(monkeypatch, {"COROS_EMAIL": "aws@example.com"})
     assert secrets.get_secrets() == {"COROS_EMAIL": "aws@example.com"}
-    monkeypatch.delenv("CADENCE_AWS_SECRET_ID")
+    monkeypatch.delenv(secrets.PARAMETER_KEYS_ENV)
     env = tmp_path / ".env"
     env.write_text("COROS_EMAIL=local@example.com\n", encoding="utf-8")
     assert secrets.get_secrets(env) == {"COROS_EMAIL": "local@example.com"}
@@ -158,33 +163,15 @@ def test_local_mode_does_not_return_aws_cache(tmp_path, monkeypatch):
 
 # get_secrets never writes to os.environ in either mode.
 def test_os_environ_untouched(tmp_path, monkeypatch):
-    before = dict(os.environ)
     env = tmp_path / ".env"
     env.write_text(f"QA_ONLY_KEY_LOCAL={PASSWORD}\n", encoding="utf-8")
-    secrets.get_secrets(env)
-    fake_parameter_store.install(monkeypatch, fake_parameter_store.reply({"QA_ONLY_KEY_AWS": API_KEY}))
+    fake_parameter_store.install_parameters(monkeypatch, {"QA_ONLY_KEY_AWS": API_KEY})
+    before = dict(os.environ)
     secrets.get_secrets()
-    after = dict(os.environ)
-    after.pop("CADENCE_AWS_SECRET_ID", None)
-    before.pop("CADENCE_AWS_SECRET_ID", None)
-    assert after == before
-
-
-# Every key and value is a str in AWS mode (same shape as .env).
-def test_aws_values_are_all_strings(monkeypatch):
-    fake_parameter_store.install(
-        monkeypatch,
-        fake_parameter_store.reply({"A": 1, "B": 1.5, "C": None, "D": "x", "E": ""}),
-    )
-    result = secrets.get_secrets()
-    assert result == {"A": "1", "B": "1.5", "C": "", "D": "x", "E": ""}
-    assert all(isinstance(k, str) and isinstance(v, str) for k, v in result.items())
-
-
-# An empty JSON object is a valid (empty) secret, not an error.
-def test_empty_json_object_gives_empty_dict(monkeypatch):
-    fake_parameter_store.install(monkeypatch, fake_parameter_store.reply("{}"))
-    assert secrets.get_secrets() == {}
+    monkeypatch.delenv(secrets.PARAMETER_KEYS_ENV)
+    secrets.get_secrets(env)
+    monkeypatch.setenv(secrets.PARAMETER_KEYS_ENV, "QA_ONLY_KEY_AWS")
+    assert dict(os.environ) == before
 
 
 def test_load_local_env_parses_keys_comments_and_quotes(tmp_path, monkeypatch):

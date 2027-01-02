@@ -29,6 +29,7 @@ from tests.support.fake_coros_api import COROS_CREDS, easy_run_steps
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.plan_replies import (
     change, easy_run_workout, sample_adjustment, sample_plan, sample_situation)
+from tests.support.strength_replies import sample_strength_workout
 
 CREDS = {"CLAUDE_API_KEY": "sk-test-not-real"}
 
@@ -100,7 +101,7 @@ def test_adjust_plan_reports_a_stop_on_its_retry_and_returns_no_adjustment(stop)
 def test_adjust_plan_without_a_claude_key_is_an_api_error_not_a_crash():
     result = plan_adjustment.adjust_plan({}, SITUATION)
 
-    assert (result["ok"], result["status"], result["error_type"]) == (False, "api_error", "KeyError")
+    assert (result["ok"], result["status"], result["error_type"]) == (False, "api_error", "missing_key")
     assert isinstance(result["duration_ms"], int)
 
 
@@ -1054,7 +1055,8 @@ def test_a_run_moved_onto_either_edge_of_the_coachs_days_is_held_to_the_days_jus
         runs += [(f"outside-{index}", run_day.isoformat(), status(run_day)) for index, run_day in enumerate(outside)]
     database, user_id, plan_id, ids = _seeded(backend_db, *runs)
     if rule == "leg_day":
-        database.batch([strength_workout_row(user_id, plan_id, day=outside[0].isoformat())])
+        database.batch([strength_workout_row(user_id, plan_id, day=outside[0].isoformat(),  # full size
+                                             steps_json=json.dumps(sample_strength_workout()))])
     done_today = [WorkoutOutcome(ids[key], "Easy run", "completed", "a", 30.0, 30, None)
                   for key, run_day, run_status in runs if run_day == today.isoformat() and run_status == "completed"]
     move = change("move", ids["mover"], mover.isoformat(), day.isoformat())
@@ -1096,7 +1098,8 @@ def test_a_restart_run_on_either_edge_of_the_restart_weeks_is_held_to_the_days_j
     database, user_id, plan_id, _ = _seeded(backend_db, *runs)
     database.execute("UPDATE plans SET target_date = '2027-01-10' WHERE id = ?", (plan_id,))
     if rule == "leg_day":
-        database.batch([strength_workout_row(user_id, plan_id, day=leg_day.isoformat())])
+        database.batch([strength_workout_row(user_id, plan_id, day=leg_day.isoformat(),  # full size
+                                             steps_json=json.dumps(sample_strength_workout()))])
     start = date(2026, 11, 16)
     # The edge run, plus a Wednesday run in any other restart week (each needs one).
     restart_days = [day] + [restart_from + timedelta(days=offset + 2) for offset in range(0, shift, 7)
@@ -1142,16 +1145,18 @@ def test_tonights_data_carries_her_ratings_and_notes_for_done_runs_in_the_last_7
         feedback_row(user_id, ids["missed"], "easy"),
         feedback_row(user_id, ids["one_off"], "easy", hurts_at="2026-11-23T01:00:00+00:00"),
         feedback_row(user_id, ids["today"], "just_right"),
+        # Rated on the five-step scale by the new app: past what the old three ratings could say.
+        ("UPDATE workouts SET effort_rating = 'max_effort' WHERE id = ?", (ids["first_day"],)),
     ])
     client = FakeClient(text=json.dumps(sample_adjustment(no_change=True)))
 
     assert _adjust(database, user_id, DayComparison(outcomes=[], extras=[]), client).ok
 
     assert _nightly_data(client.calls[0])["recent_feedback"] == [
-        {"date": "2026-11-18", "session_type": "intervals", "felt": "hard", "note": "Legs felt heavy from the start.",
-         "hurts": False},
-        {"date": "2026-11-22", "session_type": "run", "felt": "easy", "note": None, "hurts": True},
-        {"date": "2026-11-24", "session_type": "easy_run", "felt": "just_right", "note": None, "hurts": False},
+        {"date": "2026-11-18", "session_type": "intervals", "effort_rating": "max_effort",
+         "note": "Legs felt heavy from the start.", "hurts": False},
+        {"date": "2026-11-22", "session_type": "run", "effort_rating": "light", "note": None, "hurts": True},
+        {"date": "2026-11-24", "session_type": "easy_run", "effort_rating": "moderate", "note": None, "hurts": False},
     ]
 
 
@@ -1189,8 +1194,8 @@ def test_tonights_data_carries_the_plans_split_and_the_rest_of_the_plan_week_pas
     assert (data["weekly_split"], data["later_in_plan_week"]) == ({"run_days": 3, "strength_days": 1}, later)
     assert data["heart_rate"] is None  # no values saved: the coach writes effort targets
     assert data["strength_days"] == [
-        {"date": "2026-12-04", "week": 3, "session_type": "strength", "title": "Legs and glutes"},
-        {"date": "2026-12-07", "week": 4, "session_type": "strength", "title": "Legs and glutes"}]
+        {"date": "2026-12-04", "week": 3, "session_type": "strength", "title": "Legs and glutes", "light": True},
+        {"date": "2026-12-07", "week": 4, "session_type": "strength", "title": "Legs and glutes", "light": True}]
 
 
 def test_a_check_ins_data_carries_her_strength_days_through_the_day_after_the_longest_restart(backend_db):

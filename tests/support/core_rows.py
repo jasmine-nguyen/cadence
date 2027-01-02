@@ -164,6 +164,15 @@ def strength_workout_row(user_id, plan_id, day=DAY, focus="legs", title="Legs an
                        session_type=focus, why_today="Keeps her legs strong for running.", **columns)
 
 
+def strength_set_row(user_id, workout_id, day, exercise_index, set_index, exercise_id, name, reps, weight,
+                     target_reps=10, volume=0):
+    """One saved GM2 set (`strength_sets`) of a strength day, as the nightly results step saves it; `reps` None = not
+    counted, `weight` and `volume` in Speediance's own unit."""
+    return ("INSERT INTO strength_sets (workout_id, user_id, scheduled_date, exercise_index, set_index, exercise_id,"
+            " exercise_name, target_reps, reps_done, weight_raw, volume_raw) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (workout_id, user_id, day, exercise_index, set_index, exercise_id, name, target_reps, reps, weight, volume))
+
+
 def paired_sends(database, user_id, columns):
     """Her sends as tuples of `columns`, by version, checked to be the same in `strength_pushes` and
     `strength_push_history` (the nightly push writes both together)."""
@@ -187,15 +196,18 @@ def strength_push_rows(user_id, workout_id, day, status="sent"):
     )
 
 
+SAVED_LEGS = '{"name": "legs saved", "exercises": []}'  # a light leg workout (no sets), so new leg days may copy it
+
+
 def saved_strength_workout_rows(user_id, plan_id, upper_core=True, workout=None):
     """Strength days holding saved GM2 workouts on a plan from Mon 30 Nov: a done leg day (Sun 6 Dec, workout
-    "legs saved") and, with `upper_core`, an older (Tue 1) and a newer (Sat 5) done upper/core day ("upper older",
+    `SAVED_LEGS`) and, with `upper_core`, an older (Tue 1) and a newer (Sat 5) done upper/core day ("upper older",
     "upper newer"); plus a replaced upper/core day on the latest date (Sun 13, "upper replaced"), never reused.
     `workout` (a steps_json string) replaces every one of those labels, for replies that read the exercises."""
     upper_title = "Upper body & core strength"
     upper = [("2026-12-01", "upper older"), ("2026-12-05", "upper newer")] if upper_core else []
     return [
-        strength_workout_row(user_id, plan_id, day="2026-12-06", steps_json=workout or "legs saved", status="completed"),
+        strength_workout_row(user_id, plan_id, day="2026-12-06", steps_json=workout or SAVED_LEGS, status="completed"),
         *[strength_workout_row(user_id, plan_id, day=day, focus="upper_core", title=upper_title,
                                steps_json=workout or label, status="completed") for day, label in upper],
         strength_workout_row(user_id, plan_id, day="2026-12-13", focus="upper_core", title=upper_title,

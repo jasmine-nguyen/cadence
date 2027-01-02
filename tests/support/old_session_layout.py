@@ -2,25 +2,12 @@
 `type IN ('run','walk','long')`, `done`, `watch_walk`; strength days in `strength_workouts`), filled with one row of
 every old type, status and the walk mark, for the move's tests.
 
-`apply_migrations_before(database, tmp_path, name)` applies every real migration numbered before `name`;
-`seed_old_session_layout(database)` saves the rows with plain SQL in the old column names (the shared row builders
+`apply_migrations_before` (`migrations.py`) builds that layout; `seed_old_session_layout(database)` saves the rows with plain SQL in the old column names (the shared row builders
 in `core_rows.py` write the current layout) and returns what each session must look like after the move."""
 
-from backend import db
 from tests.support.core_rows import CREATED_AT, adjustment_row, new_id, plan_row, user_row
 
-MOVE_MIGRATION = "0038_move_sessions_into_one_workouts_table.sql"
-
-
-def apply_migrations_before(database, tmp_path, name):
-    """Apply every real migration numbered before `name`, as a database that hasn't had it yet."""
-    before = tmp_path / "migrations"
-    before.mkdir()
-    for path in db.MIGRATIONS_DIR.glob("*.sql"):
-        if path.name < name:
-            (before / path.name).write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
-    db.apply_migrations(database, before)
-
+MOVE_MIGRATION = "move_sessions_into_one_workouts_table"
 
 _RUN_COLUMNS = ("id, user_id, plan_id, adjustment_id, scheduled_date, type, session_type, title, why_today, steps_json,"
                 " planned_duration_s, planned_distance_km, status, skip_reason, coros_name, coros_activity_id,"
@@ -41,7 +28,7 @@ def _old_run(workout_id, user_id, plan_id, day, type, session_type, status, adju
 
 def old_strength_row(strength_id, user_id, plan_id, day, focus, status, plan_json, session_minutes,
                      title="Gym day title"):
-    """A `strength_workouts` row in the old layout (from migration 0026 on, which added `session_minutes`)."""
+    """A `strength_workouts` row in the old layout (from when it got `session_minutes`)."""
     return ("INSERT INTO strength_workouts (id, user_id, plan_id, scheduled_date, focus, title, why_today, plan_json,"
             " status, created_at, session_minutes) VALUES (?, ?, ?, ?, ?, ?, 'Why this day.', ?, ?, ?, ?)",
             (strength_id, user_id, plan_id, day, focus, title, plan_json, status, CREATED_AT, session_minutes))

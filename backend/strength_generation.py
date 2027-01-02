@@ -16,26 +16,28 @@ workout through `speediance-cli push --dry-run`, which checks the format without
 
 import argparse
 import sys
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from itertools import groupby
 
 from backend.account_logins import user_credentials
 from backend.cli_errors import cli_failures, resolve_user_id
+from backend.coach_calls import CLIENT_TIMEOUT_S, ask_coach
 from backend.coros_client import CADENCE_WORKOUT_PREFIX, MELBOURNE
 from backend.db import Database, backend_name, connect
 from backend.exercise_catalog import format_catalog_for_prompt, read_exercise_catalog
 from backend.menstrual_cycle import read_period_starts, summarise_cycle
 from backend.plan_validation import STRENGTH_SESSION_ESTIMATE, TONE_SETS_PER_MUSCLE
-from backend.recovery_signals import RECOVERY_WINDOW_DAYS, read_daily_signals, summarise_recovery
+from backend.recovery_signals import read_recovery_summary
 from backend.secrets import get_secrets
 from backend.speediance_client import SpeedianceCliError, push_plan
+from backend.strength_progression import exercise_ceilings_kg
 from backend.weekly_split import (
     DEFAULT_STRENGTH_GOAL, DEFAULT_STRENGTH_SESSION_MINUTES, STRENGTH_GOALS, STRENGTH_SESSION_MINUTES,
 )
 from backend.workout_planner import STRENGTH_FOCUSES, format_failure
-from backend.workout_planners.claude import CLIENT_TIMEOUT_S, ask_claude
 
-# shortcut: each attachment's cautious default is also its ceiling until a later card reads what she lifted.
+# Each attachment's cautious default, and its ceiling for an exercise she hasn't done yet; for one she has, the
+# ceiling is what she lifted plus one step (`strength_progression.exercise_ceilings_kg`).
 STARTING_WEIGHTS_KG = {"barbell": 10, "dual_handles": 5, "single_handle": 3, "tricep_rope": 5, "bodyweight": 0}
 
 
@@ -48,26 +50,30 @@ def build_strength_request(database: Database, user_id: str, focus: str, today: 
                            session_minutes: int = DEFAULT_STRENGTH_SESSION_MINUTES,
                            strength_goal: str = DEFAULT_STRENGTH_GOAL) -> dict:
     """What the strength coach and the checks need. `exercises_by_id` is for the checks only; the session must fit
-    `session_minutes` (the length she picked for the plan). `strength_goal` tone caps the sets a muscle
+    `session_minutes` (the length she picked for the plan). `exercise_ceilings_kg`: the most for each exercise she has
+    done (else her attachment's starting weight). `strength_goal` tone caps the sets a muscle
     (`max_sets_per_muscle`; null: no cap).
-    The session is eased when asked, on poor recovery or in her cycle's easy window. A plan's standing workout
+    The session is eased when asked, on a legs day (always light), on poor recovery or in her cycle's easy window.
+    A plan's standing workout
     (`for_whole_plan`) ignores today's recovery and cycle: one bad day mustn't ease every strength day of the plan."""
     rows = read_exercise_catalog(database, user_id)
     if not rows:
         raise EmptyShortlistError("no exercise shortlist saved; run python -m backend.exercise_catalog first")
     recovery = cycle = None
     if not for_whole_plan:
-        signals = read_daily_signals(database, user_id, today - timedelta(days=RECOVERY_WINDOW_DAYS - 1), today)
-        recovery = summarise_recovery(signals, today)
+        recovery = read_recovery_summary(database, user_id, today)
         cycle = summarise_cycle(read_period_starts(database, user_id), today)
     return {
         "focus": focus,
         "catalog": format_catalog_for_prompt(rows),
         "exercises_by_id": {row["exercise_id"]: row for row in rows},
         "starting_weights_kg": dict(STARTING_WEIGHTS_KG),
+        "exercise_ceilings_kg": exercise_ceilings_kg(database, user_id),
         "recovery": recovery,
         "cycle": cycle,
-        "ease_off": bool(ease_off or (recovery and recovery["poor"]) or (cycle and "easy_days" in cycle)),
+        # A leg day may sit beside an easy run (`plan_validation.run_allowed_beside_leg_day`), so it's always light.
+        "ease_off": bool(ease_off or focus == "legs" or (recovery and recovery["poor"])
+                         or (cycle and "easy_days" in cycle)),
         "session_minutes": session_minutes,
         "session_estimate": dict(STRENGTH_SESSION_ESTIMATE),
         "strength_goal": strength_goal,
@@ -78,7 +84,7 @@ def build_strength_request(database: Database, user_id: str, focus: str, today: 
 def generate_strength_workout(creds: dict, request: dict, client=None, budget_s: float = CLIENT_TIMEOUT_S) -> dict:
     """Ask the coach, waiting at most `budget_s` for the call and its retry.
     Returns {ok, status, workout?, error_type?, problems?, usage, duration_ms}; never raises."""
-    return ask_claude(creds, lambda planner: planner.generate_strength_workout(request, budget_s), client)
+    return ask_coach(creds, lambda planner: planner.generate_strength_workout(request, budget_s), client)
 
 
 def to_speediance_plan(workout: dict) -> dict:

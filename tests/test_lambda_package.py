@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from backend import lambda_package
+from tests.support.migrations import migration_file
 from tests.support.repo import REPO_ROOT
 
 REAL_BACKEND = REPO_ROOT / "backend"
@@ -116,8 +117,9 @@ def test_build_zips_backend_source_and_linux_arm64_deps_reproducibly_without_loc
         "backend/db.py",
         "backend/nightly.py",
         "backend/workout_planners/claude.py",
+        "backend/coach_calls.py",
         "backend/prompts/coaching_rules.md",
-        "backend/migrations/0001_create_core_tables.sql",
+        f"backend/migrations/{migration_file('create_core_tables')}",
         "backend/config.example.yaml",
         "coros_mcp/__init__.py",
         "fake_dep/__init__.py",

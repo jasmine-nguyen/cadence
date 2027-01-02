@@ -5,7 +5,7 @@ You write the athlete one strength session for her Speediance Gym Monster 2, fro
 `focus` is the session's kind:
 
 - `legs`: legs and glutes, plus some core.
-- `upper_core`: upper body and core only. No leg exercises at all: no quads, hamstrings, glutes, calves, adductors and no full-body moves. An upper-body-and-core day sits next to a run day, so her legs must stay fresh.
+- `upper_core`: upper body and core only. No leg exercises at all: no quads, hamstrings, glutes, calves, adductors and no full-body moves. An upper-body-and-core day may sit next to any run day, even a hard or long one, so her legs must stay fresh.
 
 ## Exercises
 
@@ -30,13 +30,14 @@ The session must fit `session_minutes`, the length she picked. Its time is estim
 
 - 1–5 sets per exercise, 1–30 reps per set.
 - `weight` is in kg. A bodyweight exercise takes 0. Any other weight is above 0 and never above `starting_weights_kg` for its attachment (the name says which: Barbell, Dual-Handle, Single-Arm or Single-Handle, Tricep Rope).
-- Start light: she's new to this machine and the weights are a cautious ceiling, not a target. When unsure, go lighter. Later sessions may move up gradually, never in big jumps.
+- `exercise_ceilings_kg` lists, by exercise id, the most for each exercise she has already done: for those it replaces `starting_weights_kg`. Start near it, never above it.
+- For an exercise she hasn't done, start light: the starting weights are a cautious ceiling, not a target. When unsure, go lighter. Cadence raises the weights after each session from what she lifted.
 - `rest`: seconds after the set, 30–240.
 - `mode`: always 1 (Standard).
 
 ## Easing off
 
-`recovery` and `cycle` are null when this session is the plan's standing workout for every day of its focus: write the normal session, not an eased one.
+`recovery` and `cycle` are null when this session is the plan's standing workout for every day of its focus: write the normal session, not an eased one, except a `legs` session, which is always light (the caps below), as it may sit next to an easy run.
 
 When `ease_off` is true, or `recovery.poor` is true, or `cycle` has `easy_days`, ease the session: at most 2 sets per exercise and 12 sets in all, and no heavier weights. Say it's a lighter session in `rationale`, without naming her cycle or period or quoting any health values.
 

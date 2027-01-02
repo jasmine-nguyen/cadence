@@ -1,8 +1,8 @@
 import React, { useMemo } from 'react';
-import { View, StyleSheet } from 'react-native';
+import { Pressable, View, StyleSheet } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { BriefingPanel, Text } from '@/components';
-import { Dumbbell, Lightbulb } from '@/components/icons';
+import { Text } from '@/components';
+import { ChevronRight, Dumbbell } from '@/components/icons';
 import { fetchStrengthDay } from '@/api/server';
 import { reloadFailed } from '@/api/serverLoadState';
 import { useServerData } from '@/api/useServerData';
@@ -10,9 +10,9 @@ import { ActionRow } from '@/features/workout/ActionRow';
 import { SkipSheet } from '@/features/workout/SkipSheet';
 import { NO_EXERCISES_YET, strengthViewFromReply } from '@/features/workout/strengthView';
 import { useStrengthActions } from '@/features/workout/useStrengthActions';
-import { isGone, WorkoutListHeading, WorkoutPage, WorkoutPageLoading } from '@/features/workout/WorkoutPage';
+import { isGone, WorkoutListHeading, WorkoutPage, WorkoutPageLoading, WorkoutWhy } from '@/features/workout/WorkoutPage';
 import { NumberedCard } from '@/features/workout/WorkoutSteps';
-import { screenPadding } from '@/theme';
+import { colors, screenPadding } from '@/theme';
 
 /** Strength Detail: a strength day opened from Today or Plan (by id), with its exercises, Mark done and Skip. */
 export default function StrengthDetail() {
@@ -34,11 +34,7 @@ export default function StrengthDetail() {
       onReloadFailed={reloadFailed(result) ? reload : undefined}
       sheet={<SkipSheet skip={skip} />}
     >
-      {view.why ? (
-        <BriefingPanel icon={Lightbulb} label="Why this day" surface="card" style={styles.why}>
-          <Text variant="bodySmall">{view.why}</Text>
-        </BriefingPanel>
-      ) : null}
+      <WorkoutWhy label="Why this day" why={view.why} />
 
       {view.canSkip || view.canMarkDone ? (
         <ActionRow
@@ -48,28 +44,53 @@ export default function StrengthDetail() {
         />
       ) : null}
 
-      <WorkoutListHeading icon={Dumbbell} label="Exercises" />
+      <WorkoutListHeading icon={Dumbbell} label={view.exercisesHeading} />
       <View style={styles.exercises}>
         {view.exercises.length ? (
-          view.exercises.map((exercise, index) => (
-            <NumberedCard key={index} index={index + 1}>
-              <Text variant="bodySmall" weight="600">
-                {exercise.title}
-              </Text>
-              {exercise.sets.map((set, i) => (
-                <View key={i} style={styles.setRow}>
-                  <Text variant="meta" color="textSecondary" style={styles.load}>
-                    {set.load}
+          view.exercises.map((exercise, index) => {
+            const card = (
+              <NumberedCard key={index} index={index + 1}>
+                <View style={styles.titleRow}>
+                  <Text variant="bodySmall" weight="600" style={styles.load}>
+                    {exercise.title}
                   </Text>
-                  {set.rest ? (
-                    <Text variant="meta" color="textSecondary">
-                      {set.rest}
-                    </Text>
+                  {exercise.exerciseId ? (
+                    <ChevronRight size={16} color={colors.textSecondary} strokeWidth={2} />
                   ) : null}
                 </View>
-              ))}
-            </NumberedCard>
-          ))
+                {exercise.sets.map((set, i) => (
+                  <View key={i} style={styles.setRow}>
+                    <Text variant="meta" color="textSecondary" style={styles.load}>
+                      {set.load}
+                    </Text>
+                    {set.rest ? (
+                      <Text variant="meta" color="textSecondary">
+                        {set.rest}
+                      </Text>
+                    ) : null}
+                  </View>
+                ))}
+                {exercise.note ? (
+                  <Text variant="meta" color="textSecondary" style={styles.note}>
+                    {exercise.note}
+                  </Text>
+                ) : null}
+              </NumberedCard>
+            );
+            // A done exercise opens its history; the plan's exercises stay plain.
+            return exercise.exerciseId ? (
+              <Pressable
+                key={index}
+                accessibilityRole="button"
+                accessibilityLabel={`${exercise.title}: your history`}
+                onPress={() => router.push(`/workout/exercise?id=${exercise.exerciseId}`)}
+              >
+                {card}
+              </Pressable>
+            ) : (
+              card
+            );
+          })
         ) : (
           <Text variant="body" color="textSecondary">
             {NO_EXERCISES_YET}
@@ -81,8 +102,9 @@ export default function StrengthDetail() {
 }
 
 const styles = StyleSheet.create({
-  why: { marginHorizontal: screenPadding.content, marginTop: 18 },
   exercises: { paddingHorizontal: screenPadding.content, marginTop: 10, gap: 10 },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   setRow: { flexDirection: 'row', gap: 10, marginTop: 3 },
   load: { flex: 1 },
+  note: { marginTop: 6 },
 });

@@ -169,7 +169,7 @@ Completed runs list → tappable detail. Tab: **Activities**.
 
 ### 8 · Post-Workout Feedback
 Quick effort check reached from Today·Completed.
-- **Prompt (bottom sheet over completed workout).** Backdrop dim+blur. Grab handle. H2 "How did it feel?" + copy. **Three big options**: **Easy** (green smile), **Just right** (cyan neutral, selected = cyan border+tint), **Hard** (gold frown). Optional **note field** ("Add a note (optional)…"). **Save feedback** cyan CTA + "Skip" text button. This is the beginner-friendly RPE — maps to Runna's thumbs but softer.
+- **Prompt (bottom sheet over completed workout).** Backdrop dim+blur. Grab handle. H2 "How did it feel?" + copy. **One row of five plain emoji** in the COROS watch's order (Very Light, Light, Moderate, Hard, Max Effort; no boxes, unpicked ones dimmed), with only the picked one's label below in cyan (each emoji carries its label for screen readers). Optional **note field** ("Add a note (optional)…"). **Save feedback** cyan CTA + "Skip" text button. This is the beginner-friendly RPE — maps to Runna's thumbs but softer.
 - **Saved.** Green success disc + check, "Logged — nice work", "You marked this one **just right**. Your coach will keep Friday at a similar effort." **Next up** card (cyan clock tile + "Friday · Walk-Run · 2.5 km"). **Back to today** cyan CTA.
 
 ### 9 · Missed-session check-in
@@ -200,7 +200,7 @@ Shown once the plan's **final session** is completed. Every number is derived fr
 - **Plan:** week chips switch the visible week; vertical scroll pages weeks. **Long-press a session card → drag to another day → release to reschedule**; the coach re-balances the rest of the week (use the repo's draggable/reorderable list or a gesture-handler pan). Pause control → pause sheet.
 - **Insights:** read-only; cards populate as data arrives (COROS/Intervals + logged runs). Shoe card nudges to replace once mileage nears the Settings threshold. Building state upgrades to full dashboard automatically.
 - **Activities:** tap a row → Detail. Filter icon opens type/date filters (not drawn — use the repo's filter pattern).
-- **Feedback:** Easy/Just right/Hard single-select; optional note; Save → Saved confirmation → Back to today. Skip dismisses with no rating.
+- **Feedback:** the watch's five-step effort scale, single-select (Moderate by default); optional note; Save → Saved confirmation → Back to today. Skip dismisses with no rating.
 - **Check-in:** triggered by ≥2–3 consecutive missed sessions. Reason single-select; "Adjust my plan" runs the AI re-plan → Adjusted summary → Plan. "Keep it as is" / ✕ dismisses without change.
 - **Plan finished:** Today·Finished auto-presents Plan·Finished once; "See your journey" reopens it. "Set up my next plan" → Onboarding step 3 with the chosen goal selected and profile / background / days-per-week kept (target date cleared). Back from step 3 returns to Plan·Finished. "Build my plan" → Generating → Today·Planned (modal cleared). ✕ / "Not now" dismisses to Today·Finished.
 - **Settings:** toggles persist immediately; reminder time + units + shoe threshold open pickers/steppers; Pause plan → sheet → paused state; Sign out confirms then returns to Login.

@@ -13,10 +13,12 @@ from backend.planned_workouts import COMPLETE_SHARE, planned_minutes
 
 LONGER_SHARE = 1.1  # past this share of the planned minutes, nudge her to hold back (conservative coaching)
 
-_FELT_LEAD_INS = {
+_EFFORT_LEAD_INS = {
+    "very_light": "It felt very light, a good sign: ",
+    "light": "It felt light, a good sign: ",
+    "moderate": "Moderate is where you want to be: ",
     "hard": "It felt hard, so rest up well: ",
-    "easy": "It felt easy, a good sign: ",
-    "just_right": "Just right is where you want to be: ",
+    "max_effort": "That was a max effort, so rest up well: ",
 }
 
 
@@ -53,10 +55,11 @@ def _whats_next(next_run: dict | None, today: date) -> str:
     return f"rest tomorrow, then {next_run['title']} on {when}."
 
 
-def post_run_message(run: dict, felt: str | None, next_run: dict | None, units: str, today: date) -> str:
-    """The line for today's done `run` (a `read_plan_workouts` row), with her rating ('easy', 'just_right',
-    'hard' or None), the next planned session ({date, title, minutes} or None) and her units ('km' or 'mi')."""
-    lead_in = _FELT_LEAD_INS.get(felt, "")
+def post_run_message(run: dict, effort_rating: str | None, next_run: dict | None, units: str, today: date) -> str:
+    """The line for today's done `run` (a `read_plan_workouts` row), with her five-step rating
+    (`workout_feedback.EFFORT_RATINGS` or None), the next planned session ({date, title, minutes} or None) and her
+    units ('km' or 'mi')."""
+    lead_in = _EFFORT_LEAD_INS.get(effort_rating, "")
     next_part = _whats_next(next_run, today)
     if not lead_in:
         next_part = next_part[0].upper() + next_part[1:]

@@ -7,6 +7,7 @@ import { mockAppStateChanges } from '@/test-support/appState';
 import { restDay, runDay, type ReplyDay } from '@/test-support/planReply';
 import { mockAlert } from '@/test-support/alert';
 import { buttonsLabelled, pressableLabelled, textIn } from '@/test-support/rendered';
+import { unmountAfterTest } from '@/test-support/unmountAfterTest';
 import { seedSettings } from '@/state/data';
 import { isoDaysBetween } from '@/state/dates';
 // The Today screen (Expo Router owns app/, so its test lives here with its header).
@@ -78,7 +79,7 @@ function renderTodayScreen(reply: TodayReply, store: Record<string, unknown> = {
   act(() => {
     tree = TestRenderer.create(<Today />);
   });
-  return tree;
+  return unmountAfterTest(tree);
 }
 
 describe("Today screen's header on a finished day", () => {
@@ -118,7 +119,7 @@ describe("Today screen's Nice work card on a finished day", () => {
     expect(buttonsLabelled(tree, 'How did it feel?')).toHaveLength(1);
 
     const reply = completedReply(4, 4);
-    mockStore = { ...mockStore, today: { ...reply, result: { ...reply.result, felt: 'just_right' } } };
+    mockStore = { ...mockStore, today: { ...reply, result: { ...reply.result, effortRating: 'max_effort' } } };
     act(() => tree.update(<Today />));
     expect(buttonsLabelled(tree, 'How did it feel?')).toHaveLength(0);
     expect(buttonsLabelled(tree, 'Summary')).toHaveLength(1);

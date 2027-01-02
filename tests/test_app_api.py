@@ -6,6 +6,7 @@ database is a real boundary here (`backend_db`: local SQLite and fake Turso).
 
 import http.client
 import json
+import logging
 import sqlite3
 import subprocess
 import sys
@@ -16,8 +17,11 @@ import pytest
 
 from backend import app_api, coach_limits, db, plan_generation_runs, workout_detail
 from backend.account_logins import user_credentials
+from backend.coros_client import MELBOURNE
+from backend.nightly_plan_changes import apply_nightly_plan_changes
 from backend.app_api import Response, handle_request
 from backend.user_time_zone import utc_stamp
+from backend.workout_comparison import DayComparison
 from backend.workout_steps import coros_steps, easy_distance_steps, read_heart_rate
 from tests.support.account_logins import KEY_SECRETS, STORED_COROS, STORED_SPEEDIANCE, TEST_CREDS_KEY, store_login
 from tests.support.account_logins import STORED_LOGIN_KEYS, store_logins_from
@@ -28,10 +32,13 @@ from tests.support.core_rows import planned_dates, save_adjustment, seed_user_wi
 from tests.support.core_rows import JAS_BANDS, set_heart_rate, set_timezone, user_row, watch_walk_row, workout_row
 from tests.support.database import CountingDatabase
 from tests.support.fake_open_meteo import open_meteo_hours
+from tests.support.fake_coros_api import INTERVALS_30, timed_run
 from tests.support.frozen_clock import frozen_datetime
+from tests.support.health_summaries import POOR_RECOVERY
 from tests.support.login_claims import login_claims
 from tests.support.plan_goals import ONBOARDING_BODY, ONBOARDING_BODY_WITH_STRENGTH, onboarding_body
-from tests.support.strength_replies import sample_strength_workout
+from tests.support.strength_replies import FULL_LEGS, LIGHT_LEGS, sample_strength_workout
+from tests.support.strength_sets import save_session, save_sets
 
 JAS_EMAIL = "jas@example.test"
 INVITED = frozenset({JAS_EMAIL})
@@ -188,12 +195,14 @@ def test_the_activities_list_and_a_runs_page_show_the_users_saved_done_runs_by_m
     ])
     aug_easy = {
         "id": "aug-easy", "title": "Easy run", "type": "run", "dateLabel": "Mon 3 Aug · 6:05am",
-        "distance": "3.00 km", "movingTime": "32:30", "avgPace": "10:50", "avgHr": "141", "felt": "easy",
+        "distance": "3.00 km", "movingTime": "32:30", "avgPace": "10:50", "avgHr": "141", "effortRating": "light",
+        "felt": "easy",
         "splits": [],
     }
     jul_long = {
         "id": "jul-long", "title": "Long run", "type": "run", "dateLabel": "Wed 15 Jul · 6:12pm",
-        "distance": "6.50 km", "movingTime": "1:05:00", "avgPace": "10:00", "avgHr": "150", "felt": "hard",
+        "distance": "6.50 km", "movingTime": "1:05:00", "avgPace": "10:00", "avgHr": "150", "effortRating": "hard",
+        "felt": "hard",
         "splits": [],
     }
 
@@ -667,7 +676,7 @@ def test_today_completed_carries_the_coachs_line_in_her_units_with_her_rating_an
     message = _today(database, sub)["result"]["coachMessage"]
 
     # 2.55 km is 1.58 mi; 1530 s over it is 16:06 per mile.
-    for fragment in ("1.58 mi", "25:30", "16:06 /mi", "It felt easy", "rest tomorrow, then Long run on Friday"):
+    for fragment in ("1.58 mi", "25:30", "16:06 /mi", "It felt light", "rest tomorrow, then Long run on Friday"):
         assert fragment in message, (fragment, message)
     assert "km" not in message and "knee" not in message
     # Built on each load from saved data: the same reply again, and nothing written.
@@ -901,6 +910,36 @@ def _workout(database, sub, workout_id):
     return handle_request(database, "GET", f"/workouts/{workout_id}", _claims(sub), None, INVITED)
 
 
+def test_an_eased_run_says_why_on_today_and_its_run_page_and_an_older_eased_run_keeps_its_line(
+    backend_db, monkeypatch
+):
+    # The night of Tue 24 Nov eases Wed 25 Nov's intervals on poor recovery (to Fri 27 Nov). On Wed morning Today and
+    # the run page give the reason in plain words; a run eased before reasons were saved keeps its neutral line.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 20, 0, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([
+        plan_row(plan_id, sub),
+        workout_row(sub, plan_id, **dict(INTERVALS_30, day="2026-11-25", workout_id="intervals")),
+        workout_row(sub, plan_id, **dict(timed_run("Easy run", "easy_run", 30), day="2026-12-02",
+                                         workout_id="eased-before", why_today="Eased to an easy run tonight.")),
+    ])
+    outcome = apply_nightly_plan_changes(database, sub, date(2026, 11, 24), DayComparison([], []), [],
+                                         POOR_RECOVERY, None, datetime(2026, 11, 24, 22, tzinfo=MELBOURNE),
+                                         missed_run=False)
+    assert outcome.changes == 1, outcome.lines
+    reason = "Your recovery has been low, so hard and long runs are easy until 27 Nov."
+
+    workout = _today(database, sub)["workout"]
+    assert (workout["date"], workout["sessionType"], workout["why"]) == ("2026-11-25", "easy_run", reason)
+    assert _workout(database, sub, workout["id"]).body["why"] == reason
+    assert _workout(database, sub, "eased-before").body["why"] == "Eased to an easy run tonight."
+
+    # [A4] Once she skips the eased run, its page no longer gives the reason: only the neutral line.
+    assert _skip(database, workout["id"], {"reason": "too-busy"}, _claims(sub)).status == 200
+    assert _workout(database, sub, workout["id"]).body["why"] == "Eased to an easy run tonight."
+
+
 def test_a_planned_run_opens_with_its_plan_week_date_minutes_and_the_watchs_own_steps_as_blocks(
     backend_db, monkeypatch
 ):
@@ -943,6 +982,7 @@ def test_a_planned_run_opens_with_its_plan_week_date_minutes_and_the_watchs_own_
         "onWatchToday": False,
         "blocks": _WALK_RUN_DISPLAY,
         "easySession": True,
+        "why": None,
     })
 
     for workout_id, status, skip_reason in [
@@ -1327,7 +1367,7 @@ def test_patch_me_accepts_the_edges_of_each_setting_and_refuses_values_just_past
 
 def test_she_can_save_and_clear_her_heart_rate_through_patch_me_and_a_bad_pair_is_refused_without_echoing_it(
         backend_db):
-    # Threshold and max heart rate are saved as a pair (whole bpm, threshold below max, migration 0023's ranges) and
+    # Threshold and max heart rate are saved as a pair (whole bpm, threshold below max, the database's ranges) and
     # turn on the watch's heart-rate targets; both null clears them back to effort targets.
     database = backend_db[0]
     db.apply_migrations(database)
@@ -1724,6 +1764,26 @@ def test_she_can_pause_the_real_plan_and_resume_it_from_tomorrow_or_after_10pm_f
     assert stranger.status == 403
 
 
+def test_an_app_resume_names_the_leg_day_it_took_off_beside_a_moved_long_run(backend_db, monkeypatch):
+    # Tue 1 Dec, 21:00 Melbourne: back tomorrow, so Tuesday's long run moves a day to Wed 2, beside Thursday 3's light
+    # leg day. The plan has no upper-body-and-core workout to copy, so the leg day is taken off, and the reply says so.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([
+        plan_row(plan_id, sub, status="paused", paused_on="2026-12-01", strength_days_per_week=1),
+        workout_row(sub, plan_id, day="2026-12-01", session_type="long_easy_run", planned_duration_seconds=2700),
+        strength_workout_row(sub, plan_id, day="2026-12-03", strength_id="legs-thu",
+                             steps_json=LIGHT_LEGS),
+    ])
+
+    resumed = _plan_change(database, sub, "resume")
+
+    assert (resumed.status, resumed.body["legDays"]) == (
+        200, {"madeUpperCore": [], "removed": ["2026-12-03"], "alreadySent": []})
+    assert _strength_statuses(database) == {"legs-thu": "replaced"}
+
+
 def test_an_app_resume_that_loses_the_race_to_the_nightly_resume_is_refused_and_moves_nothing_again(
     backend_db, monkeypatch
 ):
@@ -1821,12 +1881,14 @@ def test_saving_how_her_done_run_felt_stores_it_once_shows_her_next_run_and_tags
 
     next_up = {"date": "2026-11-27", "title": "Tempo run", "minutes": 25}
     first = post("done-today", {"felt": "just_right"})
-    assert (first.status, first.body) == (200, {"felt": "just_right", "note": None, "nextUp": next_up})
+    assert (first.status, first.body) == (200, {"effortRating": "moderate", "felt": "just_right", "note": None,
+                                                "nextUp": next_up})
 
     # Saving again overwrites: still one row, now with her note (500 characters is the most allowed).
     note = "Legs heavy on the hill. " + "x" * 476
     second = post("done-today", {"felt": "hard", "note": note})
-    assert (second.status, second.body) == (200, {"felt": "hard", "note": note, "nextUp": next_up})
+    assert (second.status, second.body) == (200, {"effortRating": "hard", "felt": "hard", "note": note,
+                                                  "nextUp": next_up})
     assert _feedback_rows(database) == [{"workout_id": "done-today", "felt": "hard", "note": note}]
 
     detail = handle_request(database, "GET", "/activities/done-today", _claims(sub), None, INVITED)
@@ -1839,6 +1901,72 @@ def test_saving_how_her_done_run_felt_stores_it_once_shows_her_next_run_and_tags
         assert post("done-today", body).status == 200
         page = handle_request(database, "GET", "/activities/done-today", _claims(sub), None, INVITED).body
         assert (page["note"], page["hurts"]) == (body.get("note"), hurts), body
+
+
+def test_she_rates_a_done_run_on_the_five_step_effort_scale_and_older_apps_sending_three_ratings_keep_working(
+    backend_db, monkeypatch, capsys, caplog
+):
+    caplog.set_level(logging.DEBUG)  # so the check at the end sees every log line, not only warnings
+    # Wed 25 Nov in Melbourne: today's run is done, with nothing planned after it.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([
+        plan_row(plan_id, sub),
+        workout_row(sub, plan_id, day="2026-11-25", status="completed", workout_id="done-today",
+                    coros_activity_id="act-1", planned_duration_seconds=1800, actual_duration_seconds=1800,
+                    actual_distance_km=3.0),
+    ])
+
+    def post(body):
+        path = "/".join(["", "workouts", "done-today", "feedback"])
+        return handle_request(database, "POST", path, _claims(sub), body, INVITED)
+
+    def stored():
+        [workout] = database.execute("SELECT effort_rating FROM workouts WHERE id = 'done-today'")
+        [feedback] = database.execute("SELECT felt FROM feedback WHERE workout_id = 'done-today'")
+        return workout["effort_rating"], feedback["felt"]
+
+    # A rating outside the five steps, an old rating sent as the new one, or a bad old one beside a good new one.
+    for body in ({"effortRating": "great"}, {"effortRating": "easy"}, {"effortRating": "hard", "felt": "great"},
+                 {"effortRating": "great", "felt": "hard"}):
+        response = post(body)
+        assert (response.status, response.body) == (400, {"error": "bad request body"}), body
+    assert database.execute("SELECT id FROM feedback") == []
+
+    # The new app sends the five-step rating; the reply and `feedback.felt` carry its nearest old rating too.
+    saved = post({"effortRating": "max_effort"})
+    assert (saved.status, saved.body) == (200, {"effortRating": "max_effort", "felt": "hard", "note": None,
+                                                "nextUp": None})
+    assert stored() == ("max_effort", "hard")
+
+    # An older app re-saving the same run (it only knows "hard") to add a note keeps Max Effort; an empty new rating
+    # counts as none sent.
+    for body in ({"felt": "hard", "note": "windy"}, {"effortRating": None, "felt": "hard", "note": "windy"}):
+        resaved = post(body)
+        assert (resaved.status, resaved.body) == (200, {"effortRating": "max_effort", "felt": "hard", "note": "windy",
+                                                        "nextUp": None}), body
+        assert stored() == ("max_effort", "hard"), body
+
+    # A different old rating from an older app maps onto the scale: easy is Light, just right is Moderate.
+    for felt, effort_rating in (("easy", "light"), ("just_right", "moderate")):
+        reply = post({"felt": felt})
+        assert (reply.status, reply.body["effortRating"], reply.body["felt"]) == (200, effort_rating, felt), felt
+        assert stored() == (effort_rating, felt)
+
+    # Very Light's nearest old rating is easy. Today and her run's page show both, so older apps still read it.
+    assert post({"effortRating": "very_light"}).body["felt"] == "easy"
+    assert stored() == ("very_light", "easy")
+    result = _today(database, sub)["result"]
+    assert (result["effortRating"], result["felt"]) == ("very_light", "easy")
+    page = handle_request(database, "GET", "/activities/done-today", _claims(sub), None, INVITED).body
+    assert (page["effortRating"], page["felt"]) == ("very_light", "easy")
+
+    # Ratings are health data: saving and reading them prints and logs none.
+    printed = capsys.readouterr()
+    logged = printed.out + printed.err + caplog.text
+    for rating in ("very_light", "max_effort", "just_right", "moderate"):
+        assert rating not in logged, rating
 
 
 def _reschedule(database, sub, workout_id, body):
@@ -2167,7 +2295,24 @@ def test_a_strength_day_opens_with_its_exercises_and_says_what_she_can_still_do(
     assert body == {
         "id": "today", "title": "Legs and glutes", "status": "today", "exercises": leg_workout["exercises"],
         "date": "2026-11-25", "minutes": 45, "why": "Keeps her legs strong for running.",
-        "canSkip": True, "canMarkDone": True,
+        "canSkip": True, "canMarkDone": True, "results": None,
+    }
+
+    # A done day shows what she lifted, as the nightly check saved it from the GM2 (exercise and set order kept).
+    database.execute("UPDATE workouts SET actual_duration_seconds = 1920, strength_volume_raw = 196 WHERE id = 'done'")
+    save_sets(database, sub, "done", "2026-11-23", [
+        (1, 1, 202, "Barbell Back Squat", 10, 8, 8, 64),
+        (0, 0, 201, "Jumping Jack", 20, None, 0, 0),
+        (1, 0, 202, "Barbell Back Squat", 10, 10, 8, 80),
+    ])
+    assert detail("done").body["results"] == {
+        "minutes": 32, "volumeKg": 196, "calories": None, "exercises": [
+            {"id": 201, "title": "Jumping Jack", "scores": None,
+             "sets": [{"targetReps": 20, "reps": None, "weightKg": 0, "maxHeartRate": None}]},
+            {"id": 202, "title": "Barbell Back Squat", "scores": None, "sets": [
+                {"targetReps": 10, "reps": 10, "weightKg": 8, "maxHeartRate": None},
+                {"targetReps": 10, "reps": 8, "weightKg": 8, "maxHeartRate": None}]},
+        ],
     }
 
     def offers(strength_id):
@@ -2187,6 +2332,84 @@ def test_a_strength_day_opens_with_its_exercises_and_says_what_she_can_still_do(
     # Paused: the day is on hold and neither can be done.
     database.execute("UPDATE plans SET status = 'paused', paused_on = '2026-11-25' WHERE id = ?", (plan_id,))
     assert offers("today") == ("onhold", False, False)
+
+
+@pytest.mark.parametrize("entry, line", [
+    ({"reason": "step_weight", "weightKg": 5.5, "reps": None}, "Up to 5.5 kg: you hit every rep last time."),
+    ({"reason": "step_reps", "weightKg": 8, "reps": 12}, "Up to 12 reps: you hit every rep last time."),
+    ({"reason": "raised", "weightKg": 5.5, "reps": None}, "5.5 kg: where you finished last time."),
+    ({"reason": "lowered", "weightKg": 4, "reps": None}, "4 kg: the weight you dropped to last time."),
+    ({"reason": "held_missed", "weightKg": 8, "reps": None}, "Same again: a few reps short last time."),
+    ({"reason": "down", "weightKg": 4.5, "reps": None}, "Down to 4.5 kg: reps were short twice in a row."),
+    ({"reason": "held_easy", "weightKg": 8, "reps": None}, "Same weight: an easier few days."),
+    ({"reason": "after_break", "weightKg": 4.5, "reps": None}, "Down to 4.5 kg: easing back in after a break."),
+    ({"reason": "first_time", "weightKg": 8, "reps": None}, None),
+    ({"reason": "unreadable", "weightKg": 8, "reps": None}, None),
+])
+def test_an_upcoming_strength_day_says_why_each_exercises_weight_or_reps_changed(backend_db, monkeypatch, entry, line):
+    # 14:30 UTC on Tue 24 Nov is Wed 25 Nov in Melbourne; the leg day is tomorrow, with the nightly step's reason
+    # saved for its Barbell Back Squat (202). A day with no saved reason says nothing.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([
+        plan_row(plan_id, sub, strength_days_per_week=2),
+        strength_workout_row(sub, plan_id, day="2026-11-26", strength_id="tomorrow",
+                             steps_json=json.dumps(sample_strength_workout())),
+        strength_workout_row(sub, plan_id, day="2026-11-27", strength_id="no-reason",
+                             steps_json=json.dumps(sample_strength_workout())),
+    ])
+    held = entry["reason"] == "held_easy"
+    database.execute("UPDATE workouts SET strength_progress_json = ? WHERE id = 'tomorrow'",
+                     (json.dumps({"held": held, "exercises": {"202": entry}}),))
+
+    reply = _workout(database, sub, "tomorrow")
+    assert reply.status == 200
+    assert (reply.body.get("progress") or {}) == ({"202": line} if line else {})
+    assert not _workout(database, sub, "no-reason").body.get("progress")
+
+    # [A5] Once the GM2's results are in, the page shows what she lifted, not why the plan changed.
+    save_sets(database, sub, "tomorrow", "2026-11-26", [(1, 0, 202, "Barbell Back Squat", 10, 10, 8, 80)])
+    done = _workout(database, sub, "tomorrow").body
+    assert done["results"] and "progress" not in done
+
+
+def test_an_exercises_page_shows_her_own_history_of_it_and_any_other_exercise_or_id_is_not_found(
+    backend_db, monkeypatch
+):
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 3, 1, 0, tzinfo=timezone.utc))
+    plan_id, stranger_plan = new_id(), new_id()
+    database.batch([plan_row(plan_id, sub, strength_days_per_week=2), user_row("someone-else"),
+                    plan_row(stranger_plan, "someone-else")])
+    # Her two Seated Row sessions (an uncounted warm-up set in the second), and someone else's heavier ones.
+    first = save_session(database, sub, plan_id, "2026-11-23", [(0, 0, 202, "Seated Row", 10, 10, 4, 40)], 40)
+    second = save_session(database, sub, plan_id, "2026-11-30", [
+        (0, 0, 202, "Seated Row", 10, None, 0, 0), (0, 1, 202, "Seated Row", 10, 12, 5, 60)], 60)
+    save_session(database, "someone-else", stranger_plan, "2026-11-30", [(0, 0, 202, "Seated Row", 10, 10, 30, 300)])
+    save_session(database, "someone-else", stranger_plan, "2026-11-29", [(0, 0, 777, "Cable Fly", 10, 10, 9, 90)])
+
+    def exercise(exercise_id):
+        return handle_request(database, "GET", f"/strength/exercises/{exercise_id}", _claims(sub), None, INVITED)
+
+    reply = exercise(202)
+    assert reply.status == 200
+    assert reply.body == {
+        "id": 202, "title": "Seated Row",
+        "best": {"weightKg": 5, "reps": 12, "date": "2026-11-30"},
+        "points": [{"date": "2026-11-23", "weightKg": 4, "reps": 10}, {"date": "2026-11-30", "weightKg": 5, "reps": 12}],
+        "recent": [
+            {"workoutId": second, "date": "2026-11-30",
+             "sets": [{"reps": None, "weightKg": 0}, {"reps": 12, "weightKg": 5}]},
+            {"workoutId": first, "date": "2026-11-23", "sets": [{"reps": 10, "weightKg": 4}]},
+        ],
+        "sessionsNeeded": 1,
+    }
+    # Someone else's exercise, one she's never done and ids that aren't a positive whole number: not found, unechoed.
+    # [A1] a whole number too big for the database is still an exercise she's never done
+    for exercise_id in (777, 999, "abc", 0, -202, "2.5", "9" * 20):
+        missing = exercise(exercise_id)
+        assert (missing.status, missing.body) == (404, {"error": "not found"}), exercise_id
 
 
 def _mark_done(database, sub, workout_id):
@@ -2274,7 +2497,7 @@ def test_she_can_mark_a_strength_day_done_today_or_in_the_past_week_and_other_da
 
 def test_a_run_moved_next_to_a_saved_leg_strength_day_is_refused_and_saves_nothing(backend_db, monkeypatch):
     # Tue 1 Dec at 21:00 Melbourne: the earliest move day is Wed 2. Week Mon 30 Nov - Sun 6 Dec has one run
-    # (Wed 2) and a leg day on Fri 4: the day before and after it are off limits for a run.
+    # (Wed 2) and a full-size leg day on Fri 4: the day before and after it are off limits for a run.
     database = backend_db[0]
     sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc))
     plan_id = new_id()
@@ -2282,7 +2505,8 @@ def test_a_run_moved_next_to_a_saved_leg_strength_day_is_refused_and_saves_nothi
         plan_row(plan_id, sub, strength_days_per_week=1),
         workout_row(sub, plan_id, day="2026-12-02", workout_id="wed", session_type="easy_run",
                     planned_duration_seconds=1800),
-        strength_workout_row(sub, plan_id, day="2026-12-04", strength_id="legs-fri"),
+        strength_workout_row(sub, plan_id, day="2026-12-04", strength_id="legs-fri",
+                             steps_json=FULL_LEGS),
     ])
     before = _live_runs(database, plan_id)
 
@@ -2293,6 +2517,11 @@ def test_a_run_moved_next_to_a_saved_leg_strength_day_is_refused_and_saves_nothi
 
     # Two days clear of the leg day is fine.
     assert _reschedule(database, sub, "wed", {"date": "2026-12-06"}).status == 200
+    # Once the leg day is light, the easy run may go the day after it.
+    database.execute("UPDATE workouts SET steps_json = ? WHERE id = 'legs-fri'",
+                     (LIGHT_LEGS,))
+    [moved] = database.execute("SELECT id FROM workouts WHERE type = 'run' AND status = 'planned'")
+    assert _reschedule(database, sub, moved["id"], {"date": "2026-12-05"}).status == 200
 
 
 def _strength_statuses(database):
@@ -2560,6 +2789,42 @@ def test_she_can_add_a_run_up_to_the_plans_last_day_which_moves_with_runs_a_resu
     late_run = new_id()
     assert _add_run(database, sub, {"id": late_run, "date": "2026-12-14", "minutes": 30}).status == 200
     assert [e["id"] for e in _plan_day(_plan(database, sub), "2026-12-14")["extras"]] == [late_run]
+
+
+# Tue 8 Dec, noon Melbourne: a leg day on Fri 11. A run she adds beside it is held to the leg-day rule (an easy run
+# only beside a light leg day); a walk isn't running, so it may go there whatever the leg day's size.
+@pytest.mark.parametrize("sets, kind, status", [(3, "run", 409), (2, "run", 200), (3, "walk", 200)],
+                         ids=["run_beside_a_full_size_leg_day", "run_beside_a_light_leg_day", "walk_beside_any"])
+def test_a_run_she_adds_beside_a_leg_day_follows_the_leg_day_rule(backend_db, monkeypatch, sets, kind, status):
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 8, 1, 0, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([plan_row(plan_id, sub, start_date="2026-11-30", weeks_total=2, strength_days_per_week=1),
+                    strength_workout_row(sub, plan_id, day="2026-12-11",
+                                         steps_json=json.dumps(sample_strength_workout(sets_per_exercise=sets)))])
+
+    added = _add_run(database, sub, {"id": new_id(), "date": "2026-12-12", "minutes": 30, "type": kind})
+
+    assert added.status == status, added.body
+
+
+def test_a_run_she_adds_on_the_other_side_of_a_leg_day_that_already_has_a_run_beside_it_is_refused(
+    backend_db, monkeypatch
+):
+    # [A3] Tue 8 Dec, noon Melbourne: a full-size leg day on Fri 11 already has a run she added on Thu 10 (saved
+    # before added runs were held to the leg-day rule). A second run on Sat 12 would put runs both sides of it: the
+    # rule still refuses it, whatever was already there.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 8, 1, 0, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([plan_row(plan_id, sub, start_date="2026-11-30", weeks_total=2, strength_days_per_week=1),
+                    strength_workout_row(sub, plan_id, day="2026-12-11",
+                                         steps_json=FULL_LEGS),
+                    workout_row(sub, None, day="2026-12-10", title="Added run", session_type="easy_run")])
+
+    added = _add_run(database, sub, {"id": new_id(), "date": "2026-12-12", "minutes": 30})
+
+    assert added.status == 409, added.body
 
 
 @pytest.mark.parametrize("columns, minutes", [({}, 30), ({"strength_session_minutes": 45}, 45)],
@@ -3588,6 +3853,124 @@ def test_period_start_days_follow_her_melbourne_today_a_year_back_inclusive_and_
     assert list(_logged_starts(database, sub)) == ["2026-12-04"] + [f"2026-{m:02d}-10" for m in range(11, 0, -1)]
 
 
+HEALTH_SYNC = f"{PERIOD_STARTS}/health"
+PERIOD_SOURCE = f"{PERIOD_STARTS}/source"
+
+
+def _period_source(database, sub):
+    response = _period_starts(database, sub)
+    assert response.status == 200
+    return response.body["source"]
+
+
+def test_health_sync_keeps_health_starts_replaces_hand_starts_within_7_days_and_follows_changes_never_on_an_empty_list(
+    backend_db, monkeypatch
+):
+    # Thu 3 Dec, 10:00 in Melbourne: the sync's window reaches back to 3 Dec 2025.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 2, 23, 0, tzinfo=timezone.utc))
+    database.batch([
+        user_row("someone-else"),
+        ("INSERT INTO period_starts (id, user_id, start_date, created_at) VALUES (?, 'someone-else', ?, ?)",
+         (new_id(), "2026-11-27", "2026-11-27T08:00:00+00:00")),
+    ])
+    # Hand-logged before connecting: 7 days before a Health start, 8 days before one, and one with no match.
+    for day in ("2026-11-23", "2026-10-25", "2025-12-05"):
+        assert _period_starts(database, sub, "POST", body={"date": day}).status == 204, day
+    assert _period_source(database, sub) == "app"
+
+    # Not connected: the sync is refused and saves nothing.
+    stale = _period_starts(database, sub, "PUT", HEALTH_SYNC, {"dates": ["2026-11-30"]})
+    assert (stale.status, stale.body) == (409, {"error": "health not connected"})
+    assert list(_logged_starts(database, sub)) == ["2026-11-23", "2026-10-25", "2025-12-05"]
+
+    assert _period_starts(database, sub, "PUT", PERIOD_SOURCE, {"source": "health"}).status == 204
+    assert _period_source(database, sub) == "health"
+    # Older than the window: a Health start and a hand-logged one, both kept by every sync.
+    database.batch([
+        ("INSERT INTO period_starts (id, user_id, start_date, created_at, source) VALUES (?, ?, ?, ?, 'health')",
+         (new_id(), sub, "2025-11-20", "2025-11-20T08:00:00+00:00")),
+        ("INSERT INTO period_starts (id, user_id, start_date, created_at, source) VALUES (?, ?, ?, ?, 'app')",
+         (new_id(), sub, "2025-11-01", "2025-11-01T08:00:00+00:00")),
+    ])
+
+    first = {"dates": ["2026-11-30", "2026-11-02", "2026-10-05"]}
+    assert _period_starts(database, sub, "PUT", HEALTH_SYNC, first).status == 204
+    synced = _logged_starts(database, sub)
+    assert list(synced) == [
+        "2026-11-30", "2026-11-02", "2026-10-25", "2026-10-05", "2025-12-05", "2025-11-20", "2025-11-01"]
+
+    # Opening the app again sends the same list: the same starts, the same ids.
+    assert _period_starts(database, sub, "PUT", HEALTH_SYNC, first).status == 204
+    assert _logged_starts(database, sub) == synced
+
+    # Moved (30 Nov to 1 Dec) and deleted (5 Oct) in Health: the same in Cadence; hand starts stay.
+    moved = {"dates": ["2026-12-01", "2026-11-02"]}
+    assert _period_starts(database, sub, "PUT", HEALTH_SYNC, moved).status == 204
+    after_move = _logged_starts(database, sub)
+    assert list(after_move) == ["2026-12-01", "2026-11-02", "2026-10-25", "2025-12-05", "2025-11-20", "2025-11-01"]
+
+    # An empty read may only mean permission was turned off: nothing is deleted.
+    assert _period_starts(database, sub, "PUT", HEALTH_SYNC, {"dates": []}).status == 204
+    assert _logged_starts(database, sub) == after_move
+
+    [their_row] = database.execute("SELECT start_date FROM period_starts WHERE user_id = 'someone-else'")
+    assert their_row["start_date"] == "2026-11-27"
+
+
+def test_while_health_is_connected_hand_logging_is_refused_bad_syncs_save_nothing_and_disconnect_keeps_the_dates(
+    backend_db, monkeypatch
+):
+    # Thu 3 Dec, 10:00 in Melbourne.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 2, 23, 0, tzinfo=timezone.utc))
+    assert _period_starts(database, sub, "POST", body={"date": "2026-11-05"}).status == 204
+    [hand_id] = _logged_starts(database, sub).values()
+
+    assert _period_starts(database, sub, "PUT", PERIOD_SOURCE, {"source": "health"}).status == 204
+    refused = [
+        # (case, method, path, body, expected reply)
+        ("hand log today", "POST", PERIOD_STARTS, None, (409, {"error": "health connected"})),
+        ("hand log a day", "POST", PERIOD_STARTS, {"date": "2026-11-20"}, (409, {"error": "health connected"})),
+        ("hand move", "PUT", f"{PERIOD_STARTS}/{hand_id}", {"date": "2026-11-06"}, (409, {"error": "health connected"})),
+        ("hand delete", "DELETE", f"{PERIOD_STARTS}/{hand_id}", None, (409, {"error": "health connected"})),
+        ("sync with tomorrow", "PUT", HEALTH_SYNC, {"dates": ["2026-11-30", "2026-12-04"]}, 400),
+        ("sync over a year back", "PUT", HEALTH_SYNC, {"dates": ["2026-11-30", "2025-12-02"]}, 400),
+        ("sync with a non-date", "PUT", HEALTH_SYNC, {"dates": ["2026-11-30", "2026-13-01"]}, 400),
+        ("sync with a number", "PUT", HEALTH_SYNC, {"dates": [20261130]}, 400),
+        ("sync with no list", "PUT", HEALTH_SYNC, {"dates": "2026-11-30"}, 400),
+        ("sync not an object", "PUT", HEALTH_SYNC, ["2026-11-30"], 400),
+        ("sync over 60 dates", "PUT", HEALTH_SYNC,
+         {"dates": [(date(2026, 12, 3) - timedelta(days=day)).isoformat() for day in range(61)]}, 400),
+        ("unknown source", "PUT", PERIOD_SOURCE, {"source": "phone"}, 400),
+    ]
+    for case, method, path, body, expected in refused:
+        response = _period_starts(database, sub, method, path, body)
+        if isinstance(expected, tuple):
+            assert (response.status, response.body) == expected, case
+        else:
+            assert response.status == expected, case
+            assert set(response.body) == {"error"}, case
+        assert "2026" not in repr(response.body) and "2025" not in repr(response.body), case
+    assert _logged_starts(database, sub) == {"2026-11-05": hand_id}
+    assert _period_source(database, sub) == "health"
+
+    # A year of 8-day-apart starts (46, more than any real year) all save; 5 Nov's hand start is 4 days from one.
+    year = [(date(2026, 12, 3) - timedelta(days=8 * n)).isoformat() for n in range(46)]
+    assert _period_starts(database, sub, "PUT", HEALTH_SYNC, {"dates": year}).status == 204
+    rows = database.execute("SELECT start_date, source FROM period_starts WHERE user_id = ?", (sub,))
+    assert sorted(row["start_date"] for row in rows) == sorted(year)
+    assert {row["source"] for row in rows} == {"health"}
+
+    # Disconnect keeps every date, hand logging works again and a stale phone's sync is refused.
+    assert _period_starts(database, sub, "PUT", PERIOD_SOURCE, {"source": "app"}).status == 204
+    assert _period_source(database, sub) == "app"
+    assert database.execute("SELECT COUNT(*) AS n FROM period_starts WHERE user_id = ?", (sub,))[0]["n"] == 46
+    assert _period_starts(database, sub, "POST", body={"date": "2026-12-02"}).status == 204
+    stale = _period_starts(database, sub, "PUT", HEALTH_SYNC, {"dates": year})
+    assert (stale.status, stale.body) == (409, {"error": "health not connected"})
+
+
 def _shoes(database, sub, method="GET", body=None, claims=None):
     path = "/shoes/current" if method == "GET" else "/shoes"
     return handle_request(database, method, path, claims or _claims(sub), body, INVITED)
@@ -4058,7 +4441,7 @@ def test_post_plan_strength_days_maps_a_refusal_and_starts_the_exercises_job_onl
                            {"strengthDays": 1, "strengthGoal": "tone"}, INVITED, start_strength_fill=started.append)
 
     assert saved.status == 200
-    assert counting.calls == 3  # change_strength_days' 3: the route reads nothing more
+    assert counting.calls == 4  # change_strength_days' 4: the route reads nothing more
     assert saved.body == {"strengthDaysPerWeek": 1, "strengthSessionMinutes": 30, "strengthChange": {
         "added": 3, "removed": 0, "weeksShort": 0, "firstDay": "2026-12-08", "lengthChanged": False,
         "exercisesPending": True}}
@@ -4082,6 +4465,74 @@ def test_post_plan_strength_days_maps_a_refusal_and_starts_the_exercises_job_onl
     still_saved = call({"strengthDays": 1}, starter=_failing_starter(tried))
     assert tried == [plan_id]
     assert (still_saved.status, still_saved.body["strengthChange"]["exercisesPending"]) == (200, False)
+
+
+STRENGTH_GOAL = "/plan" + "/strength-goal"
+
+
+def test_post_plan_strength_goal_saves_her_goal_starts_the_rewrite_only_when_needed_and_gives_a_place_back_when_it_cant(
+        backend_db, monkeypatch):
+    # Monday 7 Dec, 10:00 Melbourne: the earliest change day is Tuesday 8 Dec. Her plan has 1 strength day a week and
+    # an upcoming upper/core day (Wed 9) holding a workout written for `running`. The module's own tests cover what a
+    # save writes; this covers the route's part only.
+    database = backend_db[0]
+    monday_10am = datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc)
+    sub = _jas_with_a_profile(database, monkeypatch, monday_10am)
+    plan_id, _, rows = _four_week_plan_from_30_nov(sub)
+    database.batch(rows + [
+        ("UPDATE plans SET strength_days_per_week = 1 WHERE id = ?", (plan_id,)),
+        strength_workout_row(sub, plan_id, day="2026-12-09", focus="upper_core", title="Upper body & core strength",
+                             steps_json='{"exercises": []}', strength_goal="running"),
+    ])
+    store_logins_from(database, STORED_LOGIN_KEYS, sub)
+    started = []
+
+    def call(body, starter=started.append):
+        return handle_request(database, "POST", STRENGTH_GOAL, _claims(sub), body, frozenset(),
+                              start_strength_fill=starter)
+
+    for body in ({"strengthGoal": "bulk-secret"}, {"strengthGoal": None}, {}, None, ["tone"],
+                 {"strengthGoal": "tone", "addLegDays": 1}, {"strengthGoal": "running", "addLegDays": True}):
+        refused = call(body)
+        assert (refused.status, refused.body) == (400, {"error": "bad strength goal"}), body  # never echoes it
+
+    # No workout for tone yet: the rewrite is needed, but its Lambda can't start, so her place goes back.
+    not_started = call({"strengthGoal": "tone"}, starter=_failing_starter())
+    assert (not_started.status, not_started.body) == (200, {
+        "strengthGoal": "tone", "changed": True, "firstDay": "2026-12-08", "legDays": None, "exercisesPending": False,
+        "exercisesNotStarted": True})
+    assert usage_kinds(database, sub) == []
+    assert _plan(database, sub)["strengthGoal"] == "tone"  # still there after a reload
+
+    # Back to running: Wed 9 was already written for it, so no coach and no place.
+    back = call({"strengthGoal": "running"})
+    assert (back.status, back.body) == (200, {
+        "strengthGoal": "running", "changed": True, "firstDay": "2026-12-08", "legDays": None, "exercisesPending": False,
+        "exercisesNotStarted": False})
+    assert started == [] and usage_kinds(database, sub) == []
+
+    tone = call({"strengthGoal": "tone"})
+    assert (tone.status, tone.body) == (200, {
+        "strengthGoal": "tone", "changed": True, "firstDay": "2026-12-08", "legDays": None, "exercisesPending": True,
+        "exercisesNotStarted": False})
+    assert started == [plan_id]
+    assert [kind for kind, _ in usage_kinds(database, sub)] == ["strength_fill"]
+
+    same = call({"strengthGoal": "tone"})
+    assert (same.status, same.body["changed"], same.body["exercisesPending"]) == (200, False, False)
+    assert started == [plan_id] and len(usage_kinds(database, sub)) == 1
+
+    # Asked for leg days too: Wed 9 is the plan's only upcoming strength day, and its runs leave no room.
+    legs = call({"strengthGoal": "tone", "addLegDays": True})
+    assert (legs.status, legs.body["changed"], legs.body["legDays"]) == (200, False, {"added": 0, "weeks": 1})
+
+    plan = _plan(database, sub)
+    assert (plan["strengthGoal"], plan["strengthDaysPerWeek"]) == ("tone", 1)
+
+    database.execute("UPDATE plans SET status = 'paused', paused_on = '2026-12-07' WHERE id = ?", (plan_id,))
+    paused = call({"strengthGoal": "running"})
+    assert (paused.status, paused.body) == (409, {"error": "can't change strength goal", "code": "no_active_plan"})
+    assert database.execute("SELECT strength_goal FROM plans WHERE id = ?", (plan_id,)) == [{"strength_goal": "tone"}]
 
 
 PLAN_PACE = "/plan" + "/pace"

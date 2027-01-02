@@ -15,6 +15,7 @@ import {
   postFeedback,
   rescheduleWorkout,
   setStrengthDays,
+  setStrengthGoal,
   resumePlan,
   savePushToken,
   ServerError,
@@ -49,17 +50,17 @@ test('skipWorkout posts the reason as JSON to the run and returns the refreshed 
   expect(JSON.parse(init.body)).toEqual({ reason: 'too-busy' });
 });
 
-test('postFeedback sends her rating and note as JSON with exactly one content-type header', async () => {
-  const fake = replyWith(200, { id: 'run-1', felt: 'just_right', note: 'legs fresh', nextUp: null });
+test('postFeedback sends her five-step rating and note as JSON with exactly one content-type header', async () => {
+  const fake = replyWith(200, { effortRating: 'max_effort', felt: 'hard', note: 'legs fresh', nextUp: null });
 
-  await postFeedback('run-1', 'just_right', 'legs fresh');
+  await postFeedback('run-1', 'max_effort', 'legs fresh');
 
   const [url, init] = fake.mock.calls[0];
   expect(url).toMatch(/\/workouts\/run-1\/feedback$/);
   const contentTypes = Object.keys(init.headers).filter((k) => k.toLowerCase() === 'content-type');
   expect(contentTypes).toHaveLength(1);
   expect(init.headers[contentTypes[0]]).toBe('application/json');
-  expect(JSON.parse(init.body)).toEqual({ felt: 'just_right', note: 'legs fresh' });
+  expect(JSON.parse(init.body)).toEqual({ effortRating: 'max_effort', note: 'legs fresh' });
 });
 
 // [A5] A refused skip rejects with the server's status, so the screen can say "can't be skipped any more".
@@ -161,6 +162,11 @@ test.each([
   // Plan's Add strength sheet saves the days a week, the session length and her goal together.
   ['setStrengthDays', () => setStrengthDays(2, 20, 'tone'), '/plan/strength-days', 'POST',
     { strengthDays: 2, sessionMinutes: 20, strengthGoal: 'tone' }],
+  // Plan's Strength goal sheet: the server refuses leg days with any goal but tone.
+  ['setStrengthGoal to tone', () => setStrengthGoal('tone'), '/plan/strength-goal', 'POST',
+    { strengthGoal: 'tone', addLegDays: true }],
+  ['setStrengthGoal to running', () => setStrengthGoal('running'), '/plan/strength-goal', 'POST',
+    { strengthGoal: 'running', addLegDays: false }],
 ])('%s calls the plan with her login and returns the reply', async (_name, call, path, method, body) => {
   const reply = { status: 'active', today: '2026-11-30', resumedFrom: '2026-12-01' };
   const fake = replyWith(200, reply);

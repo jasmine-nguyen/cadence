@@ -167,6 +167,15 @@ describe('todayViewFromReply', () => {
     expect(todayViewFromReply(indoor, 'mi').result).toEqual({ distance: '—', time: '24:12', pace: '—' });
   });
 
+  // [A1] Today stops asking how it felt once rated: a five-step rating, or only the old `felt` from a server mid-release.
+  it.each([
+    ['not rated', {}, false],
+    ['rated on the five-step scale', { effortRating: 'very_light' }, true],
+    ['rated, from a server that sends only the old rating', { felt: 'easy' }, true],
+  ] as const)('counts the run as rated when %s', (_case, rating, rated) => {
+    expect(todayViewFromReply(completed({ distanceKm: 2.04, durationS: 1452, ...rating }), 'km').rated).toBe(rated);
+  });
+
   it("shows the coach's post-run line, or the neutral line when an older server sends none", () => {
     const line = '2.04 km in 24:12 at 11:52 /km, the full 30 minutes as planned. Tempo run is tomorrow.';
     const withLine = completed({ distanceKm: 2.04, durationS: 1452, coachMessage: line });
