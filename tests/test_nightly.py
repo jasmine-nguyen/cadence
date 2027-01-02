@@ -994,10 +994,32 @@ def test_what_she_lifted_is_saved_then_sets_the_next_weights_before_tomorrows_st
                         lambda *args, **kwargs: calls.append("results") or SavedResults([], []))
     monkeypatch.setattr(nightly, "try_strength_progression", lambda *args: calls.append("weights") or [])
     monkeypatch.setattr(nightly, "push_strength_workouts", lambda *args, **kwargs: calls.append("push") or [])
+    monkeypatch.setattr(nightly, "remove_stale_gym_workouts", lambda *args, **kwargs: calls.append("removal") or [])
 
     nightly.main([])
 
-    assert calls == ["results", "weights", "push"]
+    assert calls == ["results", "weights", "push", "removal"]  # tonight's new version makes the old one stale
+
+
+def test_a_failed_gym_workout_removal_is_printed_by_its_type_and_never_fails_the_night(
+        backend_db, monkeypatch, capsys):
+    database = backend_db[0]
+    _a_run_in_two_days(database)
+    FakeCorosCalendar().install(monkeypatch)
+    nightly = _install_cli(monkeypatch, database)
+
+    def broken(*args, **kwargs):
+        raise ValueError("held a workout name")
+
+    monkeypatch.setattr(nightly, "remove_stale_gym_workouts", broken)
+    report = FailureReport()
+
+    nightly.main([], report=report)  # no SystemExit: the night ends well
+
+    out = capsys.readouterr().out
+    assert "run_nightly: gym workout removal failed (ValueError)" in out.splitlines()
+    assert "held a workout name" not in out
+    assert report.reasons == []
 
 
 @pytest.mark.parametrize("argv", [[], ["--practice"]], ids=["real", "practice"])
@@ -1087,11 +1109,14 @@ def test_cli_an_unexpected_strength_push_error_names_the_push_and_never_hides_a_
         raise ValueError("held her details")
 
     monkeypatch.setattr(nightly, "push_strength_workouts", broken_push)
+    removals = []
+    monkeypatch.setattr(nightly, "remove_stale_gym_workouts", lambda *args, **kwargs: removals.append(True) or [])
     report = FailureReport()
 
     with pytest.raises(SystemExit) as exit_info:
         nightly.main([], report=report)
 
+    assert removals == [True]  # a crashed send still lets the removal step run
     out, err = capsys.readouterr()
     assert exit_info.value.code == 1
     assert err.strip() == f"error: {message}"

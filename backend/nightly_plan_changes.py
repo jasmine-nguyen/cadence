@@ -40,7 +40,6 @@ from backend.planned_workouts import (
 from backend.strength_days import (
     LEG_DAY_SWAPPED_WHY_TODAY, leg_day_off_statement, strength_days_statement, upper_core_copy_sql,
 )
-from backend.strength_pushes import removal_line
 from backend.user_time_zone import utc_stamp
 from backend.workout_comparison import DayComparison
 from backend.workout_feedback import read_pain_ease_until
@@ -227,7 +226,8 @@ def _change_lines(eases: list[dict], held: list[dict], eased: str, holds: str) -
 
 def _missed_run_line(outcome: MissedRunOutcome, today: date, dry_run: bool) -> str:
     """Today's missed or skipped session's one line: never the skip reason, recovery or cycle, so a let-go line
-    doesn't say why. A shifted strength day already sent to the GM2 for today is named for removal."""
+    doesn't say why. A shifted strength day already sent to the GM2 for today is removed by the night's last step
+    (`backend/gym_workout_removals.py`)."""
     if outcome.action == "changed_meanwhile":
         return _CHANGED_MEANWHILE_LINE
     status, to_date, after = outcome.status, outcome.to_date, f"{outcome.shifted} after it a day later"
@@ -240,7 +240,4 @@ def _missed_run_line(outcome: MissedRunOutcome, today: date, dry_run: bool) -> s
         "moved": (f"{status} session moved {today} → {to_date}, {after}",
                   f"{status} session would move {today} → {to_date}, {after}"),
     }[outcome.action]
-    line = f"run_nightly: {practice_line if dry_run else real}, no planner call"
-    if outcome.sent_strength:
-        line += f"; {removal_line(outcome.sent_strength)}"
-    return line
+    return f"run_nightly: {practice_line if dry_run else real}, no planner call"

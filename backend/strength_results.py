@@ -34,8 +34,9 @@ from backend.account_logins import user_credentials
 from backend.db import Database, connect
 from backend.json_numbers import number_or_none
 from backend.secrets import get_secrets
-from backend.speediance_api import SpeedianceReadError, SpeedianceSession, SpeedianceUnreachableError, field_names
-from backend.speediance_client import Runner, SpeedianceCliError, get_workouts
+from backend.speediance_api import (SpeedianceReadError, SpeedianceSession, SpeedianceUnreachableError, field_names,
+                                    read_machine_sessions)
+from backend.speediance_client import Runner, SpeedianceCliError
 from backend.user_time_zone import local_today
 
 RESULTS_DAYS = 7  # today and the 6 days before: a failed read is retried for a week
@@ -267,7 +268,7 @@ def save_strength_results(database: Database, creds: dict, user_id: str, today: 
                                 needing_extras=True) if fill_extras else []
         if not days and not saved_days:
             return SavedResults([], [])
-        sessions = get_workouts(creds, _list_days(today, first_day), run=run, timeout=list_timeout_s) or []
+        sessions = read_machine_sessions(creds, _list_days(today, first_day), run=run, timeout=list_timeout_s)
         already_saved = {day["id"] for day in saved_days}
         matched = [(day, session) for day in days + saved_days if (session := _matching_session(day, sessions))]
         if dry_run:
@@ -417,8 +418,8 @@ def main(argv: list[str] | None = None) -> None:
                 print(line)
             return
         days = _sent_days(database, user_id, args.date, args.date, needing_results=False)
-        session = _matching_session(days[0], get_workouts(
-            creds, _list_days(today, args.date), timeout=MANUAL_LIST_TIMEOUT_S) or []) if days else None
+        session = _matching_session(days[0], read_machine_sessions(
+            creds, _list_days(today, args.date), timeout=MANUAL_LIST_TIMEOUT_S)) if days else None
         if session is None:
             print("no sent session found on the GM2 for that day")
             return

@@ -47,7 +47,6 @@ from backend.planned_workouts import (
     save_app_change,
 )
 from backend.strength_days import read_skipped_strength_day, read_strength_days, strength_clash_guard
-from backend.strength_pushes import latest_send
 from backend.user_time_zone import utc_stamp
 from backend.week_rules import read_week_rules
 from backend.weekly_split import check_weekly_split
@@ -67,7 +66,6 @@ class MissedRunOutcome:
     status: str | None = None  # "missed" or "skipped": today's session
     to_date: date | None = None  # "moved" only (with dry_run: where it would move): tomorrow
     shifted: int = 0  # "moved" only: the sessions after it moved a day later
-    sent_strength: dict | None = None  # "moved" only: today's skipped strength day's GM2 send (`latest_send`)
 
 
 def _skip_is_made_up(reason: str | None) -> bool:
@@ -176,9 +174,7 @@ def handle_missed_run(database: Database, user_id: str, today: date, comparison:
                             date.fromisoformat(plan["first_day"]), exclude_ids={row["id"]})
     if rules.broken_by_moves(new_days, [(row, tomorrow)]) is not None:
         return no_day
-    send = latest_send(database, user_id, today.isoformat()) if row["type"] == "strength" else None
-    moved = MissedRunOutcome("moved", status, tomorrow, len(chain),
-                             send if send and send["status"] == "sent" else None)
+    moved = MissedRunOutcome("moved", status, tomorrow, len(chain))
     if dry_run:
         return moved
 

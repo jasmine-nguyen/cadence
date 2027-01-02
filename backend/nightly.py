@@ -26,7 +26,10 @@ strength day (today or yesterday) is marked done when the GM2 has a session with
 last 7 days without results yet is saved, done or still planned (`save_strength_results`: a failed read is retried
 the next night, never fails it). Just before the send (after any earlier failure too), upcoming unsent strength days
 get their next weights from what she lifted (`apply_strength_progression`: a failure prints its type and never fails
-the night, so tomorrow's workout goes with its old weights). A run that reaches COROS after the 22:00
+the night, so tomorrow's workout goes with its old weights). Last, after the send (even a failed or crashed one),
+it removes sent GM2 workouts of the last 14 days that no longer belong (`remove_stale_gym_workouts`: skipped, moved
+or replaced days and older versions, never one she did; a failure only names them for removal by hand, never fails
+the night; no Speediance contact with nothing to remove). A run that reaches COROS after the 22:00
 check is saved missed, then done the next night (`late_results`: yesterday's missed runs only, checked before
 today's results are saved; its copy moved to today is dropped).
 
@@ -52,6 +55,7 @@ from backend.calendar_sync import sync_calendar
 from backend.cli_errors import CliStage, cli_failures, resolve_user_id, stored_coros_credentials
 from backend.coros_client import MELBOURNE, CorosSession, CorosWriteError
 from backend.db import Database, TursoError, backend_name, connect
+from backend.gym_workout_removals import remove_stale_gym_workouts
 from backend.late_results import find_late_results, read_missed_workouts, save_late_results
 from backend.menstrual_cycle import read_period_starts, summarise_cycle
 from backend.nightly_failure_reasons import FailureReport, Reason, reason_for
@@ -255,6 +259,8 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
             raise
         print(f"run_nightly: strength push failed ({type(error).__name__})")  # its text may hold her details
         push_failure = error
+    finally:  # after the send (tonight's new version makes the old one stale), even one that crashed
+        _remove_stale_gym_workouts(database, creds, user_id, today, practice)
     if push_failure:
         report.add(*reason_for(push_failure, "strength push"))
     if failure is not None:  # the watch first: it's what she runs from
@@ -289,6 +295,16 @@ def _push_strength(database: Database, creds: dict, user_id: str, today: date,
     for line in lines:
         print(line)
     return None
+
+
+def _remove_stale_gym_workouts(database: Database, creds: dict, user_id: str, today: date, practice: bool) -> None:
+    """Remove her sent workouts that no longer belong from the GM2 and print its lines; never fails the night."""
+    try:
+        lines = remove_stale_gym_workouts(database, creds, user_id, today, dry_run=practice)
+    except Exception as error:  # it never raises; this is the backstop. Its text may hold her details
+        lines = [f"run_nightly: gym workout removal failed ({type(error).__name__})"]
+    for line in lines:
+        print(line)
 
 
 def _preview_planner(database: Database, user_id: str) -> None:
