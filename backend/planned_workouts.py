@@ -662,7 +662,7 @@ def read_week_baseline(database: Database, user_id: str, plan: dict, measured_we
                        before_day: date) -> dict:
     """A plan week's level, what restart weeks and a pace change start from: `read_week_level` for the 7 days from
     `measured_week_start`, and `runs_before`: her runs (the plan's and
-    her own, {workout_id, date}) in the `RULE_REACH_DAYS` before `before_day`."""
+    her own, {workout_id, date, session_type}) in the `RULE_REACH_DAYS` before `before_day`."""
     from backend.plan_validation import NON_RUN_SESSION_TYPES, RULE_REACH_DAYS  # here: it imports this module
 
     week_rows, before = database.read_many([  # one trip: both reads are independent
@@ -672,7 +672,8 @@ def read_week_baseline(database: Database, user_id: str, plan: dict, measured_we
     level = _week_level_from_rows(database, user_id, plan, measured_week_start, week_rows)
     return {
         **level,
-        "runs_before": [{"workout_id": row["id"], "date": row["scheduled_date"]} for row in before
+        "runs_before": [{"workout_id": row["id"], "date": row["scheduled_date"],
+                         "session_type": row["session_type"]} for row in before
                         if row["plan_id"] in (plan["id"], None)
                         and row["session_type"] not in NON_RUN_SESSION_TYPES],
     }

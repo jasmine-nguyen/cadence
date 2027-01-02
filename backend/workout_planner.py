@@ -93,7 +93,7 @@ PACE_CHANGE_JSON_SCHEMA = _object({
 
 # One GM2 strength session in speediance-cli's plan format, plus a title and rationale. Code names it on the
 # machine (`Cadence · <title>`); `plan_validation.check_strength_workout` checks ids, weights and limits.
-STRENGTH_FOCUSES = ("legs", "upper_core")
+STRENGTH_FOCUSES = ("legs", "full_body", "upper_core")
 STRENGTH_MODES = (1,)  # 1 = Standard; the other modes are untested on her account
 STRENGTH_WORKOUT_JSON_SCHEMA = _object({
     "title": {"type": "string", "description": "A few words, e.g. Upper body and core"},

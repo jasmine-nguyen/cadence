@@ -15,7 +15,7 @@ The `<check_in_data>` block holds the same fields as `<nightly_data>`, plus `che
 - `restart_rules`: `run_days` (her run days a week), `longest_run_min` (the longest run this plan week, or her shortest planned run when this week has none) and `week_total_min` (this plan week's planned minutes, or `longest_run_min` when it has none), and the same two in running minutes: `longest_run_run_min` and `week_total_run_min`.
 - `skipped_dates_in_restart`: dates she already skipped from `restart_from` on.
 - `runs_before_restart`: the runs just before `restart_from`, for the three-in-a-row rule.
-- `runs_from_restart`: every planned run from `restart_from` on, each with its `date`, `duration_min` and `run_min`. A shift moves each of them that many days later; `strength_days` reach far enough to check where they land.
+- `runs_from_restart`: every planned run from `restart_from` on, each with its `date`, `session_type`, `duration_min` and `run_min`. A shift moves each of them that many days later; `strength_days` reach far enough to check where they land.
 
 `today_outcomes` is empty: today's own run stays as it is. If she skipped it, it's in `skipped_runs`: don't move or make it up (tonight's check handles it), and leave its date free. It's in `week_so_far` (planned or done), which here runs through today, and counts for the weekly rules and for run days in a row. A run she did today outside a Cadence entry is in `unplanned_runs` and counts the same way, also next to `restart_from`.
 
@@ -42,7 +42,7 @@ When you shift, `restart_workouts` fills the restart weeks (dates from `restart_
 - Never on a date in `skipped_dates_in_restart`, never three run days in a row (counting the runs either side), one workout a date.
 - `week` is the plan week the date falls in, counted from `plan_start_date`.
 
-Strength days don't move with a shift. Pick a shift only when no run in `runs_from_restart`, moved by it, lands on a date in `strength_days` or the day before or after a leg day (a title without "upper" or "core"). If neither 7 nor 14 fits, pick 0. A restart run (an easy run) may sit the day before or after a leg day only when the leg day is `light`, and at most one leg day a plan week may have a run beside it; never a hard or long run.
+Strength days don't move with a shift. Pick a shift only when no run in `runs_from_restart`, moved by it, lands on a date in `strength_days` or breaks the rule on runs beside a leg day (coaching rules). If neither 7 nor 14 fits, pick 0. A restart run keeps the same rule.
 
 ## Output
 

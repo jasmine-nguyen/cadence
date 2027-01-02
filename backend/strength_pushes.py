@@ -25,9 +25,9 @@ from backend.db import Database
 from backend.fingerprints import content_hash
 from backend.speediance_api import read_machine_sessions
 from backend.speediance_client import Runner, SpeedianceCliError, push_plan
-from backend.strength_days import strength_sql
+from backend.strength_days import strength_kind_sql, strength_sql
 
-FOCUS_NAMES = {"legs": "Legs", "upper_core": "Upper-Core"}
+KIND_NAMES = {"legs": "Legs", "full_body": "Full-Body", "upper_core": "Upper-Core"}
 # Refused login, usage, bad plan, config: the tool stops before pushing. Not found or couldn't start (127): it never
 # ran.
 NOTHING_CREATED_EXITS = {2, 64, 65, 78, 127}
@@ -72,9 +72,9 @@ def _claim_statements(push_id: str, user_id: str, strength_id: str, day: str, na
     ]
 
 
-def push_name(day: date, focus: str, version: int = 1) -> str:
-    """The workout's name on the GM2: `Cadence · YYYY-MM-DD · Legs|Upper-Core`, plus ` · vN` from version 2."""
-    name = f"{CADENCE_WORKOUT_PREFIX}{day.isoformat()} · {FOCUS_NAMES[focus]}"
+def push_name(day: date, kind: str, version: int = 1) -> str:
+    """The workout's name on the GM2: `Cadence · YYYY-MM-DD · Legs|Full-Body|Upper-Core`, plus ` · vN` from version 2."""
+    name = f"{CADENCE_WORKOUT_PREFIX}{day.isoformat()} · {KIND_NAMES[kind]}"
     return name if version == 1 else f"{name} · v{version}"
 
 
@@ -107,7 +107,7 @@ def push_strength_workouts(database: Database, creds: dict, user_id: str, today:
     """
     tomorrow = today + timedelta(days=1)
     rows = database.execute(
-        "SELECT s.id, s.session_type, s.steps_json FROM workouts s JOIN plans p ON p.id = s.plan_id"
+        f"SELECT s.id, {strength_kind_sql('s')} AS kind, s.steps_json FROM workouts s JOIN plans p ON p.id = s.plan_id"
         f" WHERE {strength_sql('s')} AND s.user_id = ? AND s.scheduled_date = ? AND s.status = 'planned' AND p.status = 'active'",
         (user_id, tomorrow.isoformat()))
     if not rows:
@@ -133,7 +133,7 @@ def push_strength_workouts(database: Database, creds: dict, user_id: str, today:
         return [f"strength: already sent {latest['name']}" if latest["status"] == "sent"
                 else f"strength: not sent again: earlier push {latest['status']}"]
     version = latest["version"] + 1 if latest else 1
-    name = push_name(tomorrow, row["session_type"], version)
+    name = push_name(tomorrow, row["kind"], version)
     workout = {"name": name, "exercises": plan["exercises"]}
 
     if dry_run:

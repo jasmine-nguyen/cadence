@@ -9,14 +9,14 @@ from datetime import date, timedelta
 
 START = date(2026, 11, 23)  # sample_goal()'s start_date, a Monday
 RUN_OFFSETS = (0, 2, 4, 6)  # Mon, Wed, Fri, Sun
-# Run minutes of each run, per week: +20% while under 60 min a week, a deload in week 4, then within 10%.
-RUN_MINUTES = (10, 12, 14, 11, 16, 17, 18, 19, 20, 20)
-# A Build-the-habit plan's run minutes: over an hour a week, +5% a week, a hold in weeks 3, 6 and 9, back up after the
-# week-4 deload. The other is the same plan with 10% in week 2 (80 → 88 running minutes), which only the habit refuses.
-HABIT_RUN_MINUTES = (20, 21, 21, 20, 22, 22, 23, 24, 24, 25)
-TEN_PERCENT_IN_WEEK_2 = (20, 22, 22, 20, 22, 22, 23, 24, 24, 25)
-PHASES = ("walk_run", "walk_run", "build", "build", "build", "build", "build", "intervals", "intervals", "goal")
-INTERVAL_WEEK = 8
+# Run minutes of each run, per week: rising within every pace's limits, with deloads (the weeks that drop) in weeks 4 and 8.
+RUN_MINUTES = (10, 12, 14, 11, 16, 17, 18, 14, 19, 20)
+# A Go gently plan's run minutes: at most +10% a week, deloads in weeks 3, 6 and 9. The other is the same plan with +15%
+# in week 2 (80 → 92 running minutes), which only Go gently refuses.
+HABIT_RUN_MINUTES = (20, 21, 16, 22, 23, 18, 24, 25, 20, 25)
+FIFTEEN_PERCENT_IN_WEEK_2 = (20, 23, 18, 23, 23, 18, 24, 25, 20, 25)
+PHASES = ("walk_run", "walk_run", "build", "build", "build", "build", "intervals", "build", "build", "goal")
+INTERVAL_WEEK = 7
 
 
 def _walk(seconds):
@@ -83,11 +83,11 @@ def walk_run_workout(day: date, week: int, total_min: int, run_min: int) -> dict
 
 
 def sample_plan(run_minutes=RUN_MINUTES) -> dict:
-    """A valid 10-week plan: 4 runs a week, a deload in week 4, one interval session in week 8."""
+    """A valid 10-week plan: 4 runs a week, a deload in each week that drops, one interval session in week 7."""
     weeks, workouts = [], []
     for index, minutes in enumerate(run_minutes):
         week = index + 1
-        weeks.append({"week": week, "title": f"Week {week} build", "phase": PHASES[index], "deload": week == 4,
+        weeks.append({"week": week, "title": f"Week {week} build", "phase": PHASES[index], "deload": index > 0 and minutes < run_minutes[index - 1],
                       "weekly_run_min": minutes * len(RUN_OFFSETS), "focus": "Steady build"})
         for offset in RUN_OFFSETS:
             session_type = {0: "easy_run", 2: "easy_run", 4: "easy_run", 6: "long_easy_run"}[offset]
@@ -96,7 +96,7 @@ def sample_plan(run_minutes=RUN_MINUTES) -> dict:
             day = START + timedelta(days=index * 7 + offset)
             workouts.append(_run_workout(day, week, session_type, minutes))
     return {"weeks_total": len(run_minutes), "weeks": weeks, "workouts": workouts,
-            "rationale": "Ten weeks from two runs a week: rise slowly, deload in week 4."}
+            "rationale": "Ten weeks from two runs a week: rise slowly, deload in weeks 4 and 8."}
 
 
 def plan_without_week_field(index, field: str) -> dict:

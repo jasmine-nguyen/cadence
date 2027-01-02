@@ -136,7 +136,7 @@ def test_command_refuses_before_asking_the_coach_when_no_shortlist_is_saved(back
 
 
 # [A1] Each trigger eases the session on its own; an ordinary upper-body-and-core day with calm recovery doesn't. A
-# legs day is always light: it may sit beside an easy run.
+# legs day is light without being eased: its own set limits say so.
 EASE_OFF_CASES = {
     "ordinary_day": ("upper_core", False, 0.9, None, False),
     "asked_for": ("upper_core", True, 0.9, None, True),
@@ -144,13 +144,13 @@ EASE_OFF_CASES = {
     "her_period_day_2": ("upper_core", False, 0.9, 1, True),
     "her_period_due_in_2_days": ("upper_core", False, 0.9, 26, True),
     "mid_cycle": ("upper_core", False, 0.9, 10, False),
-    "an_ordinary_legs_day": ("legs", False, 0.9, None, True),
+    "an_ordinary_legs_day": ("legs", False, 0.9, None, False),
 }
 
 
 @pytest.mark.parametrize("focus, asked, load_ratio, period_started_days_ago, eased", EASE_OFF_CASES.values(),
                          ids=EASE_OFF_CASES)
-def test_the_session_is_eased_when_asked_on_poor_recovery_in_her_cycles_easy_window_or_on_a_legs_day(
+def test_the_session_is_eased_when_asked_on_poor_recovery_in_her_cycles_easy_window(
         backend_db, focus, asked, load_ratio, period_started_days_ago, eased):
     database = backend_db[0]
     user_id = new_user(database)
@@ -163,9 +163,9 @@ def test_the_session_is_eased_when_asked_on_poor_recovery_in_her_cycles_easy_win
     request = strength_generation.build_strength_request(database, user_id, focus, today, ease_off=asked)
 
     assert request["ease_off"] is eased
-    # The checks hold her to it: three sets an exercise pass only on a day that isn't eased.
+    # The checks hold her to it: three sets an exercise pass only on an upper-body day that isn't eased.
     three_sets = sample_strength_reply(sets_per_exercise=3) if focus == "legs" else sample_upper_core_reply()
-    assert (check_strength_workout(three_sets, request) == []) is not eased
+    assert (check_strength_workout(three_sets, request) == []) is (focus == "upper_core" and not eased)
 
 
 def test_command_prints_no_workout_and_exits_1_when_the_coach_fails_twice(backend_db, monkeypatch, capsys, tmp_path):

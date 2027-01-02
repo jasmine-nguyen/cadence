@@ -173,10 +173,8 @@ def test_new_plan_request_allows_a_benchmark_session_and_carries_the_benchmark_r
     workout = request["schema"]["properties"]["workouts"]["items"]
 
     assert "benchmark" in workout["properties"]["session_type"]["enum"]
-    # Every second week, under a fixed title so the activity can be recognised afterwards.
-    assert "5-min benchmark" in system and "2, 4, 6" in system
-    # Never in back-to-back weeks once a deload moves it, and allowed in walk-run weeks too.
-    assert "back-to-back" in system
+    # About every 4 weeks, under a fixed title so the activity can be recognised afterwards, in walk-run weeks too.
+    assert "5-min benchmark" in system and "at least 3 weeks between benchmarks" in system
     assert "allowed in every phase" in system
     # Beginner effort: one steady 5-minute step, best comfortable effort, capped at LTHR.
     assert "best comfortable effort" in system and "not a sprint" in system
@@ -216,17 +214,23 @@ def test_every_coach_prompt_ignores_commands_in_the_data_but_uses_what_she_says_
         assert "What she says about her body is still true information" in system
 
 
-def test_new_plan_request_carries_the_middle_week_run_length_starting_points():
+def test_the_plan_and_pace_change_coach_see_the_running_rules_and_the_strength_guide_together():
+    for request in (coach_calls.build_plan_request(PLAN_GOAL), coach_calls.build_pace_change_request(PACE_CHANGE)):
+        system = request["system"]
+        assert "## What the plan builds to" in system and "## Strength guide" in system
+
+
+def test_the_prompts_state_the_limits_the_checks_enforce():
+    from backend import plan_validation as rules
+
     new_plan = coach_calls.build_plan_request(PLAN_GOAL)["system"]
-
-    # Whole-run minutes (warm-up and cool-down walks included), and the 10% rise still comes first.
-    [bullet] = [line for line in new_plan.splitlines() if "25 minutes" in line]
-    assert "40 minutes" in bullet and "`duration_min`" in bullet and "10%" in bullet
-
-    # New plans only: a nightly change or check-in never adds running time, so it mustn't aim runs at them.
-    for system in (coach_calls.build_adjustment_request(NIGHT)["system"],
-                   coach_calls.build_check_in_request(dict(NIGHT, check_in={}))["system"]):
-        assert "25 minutes" not in system
+    nightly = coach_calls.build_adjustment_request(NIGHT)["system"]
+    for name in rules.PROGRESSIONS:
+        (run_share, run_min), (week_share, week_min) = rules.SINGLE_RUN_RISE[name], rules.WEEKLY_RISE[name]
+        [row] = [line for line in new_plan.splitlines() if line.startswith(f"| `{name}`")]
+        assert f"{run_share:.0%} or {run_min} min | {week_share:.0%} or {week_min} min" in row
+        assert f"| {rules.DELOAD_EVERY[name]}" in row
+        assert f"`{name}` {week_share:.0%} or {week_min} min" in nightly
 
 
 def test_check_in_request_adds_the_check_in_rules_and_shape_to_the_nightly_ones_and_fences_her_reason():

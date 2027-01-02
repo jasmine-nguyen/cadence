@@ -16,7 +16,7 @@ interface StrengthGoalSheetProps {
 }
 
 /**
- * Plan's Strength goal sheet, for a plan with strength days: changes her goal, and on tone adds a weekly leg day where her runs
+ * Plan's Strength goal sheet, for a plan with strength days: changes her goal, and adds a weekly leg day where her runs
  * leave room. */
 export function StrengthGoalSheet({ visible, goal, onDismiss, onSave }: StrengthGoalSheetProps) {
   const [picked, setPicked] = useState(goal);
@@ -25,8 +25,8 @@ export function StrengthGoalSheet({ visible, goal, onDismiss, onSave }: Strength
     if (visible) setPicked(goal);
   }, [visible, goal]);
 
-  // Already on tone: saving it again adds the leg days.
-  const addsLegDays = goal === 'tone' && picked === 'tone';
+  // Saving the goal she already has just adds the leg days.
+  const addsLegDays = picked === goal;
 
   const save = () => {
     onDismiss();
@@ -45,15 +45,12 @@ export function StrengthGoalSheet({ visible, goal, onDismiss, onSave }: Strength
       <View style={styles.field}>
         <StrengthGoalChoice goal={picked} onGoal={setPicked} />
       </View>
-      {picked === 'tone' ? (
-        <Text variant="body" style={styles.now}>
-          One upper body and core day a week becomes a light leg day, in weeks where your runs leave room.
-        </Text>
-      ) : null}
+      <Text variant="body" style={styles.now}>
+        A week with no leg day gets a light one in place of an upper body and core day, where your runs leave room.
+      </Text>
       <Button
         label={addsLegDays ? 'Add a weekly leg day' : 'Save goal'}
         onPress={save}
-        disabled={picked === goal && !addsLegDays}
         full
       />
       <SheetDismiss onPress={onDismiss} />

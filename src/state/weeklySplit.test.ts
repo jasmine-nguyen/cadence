@@ -1,4 +1,4 @@
-import { noRoomForLegDay, strengthDayChoices } from '@/state/weeklySplit';
+import { roomForOneLegDay, strengthDayChoices } from '@/state/weeklySplit';
 
 // Strength-day choices always leave a rest day after her run days.
 test.each([
@@ -8,6 +8,6 @@ test.each([
   expect(strengthDayChoices(runDays).map((c) => c.value)).toEqual(expected);
 });
 
-test('only 4 run days leave no room for a leg day', () => {
-  expect([3, 4].map(noRoomForLegDay)).toEqual([false, true]);
+test('only 4 run days leave most weeks room for just one leg day', () => {
+  expect([3, 4].map(roomForOneLegDay)).toEqual([false, true]);
 });

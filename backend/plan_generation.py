@@ -9,7 +9,7 @@ A dry run can try another coach for that run only, leaving the task table (`work
 
 Without `--dry-run` the checked plan, its runs and its strength days are saved in one go. Then the calendar sync puts
 tomorrow plus 6 days on COROS (the nightly check adds the rest night by night). Last, the strength coach writes one
-GM2 workout per focus the plan uses (legs, upper body/core), stored on each strength day of that focus; a failed
+GM2 workout per focus the plan uses (legs, full body, upper body/core), stored on each strength day of that focus; a failed
 strength call leaves those days without exercises and doesn't fail the plan. It refuses before asking Claude when a plan
 already exists (active or paused) or an old plan still has planned runs.
 
@@ -50,11 +50,12 @@ from backend.cli_errors import cli_failures, resolve_user_id
 from backend.coach_calls import CLIENT_TIMEOUT_S, MIN_RETRY_S, ask_coach, call_line, describe_call
 from backend.coros_client import MELBOURNE, CorosSession
 from backend.db import Database, TursoSqlError, backend_name, connect
+from backend.goal_run import goal_run_targets, read_easy_min_per_km
 from backend.plan_cleanup import retire_or_remove_statements
 from backend.plan_pause import BUILD_ALLOWANCE, earliest_change_day
 from backend.plan_validation import (
-    DEFAULT_PROGRESSION, PROGRESSIONS, RULE_REACH_DAYS, RUN_CAP_MIN_RANGE, goal_first_day, strength_focus,
-    strength_rule_item, valid_run_cap,
+    DEFAULT_PROGRESSION, PROGRESSIONS, RULE_REACH_DAYS, RUN_CAP_MIN_RANGE, goal_first_day, strength_rule_item,
+    valid_run_cap,
 )
 from backend.planned_workouts import (
     RUNS_TABLE, fail_batch_unless_exists, finish_past_plan, plan_week_upsert, planner_workout_insert,
@@ -64,7 +65,7 @@ from backend.secrets import fill_from_env, get_secrets
 from backend.strength_progression import try_strength_progression
 from backend.strength_days import (
     STRENGTH_SQL, copy_workouts_statement, needs_workout_where, plan_goal_sql,
-    store_workout_statement, strength_day_insert, strength_sql,
+    store_workout_statement, strength_day_insert, strength_kind_sql, strength_sql,
 )
 from backend.weekly_split import (
     DEFAULT_STRENGTH_GOAL, DEFAULT_STRENGTH_SESSION_MINUTES, STRENGTH_GOALS, STRENGTH_SESSION_MINUTES,
@@ -372,8 +373,8 @@ def save_plan(database: Database, user_id: str, goal: dict, plan: dict, now: dat
     statements += [planner_workout_insert(workout, user_id, plan_id, None, created_at, bands) for workout in runs]
     statements += [plan_week_upsert(plan_id, week) for week in plan["weeks"]]
     strength = [workout for workout in plan["workouts"] if workout["session_type"] == "strength"]
-    statements += [strength_day_insert(user_id, plan_id, workout["date"], strength_focus(workout["title"]),
-                                       workout["title"], workout["why_today"], created_at) for workout in strength]
+    statements += [strength_day_insert(user_id, plan_id, workout["date"], workout["title"], workout["why_today"],
+                                       created_at) for workout in strength]
     try:
         database.batch(statements)  # one transaction on both back ends: a failure saves nothing
     except (sqlite3.IntegrityError, TursoSqlError):
@@ -437,13 +438,14 @@ def write_strength_workouts(database: Database, secrets: dict, user_id: str, pla
     needs_sql, needs_args = needs_workout_where(plan_id, rewrite_from)
     rows = database.batch([
         copy_workouts_statement(plan_id, rewrite_from),  # one workout per focus, as a new plan stores it
-        ("SELECT DISTINCT session_type, (SELECT strength_session_minutes FROM plans WHERE id = ?) AS session_minutes,"
+        (f"SELECT DISTINCT {strength_kind_sql('workouts')} AS kind,"
+         " (SELECT strength_session_minutes FROM plans WHERE id = ?) AS session_minutes,"
          f" {plan_goal_sql('?')} AS strength_goal FROM workouts"
-         f" WHERE {needs_sql} ORDER BY session_type", (plan_id, plan_id, *needs_args)),
+         f" WHERE {needs_sql} ORDER BY kind", (plan_id, plan_id, *needs_args)),
     ])
     requests, failed = {}, {}  # focus → its request; focus → why it got no workout
     for row in rows:
-        focus = row["session_type"]
+        focus = row["kind"]
         try:  # the database reads stay on this thread
             requests[focus] = build_strength_request(
                 database, user_id, focus, today, for_whole_plan=True, session_minutes=row["session_minutes"],
@@ -536,7 +538,9 @@ def run_generation(database: Database, secrets: dict, run_id: str, today: date, 
             secrets = user_credentials(database, secrets, user_id)  # her stored logins, never the secret's
             coros = CorosSession(secrets)  # one sign-in for today's runs and the sync
             goal = dict(goal, held_before_start=read_held_before_start(database, user_id, goal_first_day(goal), today,
-                                                                       coros), heart_rate=read_heart_rate(database, user_id))
+                                                                       coros), heart_rate=read_heart_rate(database, user_id),
+                        goal_run=goal_run_targets(goal["goal_type"], goal.get("progression", DEFAULT_PROGRESSION),
+                                                  read_easy_min_per_km(database, user_id, today)))
         asked_at = time.monotonic()
         result = generate_plan(secrets, goal, client)
         strength_budget_s = CLIENT_TIMEOUT_S - (time.monotonic() - asked_at)  # the plan call's 540 s, shared
@@ -636,6 +640,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Coach: {choice[0]} {choice[1]} (this run only)")
         tasks = ("new_plan",) if args.dry_run else ("new_plan", "strength_workout")
         secrets = fill_from_env(get_secrets(), workout_planners.task_keys(*tasks, choice=choice))
+        goal = dict(goal, goal_run=goal_run_targets(goal["goal_type"], goal["progression"], None))
         if not args.dry_run:  # every refusal comes before the paid call
             database = connect(secrets)
             print(f"database: {backend_name(database)}")
@@ -644,7 +649,9 @@ def main(argv: list[str] | None = None) -> int:
             secrets = user_credentials(database, secrets, user_id)
             coros = CorosSession(secrets)  # one sign-in for today's runs and the sync
             goal = dict(goal, held_before_start=read_held_before_start(
-                database, user_id, goal["first_day"], today, coros), heart_rate=read_heart_rate(database, user_id))
+                database, user_id, goal["first_day"], today, coros), heart_rate=read_heart_rate(database, user_id),
+                goal_run=goal_run_targets(goal["goal_type"], goal["progression"],
+                                          read_easy_min_per_km(database, user_id, today)))
         stage.name = "plan generation"
         result = generate_plan(secrets, goal, choice=choice)
         print(format_plan(result))

@@ -8,7 +8,7 @@ export const DEFAULT_STRENGTH_GOAL: StrengthGoal = 'running';
 
 export const STRENGTH_GOAL_CHOICES: { value: StrengthGoal; title: string; subtitle: string }[] = [
   { value: 'running', title: 'Support my running', subtitle: 'Strong legs and core to keep you running well' },
-  { value: 'tone', title: 'Tone without bulk', subtitle: 'Defined muscles, with fewer sets each so they stay lean' },
+  { value: 'tone', title: 'Tone without bulk', subtitle: 'Defined muscles, with sets kept steady so change is slow' },
 ];
 
 /** A strength goal's title as she picked it (e.g. "Tone without bulk"). */

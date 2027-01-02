@@ -4,7 +4,7 @@ small readers for what tests check after a pause or resume, and `freeze_plan_rea
 
 import json
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from backend import db, plan_generation_runs
 from backend.fingerprints import content_hash
@@ -153,6 +153,18 @@ def watch_walk_row(user_id, day=DAY, **actuals):
     walk-run, which is a `run` with session type `walk_run`). `actuals` as `workout_row` (e.g. actual_distance_km)."""
     return workout_row(user_id, None, day=day, status="completed", type="walk", title="Walking",
                        coros_activity_id=actuals.pop("coros_activity_id", new_id()), **actuals)
+
+
+def finished_easy_run(today, days_ago, run_min_per_km, minutes=30, session_type="easy_run", status="completed"):
+    """A `workout_row`'s kwargs for a run of `minutes`, planned as 30 (20 of them running), `days_ago` before `today`:
+    the run at `run_min_per_km`, its two 5-min walks at 15 min a km."""
+    walk = {"name": "Easy walk", "duration_minutes": 5}
+    return {
+        "day": (today - timedelta(days=days_ago)).isoformat(), "session_type": session_type, "status": status,
+        "steps_json": json.dumps([walk, {"name": "Easy run", "duration_minutes": 20}, walk]),
+        "planned_duration_seconds": 1800, "actual_duration_seconds": minutes * 60,
+        "actual_distance_km": 20 / run_min_per_km + 10 / 15,
+    }
 
 
 def strength_workout_row(user_id, plan_id, day=DAY, focus="legs", title="Legs and glutes", steps_json=None,

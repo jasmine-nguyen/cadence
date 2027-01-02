@@ -22,7 +22,7 @@ from backend.strength_progress import sessions_by_exercise
 from backend.strength_results import exercise_sets_statement, sent_sets, weight_kg
 from backend.workout_feedback import pain_ease_until, pain_report_statement
 
-# kg per hand: a working assumption until the manual check (docs/pending-manual-checks.md). One step harder, or easier.
+# kg per hand (confirmed on her 31 Dec 2026 session, `strength_results.SPEEDIANCE_WEIGHT_TO_KG`). One step harder, or easier.
 STEP_KG = {"barbell": 1.0, "dual_handles": 0.5, "single_handle": 0.5, "tricep_rope": 0.5}
 # The only sanity limit: nothing is ever sent above it, and a reading above it is ignored.
 SAFETY_MAX_KG = {"barbell": 40, "dual_handles": 25, "single_handle": 15, "tricep_rope": 25}

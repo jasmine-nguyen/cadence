@@ -75,7 +75,7 @@ def test_tomorrows_workout_is_sent_once_with_its_date_and_focus_and_a_changed_wo
     assert any("already sent" in line for line in lines)
 
     # The coach's workout for that day changed: the new one goes as v2 (the night's removal step takes the old one).
-    changed = sample_strength_workout(sets_per_exercise=2)
+    changed = sample_strength_workout(sets_per_exercise=3)
     database.execute("UPDATE workouts SET steps_json = ? WHERE type = 'strength' AND id = 'tomorrow'", (json.dumps(changed),))
     lines = push_strength_workouts(database, SPEEDIANCE_CREDS, user_id, TODAY, run=cli)
     assert len(cli.calls) == 2
@@ -281,7 +281,7 @@ def test_a_day_sent_twice_is_marked_done_once_by_either_name_and_the_count_says_
     the_night_before = date(2026, 12, 4)
     push_strength_workouts(database, SPEEDIANCE_CREDS, user_id, the_night_before, run=FakeSpeedianceCli(stdout="null"))
     database.execute("UPDATE workouts SET steps_json = ? WHERE type = 'strength' AND id = 'day'",
-                     (json.dumps(sample_strength_workout(sets_per_exercise=2)),))
+                     (json.dumps(sample_strength_workout(sets_per_exercise=3)),))
     push_strength_workouts(database, SPEEDIANCE_CREDS, user_id, the_night_before, run=FakeSpeedianceCli(stdout="null"))
     machine = FakeSpeedianceCli(stdout=_machine_sessions("Cadence · 2026-12-05 · Legs", "Cadence · 2026-12-05 · Legs · v2"))
 
@@ -437,7 +437,7 @@ def test_a_workout_changed_back_is_sent_again_as_the_next_version_after_a_failed
     database = backend_db[0]
     install_fake_tool(monkeypatch, tmp_path)
     user_id = _her_plan_with_a_strength_day(database)
-    first, second = sample_strength_workout(), sample_strength_workout(sets_per_exercise=2)
+    first, second = sample_strength_workout(), sample_strength_workout(sets_per_exercise=3)
 
     def push_with(workout, cli):
         database.execute("UPDATE workouts SET steps_json = ? WHERE type = 'strength' AND id = 'day'", (json.dumps(workout),))
@@ -483,7 +483,7 @@ def test_a_send_from_a_removed_plan_still_counts_for_a_new_plans_day_on_that_dat
 
     database.batch(remove_plan_statements(old_plan))
     new_plan = "new-plan"
-    workout = sample_strength_workout(sets_per_exercise=2) if changed else sample_strength_workout()
+    workout = sample_strength_workout(sets_per_exercise=3) if changed else sample_strength_workout()
     database.batch([
         plan_row(new_plan, user_id, start_date="2026-11-30"),
         strength_workout_row(user_id, new_plan, day="2026-12-06", steps_json=json.dumps(workout), strength_id="new-day"),

@@ -162,11 +162,11 @@ test.each([
   // Plan's Add strength sheet saves the days a week, the session length and her goal together.
   ['setStrengthDays', () => setStrengthDays(2, 20, 'tone'), '/plan/strength-days', 'POST',
     { strengthDays: 2, sessionMinutes: 20, strengthGoal: 'tone' }],
-  // Plan's Strength goal sheet: the server refuses leg days with any goal but tone.
+  // Plan's Strength goal sheet: leg days are asked for with either goal.
   ['setStrengthGoal to tone', () => setStrengthGoal('tone'), '/plan/strength-goal', 'POST',
     { strengthGoal: 'tone', addLegDays: true }],
   ['setStrengthGoal to running', () => setStrengthGoal('running'), '/plan/strength-goal', 'POST',
-    { strengthGoal: 'running', addLegDays: false }],
+    { strengthGoal: 'running', addLegDays: true }],
 ])('%s calls the plan with her login and returns the reply', async (_name, call, path, method, body) => {
   const reply = { status: 'active', today: '2026-11-30', resumedFrom: '2026-12-01' };
   const fake = replyWith(200, reply);

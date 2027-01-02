@@ -247,6 +247,7 @@ Each command is one paid Claude call (two on a retry). Needs her shortlist saved
 
 1. [ ] **A leg day.** `PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.strength_generation --user-id <her user id> --focus legs`. Review the exercises, sets, weights and rest: would you do this session? Only the workout prints: no reason line.
 2. [ ] **An upper-body/core day.** The same with `--focus upper_core`: no leg or full-body exercises, warm-ups included.
+   Then `--focus full_body`: legs, a pull, a push and core, 2 sets each.
 3. [ ] **The Speediance format.** One run with `--speediance-dry-run` ends with `accepted by speediance-cli dry run`, so bodyweight exercises at weight 0 are accepted, and nothing new shows in the Speediance app. If it's refused (exit 65), leave bodyweight items out of the coach's shortlist until fixed.
 
 ## Strength days in new plans (CAD-30)
@@ -255,14 +256,14 @@ Each command is one paid Claude call (two on a retry). Needs her shortlist saved
 2. [ ] **A plan with strength days** (paid: the plan call plus one strength call per focus). After the build, `SELECT scheduled_date, session_type, title, steps_json IS NOT NULL FROM workouts WHERE type = 'strength' AND user_id = '<her user id>'` lists each strength day with its focus, and every day has its workout.
 3. [ ] **Plan and Today.** Plan shows each strength day (dumbbell icon) with its exercise names; on a strength day Today shows the strength card with each exercise's sets instead of the rest note.
 4. [ ] **Skip a strength day.** On Today, Skip strength → pick a reason → Skip workout: the card goes and Plan shows the day skipped. A done strength day shows no Skip strength.
-5. [ ] **Runs stay off leg days.** On Plan, dragging a run onto a strength day isn't offered; dropping a long or hard run the day before or after a leg day says "That would put leg strength next to a run" (an easy run may sit beside one light leg day a week).
+5. [ ] **Runs stay off leg days.** On Plan, dragging a run onto a strength day isn't offered; dropping a long or hard run the day after a leg day says "That would put leg strength next to a run" (an easy run may follow one light leg day a week).
 
 ## Tomorrow's strength workout on the GM2 (CAD-31)
 
 Needs a plan with a strength day tomorrow whose exercises are saved, and her Speediance login stored (`account_logins`: connect or reconnect it in the app, Settings → Connected accounts → Speediance).
 
 1. [ ] **Practice.** The `{"practice_run": true, "user_id": "<her user id>"}` nightly event prints `would send Cadence · <tomorrow> · <focus>`, and nothing new shows in the Speediance app.
-2. [ ] **The first real night** puts one `Cadence · <tomorrow> · Legs` (or `Upper-Core`) workout on the GM2, and `SELECT name, status FROM strength_pushes WHERE user_id = '<her user id>'` shows it `sent`.
+2. [ ] **The first real night** puts one `Cadence · <tomorrow> · Legs` (or `Full-Body`, `Upper-Core`) workout on the GM2, and `SELECT name, status FROM strength_pushes WHERE user_id = '<her user id>'` shows it `sent`.
 3. [ ] **A rerun** of the nightly event (`{"user_id": "<her user id>"}`, only after 22:00 Melbourne) prints `strength: already sent …` and adds no second workout.
 4. [ ] **Mark done.** On a strength day, Today's strength card shows Mark done above Skip strength. Tapping it dims both rows while it saves, then leaves the card with neither row, and Plan shows that day done. On Plan, a past strength day from the last 7 days shows Mark done; tapping that day opens its page, where Mark done shows it done. An older strength day not marked stays greyed out, with no Mark done.
 5. [ ] **Done from the machine.** Do a sent `Cadence · <date> · <focus>` workout on the GM2 without tapping Mark done; that night prints `strength: 1 marked done from the machine` and Plan shows the day done (confirms the session keeps the name we sent). If it prints 0, check the session's name in the Speediance app.
@@ -614,13 +615,10 @@ In the Simulator or on her phone, with her real GM2 sessions saved.
 
 ## Next strength weights from last time (CAD-181)
 
-This sends real weights to her GM2. Items 1 and 2 block the merge.
+This sends real weights to her GM2.
 
-1. [ ] **Merge decision: the unit and per hand (working assumption).** Cadence reads and sends weights as kg per hand (`SPEEDIANCE_WEIGHT_TO_KG` = 1.0 in `backend/strength_results.py`), and Jas isn't sure of either yet. Her `--check` for 2026-12-31 read `other 8, ≈ same 2, ≈ ×2 1, ≈ ×2.2 1`: that fits kg plus her own raises by hand, but it neither confirms nor rules out two-handle weights being read as a total. Worst case: if two-handle weights are read as a total but sent per hand, the next two-handle session after a normal one is sent at about double the weight a hand, up to the 25 kg cap. Jas accepts this or holds the merge.
-2. [ ] **P0, at her next strength session (both halves together confirm item 1).**
-   - Send side, before lifting: on one two-handle exercise and on the rope, the machine's starting weight equals the one Cadence shows on the strength page, in kg.
-   - Read side, after the session: on one two-handle exercise and on the rope she left unchanged, the weight the machine showed per handle while she lifted equals the weight in the strength page's "What you lifted" for that session, in kg.
-   - If the send side doesn't match, fix `SPEEDIANCE_WEIGHT_TO_KG` or the send before the session after. If the two-handle reading is double, halve two-handle reads (or file a fix card) before the session after.
+1. [x] **The unit and per hand.** Kg, per hand on two-handle exercises: confirmed on her 31 Dec 2026 session (see "The unit" and "Per hand or total" above, commit `a0e8c24`).
+2. [ ] **The starting weight, at her next strength session.** Before lifting, on one two-handle exercise and on the rope, the machine's weight equals the one on Cadence's strength page, in kg. If not, fix the send before the session after.
 3. [ ] **Plan shows the new weights.** The night after that session, Plan's next day of that focus shows each exercise one step up where she hit every rep at the planned weight (0.5 kg on handles and the rope, 1 kg on the barbell), her own weight where she changed it on the machine, and the same weight where she missed reps. The night's log says `strength: next weights set on N day(s)`, never a weight.
 
 ## Removing old workouts from the Gym Monster (CAD-197)

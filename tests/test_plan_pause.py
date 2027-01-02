@@ -472,8 +472,7 @@ UPPER_COPY = ("planned", "upper_core", "upper saved")
 @pytest.mark.parametrize("upper_saved, sent, days, line", [
     (True, False, (UPPER_COPY, KEPT_LIGHT), "made upper body and core: 2026-12-10"),
     (False, False, (("replaced", "legs", LIGHT_LEGS), KEPT_LIGHT), "taken off: 2026-12-10"),
-    (True, True, (KEPT_LIGHT, UPPER_COPY),
-     "made upper body and core: 2026-12-12; already sent to the GM2, left as they are: 2026-12-10"),
+    (True, True, (KEPT_LIGHT, KEPT_LIGHT), "already sent to the GM2, left as they are: 2026-12-10"),
 ], ids=["made_upper_core", "taken_off_without_an_upper_workout", "already_sent_stays"])
 def test_resume_changes_an_unsent_leg_day_a_moved_hard_or_long_run_now_sits_beside(
         backend_db, upper_saved, sent, days, line):
@@ -571,21 +570,21 @@ def test_resume_still_takes_off_a_leg_day_that_already_had_a_run_beside_it_when_
     assert (fri["status"], resumed.legs_removed) == ("replaced", ("2026-12-18",))
 
 
-def test_resume_changes_the_unsent_leg_day_when_a_moved_run_makes_a_sent_one_the_weeks_second_beside_a_run(backend_db):
-    # [A4] Paused Tue 1 Dec, back Tue 8: Wed 2's easy run moves to Wed 9, beside Thursday 10's light leg day (unsent).
-    # Saturday 12's light leg day, already sent to the GM2, has her added easy run on Fri 11 beside it. The week now
-    # has two leg days beside a run (at most one): the sent one stays, so the unsent Thursday must change.
+def test_resume_changes_the_unsent_leg_day_when_a_moved_run_makes_a_sent_one_the_weeks_second_before_a_run(backend_db):
+    # [A4] Paused Tue 1 Dec, back Tue 8: Fri 4's easy run moves to Fri 11, after Thursday 10's light leg day (unsent).
+    # Saturday 12's light leg day, already sent to the GM2, has her added easy run on Sun 13 after it. The week now
+    # has two leg days with a run the day after (at most one): the sent one stays, so the unsent Thursday must change.
     database = backend_db[0]
     from backend.plan_pause import resume_plan
 
-    user_id, plan_id = _seed(database, dict(day="2026-12-02", session_type="easy_run", workout_id="easy"),
+    user_id, plan_id = _seed(database, dict(day="2026-12-04", session_type="easy_run", workout_id="easy"),
                              status="paused", paused_on="2026-12-01")
     database.batch([
         *(strength_workout_row(user_id, plan_id, day=day, steps_json=LIGHT_LEGS, strength_id=day)
           for day in ("2026-12-10", "2026-12-12")),
         strength_workout_row(user_id, plan_id, day="2026-11-30", focus="upper_core", title="Upper body",
                              steps_json="upper saved", status="completed"),
-        workout_row(user_id, None, day="2026-12-11", title="Added run", session_type="easy_run"),
+        workout_row(user_id, None, day="2026-12-13", title="Added run", session_type="easy_run"),
         *strength_push_rows(user_id, "2026-12-12", "2026-12-12"),
     ])
 

@@ -407,9 +407,11 @@ def test_a_pace_change_before_the_plans_first_week_re_plans_from_its_first_day_n
     assert len(replaced) == 8
     # Her level is the plan's first week as planned (4 runs of 30 running minutes), not an empty week before it.
     assert (situation["this_week"]["week_total_run_min"], situation["this_week"]["longest_run_run_min"]) == (120, 30)
-    # The goal-date guide comes along as a hint: 120 running minutes already pass a 5K's level, so week 2 (ending
-    # on the 27 Dec goal date) is the goal week.
-    assert situation["goal_date_estimate"] == {"fits": True, "weeks_late": 0}
+    # The goal-date guide comes along as a hint: 120 running minutes already pass a 5K's weekly level, but a longest
+    # run of 30 has to grow to 50 first, so the 27 Dec goal date is too soon.
+    assert (situation["goal_run"]["goal_type"], situation["goal_run"]["run_min"]) == ("5k", 50)
+    hint = situation["goal_date_estimate"]
+    assert hint["fits"] is False and hint["weeks_late"] > 0
 
 
 # [A8] A plan starting Thu 17 Dec: week 1 (from Mon 14) is short, Thu and Sat at 30 running minutes; week 2 has 4 runs

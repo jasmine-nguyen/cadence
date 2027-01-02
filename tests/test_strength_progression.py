@@ -101,8 +101,8 @@ def test_upcoming_unsent_strength_days_get_her_next_weights_once(backend_db):
     workout, a dry run writes nothing and a rerun changes nothing."""
     database = backend_db[0]
     user_id, plan_id = seed_user_with_plan(database)
-    save_shortlist_and_strength_day(database, user_id, plan_id, "2027-01-02", strength_id="next-day")
-    workout = json.dumps(sample_strength_workout())
+    workout = json.dumps(sample_strength_workout(sets_per_exercise=3))
+    save_shortlist_and_strength_day(database, user_id, plan_id, "2027-01-02", workout, strength_id="next-day")
     database.batch([
         strength_workout_row(user_id, plan_id, day="2026-12-30", strength_id="last-time", status="completed",
                              steps_json=workout),

@@ -649,6 +649,7 @@ def post_plan_estimate(database: Database, request: Request) -> Response:
     never echo input.
     """
     from backend import goal_date_estimate, plan_generation  # here: plan_generation loads COROS and Claude
+    from backend.goal_run import read_easy_min_per_km
 
     body = request.body
     if isinstance(body, dict):
@@ -660,7 +661,8 @@ def post_plan_estimate(database: Database, request: Request) -> Response:
         return Response(400, {"error": "bad plan settings"})  # fixed text: never echo the input
     if body["goal"].get("targetDate") is None:  # no date picked: the goal's default length isn't hers to miss
         goal = {**goal, "target_date": None}
-    estimate = goal_date_estimate.estimate_ready_date(goal)
+    estimate = goal_date_estimate.estimate_ready_date(
+        goal, read_easy_min_per_km(database, request.user_id, today))
     faster = estimate["faster"]
     earliest_start, latest_start = plan_generation.start_range(today, now)
     return Response(200, {

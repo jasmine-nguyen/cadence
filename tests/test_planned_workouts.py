@@ -188,7 +188,7 @@ def test_a_week_baseline_reads_the_week_and_the_runs_before_in_one_trip(backend_
 
     assert counting.calls == 1
     assert baseline["longest_run_min"] == 30
-    assert baseline["runs_before"] == [{"workout_id": "sun", "date": "2026-11-22"}]
+    assert baseline["runs_before"] == [{"workout_id": "sun", "date": "2026-11-22", "session_type": None}]
 
 
 def test_a_moved_run_the_nightly_check_later_eases_on_its_day_still_counts_once(backend_db):

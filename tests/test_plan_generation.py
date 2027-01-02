@@ -15,11 +15,14 @@ import pytest
 
 from backend import calendar_sync, coach_calls, db, plan_generation, workout_planners
 from backend.exercise_catalog import refresh_exercise_catalog
+from backend.goal_run import goal_run_targets
 from backend.planned_workouts import parse_steps
 from backend.workout_planner import NEW_PLAN_JSON_SCHEMA
 from tests.support.account_logins import KEY_SECRETS, STORED_COROS, store_login
 from tests.support.commands import command_exit_code
-from tests.support.core_rows import JAS_HEART_RATE, new_id, plan_row, set_heart_rate, strength_workout_row, user_row
+from tests.support.core_rows import (
+    JAS_HEART_RATE, finished_easy_run, new_id, plan_row, set_heart_rate, strength_workout_row, user_row,
+)
 from tests.support.core_rows import strength_push_rows, watch_walk_row, workout_row
 from tests.support.fake_claude_client import (
     FakeClient, RunsDuringCall, sent_strength_request, use_claude_client,
@@ -29,7 +32,7 @@ from tests.support.fake_coros_api import unreadable_secret
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.plan_goals import onboarding_body, sample_goal
 from tests.support.plan_replies import (
-    HABIT_RUN_MINUTES, TEN_PERCENT_IN_WEEK_2, plan_with_strength, plan_with_workout, sample_plan,
+    HABIT_RUN_MINUTES, FIFTEEN_PERCENT_IN_WEEK_2, plan_with_strength, plan_with_workout, sample_plan,
 )
 from tests.support.strength_replies import (
     LIBRARY, OWNED, planned_sets, sample_strength_reply, sample_strength_workout, sample_upper_core_reply,
@@ -356,7 +359,8 @@ def test_main_dry_run_asks_with_the_settings_goal_and_writes_nothing(env_claude_
     (creds, goal, choice), = seen
     assert choice is None  # the task table's coach
     assert creds["CLAUDE_API_KEY"] == "sk-from-env"
-    assert goal == sample_goal(start_date="2026-11-30", target_date="2027-02-07", age=47, health_conditions=["asthma"])
+    assert goal == sample_goal(start_date="2026-11-30", target_date="2027-02-07", age=47, health_conditions=["asthma"],
+                               goal_run=goal_run_targets("5k", "balanced", None))
     out = capsys.readouterr().out
     assert "(10 weeks)" in out
     assert "asthma" not in out
@@ -524,13 +528,13 @@ def test_save_plan_saves_an_active_plan_and_its_runs_as_watch_steps_and_strength
     long_run = by_day["2026-11-29"]  # week 1, Sunday
     assert (long_run["type"], long_run["session_type"]) == ("run", "long_easy_run")
 
-    intervals = by_day["2027-01-13"]  # week 8, Wednesday: walk 5, 4 × (hard 4.75 min, walk 2), walk 5
+    intervals = by_day["2027-01-06"]  # week 7, Wednesday: walk 5, 4 × (hard 4.5 min, walk 2), walk 5
     assert (intervals["type"], intervals["session_type"]) == ("run", "intervals")
     assert json.loads(intervals["steps_json"])[1] == {"repeat": 4, "steps": [
-        {"name": "Hard run", "duration_minutes": 4.75, "intensity_low": 148, "intensity_high": 162},
+        {"name": "Hard run", "duration_minutes": 4.5, "intensity_low": 148, "intensity_high": 162},
         {"name": "Easy walk", "duration_minutes": 2, "intensity_low": 90, "intensity_high": 120}]}
-    assert intervals["planned_duration_seconds"] == 2220
-    assert parse_steps(intervals["steps_json"])[1] == 37
+    assert intervals["planned_duration_seconds"] == 2160
+    assert parse_steps(intervals["steps_json"])[1] == 36
 
 
 # Each person's watch steps follow her own values: none saved means time-only steps, other values their own bands.
@@ -614,7 +618,9 @@ def test_main_saves_a_new_plan_when_an_old_plans_planned_run_is_before_the_start
     old_plan = new_id()
     database.batch([plan_row(old_plan, user_id, status="finished"),
                     workout_row(user_id, old_plan, day="2026-11-22"),  # the Sunday before the start
-                    workout_row(user_id, None, day="2026-11-21", status="completed")])  # a run she did, two days before
+                    workout_row(user_id, None, day="2026-11-21", status="completed"),  # a run she did, two days before
+                    *[workout_row(user_id, old_plan, **finished_easy_run(date(2026, 11, 18), days_ago, 13))
+                      for days_ago in (2, 4)]])
     set_heart_rate(database, user_id)
     config, asked, synced = _wire_main(database, tmp_path, monkeypatch, PLAN_RESULT)
 
@@ -624,6 +630,7 @@ def test_main_saves_a_new_plan_when_an_old_plans_planned_run_is_before_the_start
     # Her run days just before the start go to the planner (the leftover planned run was never on the watch).
     assert asked[0]["held_before_start"] == [{"date": "2026-11-21", "session_type": "run"}]
     assert asked[0]["heart_rate"] == JAS_HEART_RATE  # her own values, for the coach's targets
+    assert (asked[0]["goal_run"]["run_min"], asked[0]["goal_run"]["pace_measured"]) == (65, True)  # her own pace
     assert len(database.execute("SELECT id FROM plans WHERE user_id = ? AND status = 'active'", (user_id,))) == 1
 
 
@@ -991,11 +998,11 @@ def test_a_goal_stored_without_the_pace_and_run_cap_saves_a_balanced_plan_with_n
 
 
 # [A5] The app's build keeps her pace from the stored goal to the planner's check: a Build the habit build whose reply
-# rises 10% in a week over an hour is asked again with the 5% rule named, and saves only a reply that keeps to it.
+# rises 15% in a week is asked again with its 10% limit named, and saves only a reply that keeps to it.
 @pytest.mark.parametrize("second_reply, saved", [
     (HABIT_RUN_MINUTES, True),
-    (TEN_PERCENT_IN_WEEK_2, False),
-], ids=["retry_keeps_to_the_habit", "retry_still_rises_10_percent"])
+    (FIFTEEN_PERCENT_IN_WEEK_2, False),
+], ids=["retry_keeps_to_the_habit", "retry_still_rises_15_percent"])
 def test_run_generation_retries_a_habit_plan_that_rises_too_fast_and_saves_only_one_that_keeps_to_it(
         backend_db, monkeypatch, capsys, second_reply, saved):
     from backend import plan_generation_runs
@@ -1005,13 +1012,13 @@ def test_run_generation_retries_a_habit_plan_that_rises_too_fast_and_saves_only_
     goal = sample_goal(progression="habit", max_run_min=45)
     run_id = plan_generation_runs.start_run(database, user_id, goal, datetime.now(timezone.utc), limits_exempt=True)
     monkeypatch.setattr(plan_generation, "sync_calendar", lambda *args, **kwargs: None)
-    client = FakeClient(texts=[json.dumps(sample_plan(run_minutes=TEN_PERCENT_IN_WEEK_2)),
+    client = FakeClient(texts=[json.dumps(sample_plan(run_minutes=FIFTEEN_PERCENT_IN_WEEK_2)),
                                json.dumps(sample_plan(run_minutes=second_reply))])
 
     plan_generation.run_generation(database, CREDS, run_id, date(2026, 11, 18), client=client)
 
     assert len(client.calls) == 2
-    assert "over the 5% rule" in client.calls[1]["messages"][2]["content"]
+    assert "over 10% or 5 min a week" in client.calls[1]["messages"][2]["content"]
     [run] = database.execute("SELECT status FROM plan_generation_runs WHERE id = ?", (run_id,))
     plans = database.execute("SELECT progression, max_run_min FROM plans WHERE user_id = ?", (user_id,))
     if saved:
@@ -1024,7 +1031,7 @@ def test_run_generation_retries_a_habit_plan_that_rises_too_fast_and_saves_only_
     [line] = [line for line in (output.out + output.err).splitlines() if ": plan call " in line]
     second = "ok" if saved else "invalid: weekly_volume"
     assert re.search(rf"\(tries: \d+ s invalid: weekly_volume; \d+ s {second}\)$", line), line
-    assert "5%" not in line and "min" not in line
+    assert "10%" not in line and "min" not in line
 
 
 # [A4] A plan saved after the app started the build (e.g. from the command line) is refused by the worker too:
@@ -1050,8 +1057,8 @@ def test_run_generation_refuses_a_plan_that_appeared_after_the_build_started(bac
 
 def _plan_with_upper_core_days() -> dict:
     """The sample plan with one upper-body/core strength day in each of weeks 1 and 2 (Tuesday, Thursday)."""
-    plan = plan_with_strength("2026-11-24", "Upper body and core")
-    second = plan_with_strength("2026-12-03", "Core strength")
+    plan = plan_with_strength("2026-11-28", "Upper body and core")
+    second = plan_with_strength("2026-12-05", "Core strength")
     plan["workouts"] += [w for w in second["workouts"] if w["session_type"] == "strength"]
     plan["workouts"].sort(key=lambda workout: workout["date"])
     return plan
@@ -1088,8 +1095,8 @@ def test_run_generation_saves_each_strength_day_with_its_focus_and_one_coach_wor
         "SELECT plan_id, scheduled_date, session_type, title, status, steps_json FROM workouts WHERE type = 'strength' AND user_id = ?"
         " ORDER BY scheduled_date", (user_id,))
     assert [(r["plan_id"], r["scheduled_date"], r["session_type"], r["title"], r["status"]) for r in rows] == [
-        (run["plan_id"], "2026-11-24", "upper_core", "Upper body and core", "planned"),
-        (run["plan_id"], "2026-12-03", "upper_core", "Core strength", "planned")]
+        (run["plan_id"], "2026-11-28", "upper_core", "Upper body and core", "planned"),
+        (run["plan_id"], "2026-12-05", "upper_core", "Core strength", "planned")]
     for row in rows:
         if workout_ids is None:
             assert row["steps_json"] is None
@@ -1300,7 +1307,7 @@ def test_a_plan_keeps_her_session_length_and_a_new_strength_day_gets_a_workout_w
     [call] = client.calls
     sent = sent_strength_request(call)
     assert sent["session_minutes"] == 20
-    assert (sent["strength_goal"], sent["max_sets_per_muscle"]) == ("tone", 4), "her goal reaches the strength coach"
+    assert (sent["strength_goal"], sent["limits"]["working_sets"]) == ("tone", 8), "her goal reaches the strength coach"
     rows = _strength_written_for(database, plan_id)
     assert rows["2026-11-24"][:2] == (thirty_min_workout, 30)
     assert len(json.loads(rows["2026-11-28"][0])["exercises"][1]["sets"]) == 2
@@ -1442,7 +1449,7 @@ def test_run_generation_without_a_shortlist_saves_strength_days_without_asking_t
     user_id = _seed_user(database)
     run_id = plan_generation_runs.start_run(database, user_id, sample_goal(strength_days=1), datetime.now(timezone.utc),
                                             limits_exempt=True)
-    client = FakeClient(text=json.dumps(plan_with_strength("2026-11-24", "Upper body and core")))
+    client = FakeClient(text=json.dumps(plan_with_strength("2026-11-28", "Upper body and core")))
     synced = []
     monkeypatch.setattr(plan_generation, "sync_calendar", lambda *args, **kwargs: synced.append(args[2]))
 
@@ -1454,7 +1461,7 @@ def test_run_generation_without_a_shortlist_saves_strength_days_without_asking_t
     assert synced == [user_id]
     rows = _strength_rows(database, user_id)
     assert {day: (row["session_type"], row["steps_json"]) for day, row in rows.items()} == {
-        "2026-11-24": ("upper_core", None)}
+        "2026-11-28": ("upper_core", None)}
     output = capsys.readouterr()
     assert "upper_core strength workout failed" in output.err
     assert "1 strength days saved" in output.out
@@ -1700,7 +1707,7 @@ def test_run_generation_holds_the_new_plans_first_days_to_her_days_just_before_t
     for kind, day, status, plan_id, *sets in held:
         plan_id = old_plan if plan_id == "old" else None
         rows.append(strength_workout_row(user_id, old_plan, day=day, status=status,  # full size unless sets given
-                                         steps_json=json.dumps(sample_strength_workout(*sets))) if kind == "strength"
+                                         steps_json=json.dumps(sample_strength_workout(*sets or (3,)))) if kind == "strength"
                     else workout_row(user_id, plan_id, day=day, status=status))
     database.batch(rows)
     run_id = plan_generation_runs.start_run(database, user_id, sample_goal(), datetime.now(timezone.utc),
@@ -1716,6 +1723,7 @@ def test_run_generation_holds_the_new_plans_first_days_to_her_days_just_before_t
         assert ('"held_before_start": []' in client.calls[0]["messages"][0]["content"]) is not any(
             entry[4:] for entry in held)  # only the light leg day is held
         assert '"heart_rate": null' in client.calls[0]["messages"][0]["content"]  # no values saved: effort targets
+        assert '"run_min": 50' in client.calls[0]["messages"][0]["content"]  # a 5K at the usual pace: no runs to tell
     else:  # refused, retried once with the problem, then nothing saved
         assert (run["status"], len(client.calls)) == ("failed", 2), backend_name
         assert problem in json.dumps(client.calls[1]["messages"])

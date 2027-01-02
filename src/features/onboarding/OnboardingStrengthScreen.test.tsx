@@ -24,7 +24,7 @@ function render(goal: OnboardingState['goal']) {
   return tree;
 }
 
-const LEG_NOTE = /a leg day can only go between easy runs/;
+const LEG_NOTE = /most weeks have room for one light leg day/;
 
 test('with no strength days it asks only for the days, and Continue opens the accounts', () => {
   const tree = render({ runDaysPerWeek: 4, strengthDaysPerWeek: 0 });

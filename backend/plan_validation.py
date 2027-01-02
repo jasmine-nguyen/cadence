@@ -25,8 +25,10 @@ from backend.workout_planner import (
 )
 
 HARD_SESSION_TYPES = ("intervals", "fartlek")
-# The only runs a light leg day may have the day before or after (`run_allowed_beside_leg_day`).
-LEG_DAY_NEIGHBOUR_RUN_TYPES = ("easy_run", "walk_run")
+TIRING_RUN_TYPES = (*HARD_SESSION_TYPES, "benchmark", "long_easy_run", "long")  # the rest of the known run kinds
+# The runs that leave a light leg day's legs alone (`run_allowed_beside_leg_day`): the only ones it may have the day
+# after, and the ones it may have the day before when a run follows it (`_leg_day_problems`).
+LEG_DAY_NEIGHBOUR_RUN_TYPES = ("easy_run", "walk_run", "strides")
 # A workout title goes into the reminder push and the watch sync's log lines, so it never names her cycle. Whole
 # words for cycle and period ("Easy cycling" is fine: a false match fails the night), word starts for the rest.
 _CYCLE_WORDS = re.compile(r"\b(?:cycles?|periods?|pms)\b|\b(?:menstru|ovulat|luteal|follicular)", re.IGNORECASE)
@@ -36,25 +38,27 @@ NON_RUN_SESSION_TYPES = ("strength", "rest", "cross_training")
 # 1). Whatever a planner may change, its data holds this many days either side, for both edges of what it changes.
 RULE_REACH_DAYS = 2
 
-# How fast a plan ramps (`plans.progression`; a goal or plan without one is balanced). Balanced and goal_date share the
-# 10% rule (they differ only in what the prompt asks); habit ramps gently and is checked for it here.
+# How fast a plan ramps (`plans.progression`; a goal or plan without one is balanced), gentlest first.
 PROGRESSIONS = ("habit", "balanced", "goal_date")
 DEFAULT_PROGRESSION = "balanced"
-# The weekly rise in running minutes as (while a week is under 60 min, otherwise): a small week's few percent is
-# almost nothing. Habit's gentle ramp; every other progression keeps the 10% rule.
-WEEKLY_RISE = (0.20, 0.10)
-HABIT_WEEKLY_RISE = (0.10, 0.05)
+# The most a week's running minutes, and a single run's, may rise at each progression, as (share, minutes): whichever
+# allows more, as a share of a short run is too small to schedule. A jump in one run's length is what research links to
+# injury, so the single run is limited as well as the week (docs/running-plan-research.md).
+WEEKLY_RISE = {"habit": (0.10, 5), "balanced": (0.15, 8), "goal_date": (0.20, 10)}
+SINGLE_RUN_RISE = {"habit": (0.10, 3), "balanced": (0.10, 5), "goal_date": (0.10, 5)}
+LONGEST_RUN_DAYS = 30  # a run is compared with the longest of the days before it...
+LONGER_RUN_GAP_DAYS = 7  # ...and only one run in this many days may go past it
+# A check-in's restart weeks keep a gentler weekly rise, as (while a week is under 60 min, otherwise).
+RESTART_RISE = {"habit": (0.10, 0.05), "balanced": (0.20, 0.10), "goal_date": (0.20, 0.10)}
 RUN_CAP_MIN_RANGE = (20, 180)  # `plans.max_run_min`: the longest a run may be capped at, whole minutes
-HABIT_HOLD_EVERY = 3  # habit: weeks 3, 6, 9… hold, no more running time than the week before
-HABIT_LONG_RUN_STEP_MIN = 5  # habit: the week's longest run grows at most this many minutes a week
-# Every how many weeks a plan at each progression deloads. Only the goal-date estimate (`goal_date_estimate`) reads
-# it: the coach's prompt says "every 3-5 weeks" and the checks take the reply's own deload weeks. Reaching the goal
-# by its date deloads least often, so it counts as the quickest.
-DELOAD_EVERY = {"habit": 4, "balanced": 4, "goal_date": 5}
+# Every how many weeks, at most, a plan has an easier (deload) week at each progression. The goal week ends the count.
+DELOAD_EVERY = {"habit": 3, "balanced": 4, "goal_date": 5}
+DELOAD_SHARE = 0.80  # a deload week's running minutes and longest run, at most this share of the last full week's
+MAX_RUN_DAYS_NEVER_BACK_TO_BACK = 3  # with up to this many runs a week, a new plan never runs two days in a row
 
 # A GM2 strength workout's limits. Starting weights (each attachment's ceiling) come in the request.
 STRENGTH_EXERCISES = (3, 10)  # exercises in a session, warm-ups included
-STRENGTH_SETS = (1, 5)  # sets per exercise
+STRENGTH_SETS = (1, 3)  # sets per exercise
 STRENGTH_REPS = (1, 30)
 STRENGTH_REST_S = (30, 240)
 EASED_SETS_PER_EXERCISE = 2  # on an eased day (asked for, poor recovery or her cycle's easy window)...
@@ -68,9 +72,25 @@ STRENGTH_MIN_FILL = 0.75
 # The same figures for the strength coach (its request's `session_estimate`), so its sums match the check's.
 STRENGTH_SESSION_ESTIMATE = {"setup_seconds_per_exercise": STRENGTH_SETUP_S_PER_EXERCISE,
                              "seconds_per_rep": STRENGTH_SECONDS_PER_REP, "min_share_unless_eased": STRENGTH_MIN_FILL}
-# Sets a muscle in one session when her strength goal is tone. Muscle growth follows weekly sets (ACSM's 2026 guidance
-# aims for about 10 a muscle to grow), so two such sessions a week stay under that.
-TONE_SETS_PER_MUSCLE = 4
+# Working sets (docs/strength-research.md): warm-ups (bodyweight moves among the first WARM_UP_EXERCISES) and core work
+# don't count. Every leg day, full body included, is light: lifting more than this the day before a run is what makes
+# the run harder.
+WARM_UP_EXERCISES = 2
+LIGHT_LEG_SETS = 8  # leg working sets in a session, at EASED_SETS_PER_EXERCISE an exercise
+LEG_SETS_PER_MUSCLE, UPPER_SETS_PER_MUSCLE = 4, 6  # a session
+WORKING_SETS = {20: 8, 30: 12, 45: 18}  # a session, by its length in minutes
+CORE_SETS = 4  # a session
+LEG_REPS, UPPER_REPS = (5, 15), (6, 15)  # a weighted working set...
+LIGHT_WEIGHT_KG, LIGHT_WEIGHT_REPS = 5, 20  # ...but up to this many under 5 kg, where one step is too big a jump
+LEG_DAYS_A_WEEK = 2
+CORE_MUSCLES = frozenset({"Abs", "Back Extensors"})
+PULL_MUSCLES, PUSH_MUSCLES = frozenset({"Lats", "Traps", "Rear Delts"}), frozenset({"Pecs", "Front Delts"})
+# Catalogue names no session may use: jumps add impact her running already gives (jumping jacks stay as a warm-up);
+# bent-over rows load the lower back she needs for her runs; upright rows are linked with sore shoulders.
+_BLOCKED_EXERCISES = re.compile(
+    r"\b(?:jump(?!ing jack)|hop)(?:s|ing)?\b|bent[- ]?over.*\brows?\b|\bupright row", re.IGNORECASE)
+# Moves the catalogue files under an upper-body or core muscle that work the legs too.
+_LEG_MOVES = re.compile(r"\bsquat|\blunge|\bpush press|\bthruster", re.IGNORECASE)
 # The catalogue's muscles an upper-body-and-core day may use: the upper-body and core names in her saved shortlist
 # (checked on the live database, 4 Dec 2026). Every other one (Quads, Hamstrings, Glutes, Calves, Adductors,
 # Full Body, or one Speediance adds later) counts as legs: cautious.
@@ -143,30 +163,32 @@ def run_whole_minutes(workout: dict) -> int:
     return _whole_minutes(run_seconds(workout))
 
 
-def _weekly_rise(progression: str) -> tuple[float, float]:
-    return HABIT_WEEKLY_RISE if progression == "habit" else WEEKLY_RISE
+def rise_limit(baseline: float, rise: tuple[float, int]) -> float:
+    """The most minutes allowed after `baseline` minutes at `rise` (share, minutes): whichever allows more."""
+    share, minutes = rise
+    return max(baseline * (1 + share), baseline + minutes)
 
 
 def weekly_rise_limit_s(baseline_s: float, progression: str) -> float:
     """The most running seconds a week may hold after `baseline_s` at `progression`'s weekly rise."""
-    under_hour, otherwise = _weekly_rise(progression)
-    return baseline_s * (1 + (under_hour if baseline_s < 3600 else otherwise))
-
-
-def is_hold_week(week: int, progression: str) -> bool:
-    """Whether plan week `week` (1 = the first) is a hold week: habit's weeks 3, 6, 9…, no more running time than the
-    week before."""
-    return progression == "habit" and week % HABIT_HOLD_EVERY == 0
-
-
-def _volume_limit(baseline_s: float, progression: str) -> float:
-    """`weekly_rise_limit_s` plus a minute for whole-minute rounding."""
-    return weekly_rise_limit_s(baseline_s, progression) + 60
+    return rise_limit(baseline_s / 60, WEEKLY_RISE[progression]) * 60
 
 
 def _rule_name(progression: str) -> str:
-    """The weekly-rise rule `_volume_limit` applies for `progression`, as problem text names it."""
-    under_hour, otherwise = _weekly_rise(progression)
+    """`progression`'s weekly rise (`WEEKLY_RISE`), as problem text names it."""
+    share, minutes = WEEKLY_RISE[progression]
+    return f"{share:.0%} or {minutes} min a week, whichever is more"
+
+
+def _restart_limit(baseline_min: int, progression: str) -> float:
+    """The most minutes a check-in's restart week may hold after this week's `baseline_min` (`RESTART_RISE`), with a
+    minute for whole-minute rounding."""
+    under_hour, otherwise = RESTART_RISE[progression]
+    return baseline_min * (1 + (under_hour if baseline_min < 60 else otherwise)) + 1
+
+
+def _restart_rule_name(progression: str) -> str:
+    under_hour, otherwise = RESTART_RISE[progression]
     return f"the {otherwise:.0%} rule ({under_hour:.0%} while under 60 min a week)"
 
 
@@ -179,34 +201,74 @@ def _run_cap_problems(workouts: list[dict], cap: int | None) -> list[str]:
     return [f"{day}: {minutes} min; runs are at most {cap} min" for day, minutes in lengths if minutes > cap]
 
 
-def _habit_problems(workouts: list[dict], last_week: int, deload: dict, run_s: dict, from_week: int = 2,
-                    this_week: dict | None = None) -> list[str]:
-    """A habit plan's hold weeks (weeks 3, 6, 9…: no more running time than the week before) and long run: the week's
-    longest run grows at most HABIT_LONG_RUN_STEP_MIN on the longer of last week's and the last non-deload week's
-    (the same rebound as the weekly rise), in running minutes, and in total minutes for runs other than hard sessions
-    (an interval session's walk recoveries don't make it a longer run). Weeks `from_week` to `last_week`; on a
-    re-plan the week before them (in `run_s`, and `this_week`'s longest run) is the plan's current week."""
-    longest = {"running min": defaultdict(int), "min": defaultdict(int)}
-    if this_week is not None:
-        longest["running min"][from_week - 1] = this_week["longest_run_run_min"]
-        longest["min"][from_week - 1] = this_week["longest_run_min"]
-    for workout in workouts:
-        if workout["session_type"] in NON_RUN_SESSION_TYPES:
+def _single_run_problems(workouts: list[dict], progression: str, longest_before: tuple[date, int] | None = None
+                         ) -> list[str]:
+    """Runs that grow too fast, in running minutes: each run (the goal run too) against the longest of the
+    `LONGEST_RUN_DAYS` days before it, at most `SINGLE_RUN_RISE` past it, and at most one run past it in any
+    `LONGER_RUN_GAP_DAYS` days. `longest_before` (date, running minutes) is a re-plan's starting point; without one the
+    plan's first run is. Several runs on one date are another rule's problem."""
+    done = [longest_before] if longest_before else []
+    problems, last_longer = [], None
+    runs = [(day, run_whole_minutes(w)) for w in workouts
+            if w["session_type"] not in NON_RUN_SESSION_TYPES and (day := _date(w["date"]))]
+    for day, minutes in sorted(runs):
+        recent = [length for before, length in done if timedelta(0) < day - before <= timedelta(LONGEST_RUN_DAYS)]
+        done.append((day, minutes))
+        if not recent or minutes <= max(recent):
             continue
-        week = workout["week"]
-        longest["running min"][week] = max(longest["running min"][week], run_whole_minutes(workout))
-        if workout["session_type"] not in HARD_SESSION_TYPES:
-            longest["min"][week] = max(longest["min"][week], _total_minutes(workout))
-    problems = [f"week {week}: {run_s[week] // 60} run min; a hold week, at most the week before's "
-                f"{run_s[week - 1] // 60}"
-                for week in range(from_week, last_week + 1)
-                if is_hold_week(week, "habit") and run_s[week] > run_s[week - 1] + 60]
-    for unit, by_week in longest.items():
-        for week, baseline in rebound_baselines(by_week, last_week, deload, from_week).items():
-            if by_week[week] > baseline + HABIT_LONG_RUN_STEP_MIN:
-                problems.append(f"week {week}: longest run {by_week[week]} {unit} after {baseline}; it grows "
-                                f"at most {HABIT_LONG_RUN_STEP_MIN} min a week")
+        longest, (share, step) = max(recent), SINGLE_RUN_RISE[progression]
+        if minutes > rise_limit(longest, (share, step)):
+            problems.append(f"{day}: {minutes} running min, after a longest of {longest} in the last "
+                            f"{LONGEST_RUN_DAYS} days; a run goes at most {share:.0%} or {step} min past it, "
+                            "whichever is more")
+        if last_longer and day - last_longer < timedelta(LONGER_RUN_GAP_DAYS):
+            problems.append(f"{day}: {minutes} running min, a new longest run within {LONGER_RUN_GAP_DAYS} days of the "
+                            f"one on {last_longer}; at most one in any {LONGER_RUN_GAP_DAYS} days")
+        last_longer = day
     return problems
+
+
+def _deload_problems(workouts: list[dict], weeks: list[dict], run_s: dict, baselines: dict, last_week: int,
+                     progression: str, this_week: dict | None) -> list[str]:
+    """Deload weeks that are missing or not easier: at most `DELOAD_EVERY` - 1 full weeks in a row before the goal week
+    (`last_week`), and each deload week at most `DELOAD_SHARE` of the last full week's running minutes (`baselines`) and
+    longest run, with no interval or fartlek session. A minute allowed for rounding. Weeks from `baselines`' first."""
+    deload = {week["week"]: week["deload"] for week in weeks}
+    first = min(baselines, default=last_week)
+    longest = defaultdict(int)
+    if this_week is not None:
+        longest[first - 1] = this_week["longest_run_run_min"]
+    for workout in workouts:
+        if workout["session_type"] not in NON_RUN_SESSION_TYPES:
+            longest[workout["week"]] = max(longest[workout["week"]], run_whole_minutes(workout))
+    longest_baselines = rebound_baselines(longest, last_week, deload, first)
+    hard_weeks = {w["week"] for w in workouts if w["session_type"] in HARD_SESSION_TYPES}
+    problems, full_weeks = [], 0
+    for week in range(min(deload, default=last_week), last_week):
+        full_weeks = 0 if deload.get(week) else full_weeks + 1
+        if full_weeks == DELOAD_EVERY[progression]:
+            problems.append(f"week {week}: {full_weeks} weeks in a row without a deload; at least one in "
+                            f"every {DELOAD_EVERY[progression]}")
+    for week in (week for week in baselines if deload.get(week)):
+        if run_s[week] > baselines[week] * DELOAD_SHARE + 60:
+            problems.append(f"week {week}: a deload of {run_s[week] // 60} run min after {baselines[week] // 60}; at "
+                            f"most {DELOAD_SHARE:.0%} of it")
+        if longest[week] > longest_baselines[week] * DELOAD_SHARE + 1:
+            problems.append(f"week {week}: a deload's longest run is {longest[week]} running min after "
+                            f"{longest_baselines[week]}; at most {DELOAD_SHARE:.0%} of it")
+        if week in hard_weeks:
+            problems.append(f"week {week}: an interval or fartlek session in a deload week")
+    return problems
+
+
+def _back_to_back_problems(workouts: list[dict], run_days: int, short_week1: bool) -> list[str]:
+    """Two run days in a row in a new plan with few enough runs a week to rest between them
+    (`MAX_RUN_DAYS_NEVER_BACK_TO_BACK`). A short week 1 is left out: its few days may not leave the room."""
+    if run_days > MAX_RUN_DAYS_NEVER_BACK_TO_BACK:
+        return []
+    run_dates = _run_dates([w for w in workouts if not (short_week1 and w["week"] == 1)])
+    return [f"{day}: run days two days in a row; with {run_days} runs a week, rest or strength between them"
+            for day in sorted(run_dates) if day + timedelta(days=1) in run_dates]
 
 
 def rebound_baselines(by_week: dict, last_week: int, deload: dict, from_week: int = 2) -> dict[int, int]:
@@ -230,11 +292,12 @@ def _full_week_baseline(workouts: list[dict], run_days: int) -> int:
 def _weekly_volume_problems(workouts: list[dict], weeks: list[dict], last_week: int, progression: str,
                             from_week: int = 2, this_week: dict | None = None,
                             short_week1_run_days: int | None = None) -> list[str]:
-    """Each week's running minutes from `from_week` to `last_week` against `progression`'s weekly rise (the 10% rule;
-    habit: the 5% rule, hold weeks and the long-run step, `_habit_problems`). A re-plan's `this_week` (the situation's:
-    week_total_run_min, longest_run_min, longest_run_run_min; the plan's current week, with no deload rebound) is its
-    first baseline. A new plan starting mid-week (`short_week1_run_days`: the plan's run days) measures week 2 from its
-    short week 1 as a full week (`_full_week_baseline`)."""
+    """Each week's running minutes from `from_week` to `last_week` against `progression`'s weekly rise (`WEEKLY_RISE`),
+    each run against the longest one before it (`_single_run_problems`) and the deload weeks (`_deload_problems`). A
+    re-plan's `this_week` (the situation's: week_total_run_min, longest_run_run_min, `ends` the day before the re-plan;
+    the plan's current week, with no deload rebound) is its first baseline. A new plan starting mid-week
+    (`short_week1_run_days`: the plan's run days) measures week 2 from its short week 1 as a full week
+    (`_full_week_baseline`)."""
     run_s = defaultdict(int)  # whole minutes per run, then added (as `planned_workouts.week_level`), in seconds
     if this_week is not None:
         run_s[from_week - 1] = this_week["week_total_run_min"] * 60
@@ -244,12 +307,13 @@ def _weekly_volume_problems(workouts: list[dict], weeks: list[dict], last_week: 
     baselines = rebound_baselines(run_s, last_week, deload, from_week)
     if short_week1_run_days and 2 in baselines:
         baselines[2] = max(baselines[2], _full_week_baseline(workouts, short_week1_run_days))
-    problems = [f"week {week}: {run_s[week] // 60} run min after {baseline // 60}; over {_rule_name(progression)}"
+    problems = [f"week {week}: {run_s[week] // 60} run min after {baseline // 60}; over "
+                f"{_rule_name(progression)}"
                 for week, baseline in baselines.items()
-                if run_s[week] > _volume_limit(baseline, progression)]
-    if progression == "habit":
-        problems += _habit_problems(workouts, last_week, deload, run_s, from_week, this_week)
-    return problems
+                if run_s[week] > weekly_rise_limit_s(baseline, progression) + 60]  # a minute for rounding
+    longest_before = this_week and (this_week["ends"], this_week["longest_run_run_min"])
+    return (problems + _single_run_problems(workouts, progression, longest_before)
+            + _deload_problems(workouts, weeks, run_s, baselines, last_week, progression, this_week))
 
 
 def _run_dates(workouts: list[dict]) -> set[date]:
@@ -257,22 +321,39 @@ def _run_dates(workouts: list[dict]) -> set[date]:
 
 
 _UPPER_CORE_WORDS = re.compile(r"\b(?:upper|core)\b", re.IGNORECASE)  # whole words: "Score" isn't core
+_FULL_BODY = re.compile(r"full.body", re.IGNORECASE)  # `strength_days.strength_kind_sql` is the same test
 
 
-def strength_focus(title: str) -> str:
-    """A strength title's focus: "upper_core" when it has the word "upper" or "core", else "legs"."""
+def strength_kind(title: str) -> str:
+    """What a strength title says the session works: "full_body" (also when it names the core), "upper_core" when it has
+    the word "upper" or "core", else "legs"."""
+    if _FULL_BODY.search(title):
+        return "full_body"
     return "upper_core" if _UPPER_CORE_WORDS.search(title) else "legs"
 
 
+def strength_focus(title: str) -> str:
+    """A strength day's focus as the week's rules (and `workouts.session_type`) see it: "upper_core", or "legs" for any
+    day that works the legs, a full-body one included."""
+    return "upper_core" if strength_kind(title) == "upper_core" else "legs"
+
+
+def leg_day_kinds(strength_goal: str, leg_days: int, upper_core_days: int) -> list[str]:
+    """What each of a week's `leg_days` trains, in date order, next to its `upper_core_days` (as `strength_plan.md`
+    says): a week without an upper-body day gets its upper body from full-body days."""
+    if upper_core_days:
+        return ["legs"] if leg_days == 1 else ["full_body", "legs"][:leg_days]
+    return ["full_body", "full_body" if strength_goal == "tone" else "legs"][:leg_days]
+
+
 def run_allowed_beside_leg_day(session_type) -> bool:
-    """Whether a run of `session_type` may sit the day before or after a light leg day: an easy run or walk-run only.
-    Hard and long runs, strides and a kind the rules don't know (or none) may not (cautious)."""
+    """Whether a run of `session_type` is easy enough for the day after a light leg day: an easy run (with strides too)
+    or walk-run. Hard and long runs and a kind the rules don't know (or none) aren't (cautious)."""
     return session_type in LEG_DAY_NEIGHBOUR_RUN_TYPES
 
 
 def _eased_set_problems(exercises: list[dict]) -> list[str]:
-    """An eased (or light leg) session's set caps: at most `EASED_SETS_PER_EXERCISE` an exercise and
-    `EASED_SETS_TOTAL` in all."""
+    """An eased session's set caps: at most `EASED_SETS_PER_EXERCISE` an exercise and `EASED_SETS_TOTAL` in all."""
     problems = []
     if any(len(exercise["sets"]) > EASED_SETS_PER_EXERCISE for exercise in exercises):
         problems.append(f"an eased day: at most {EASED_SETS_PER_EXERCISE} sets per exercise")
@@ -283,12 +364,15 @@ def _eased_set_problems(exercises: list[dict]) -> list[str]:
 
 
 def is_light_leg_workout(steps_json: str | None) -> bool:
-    """Whether a leg day's GM2 workout (`steps_json`, speediance-cli's plan format) is light: within the eased caps.
-    None (not written yet) is light, as every leg workout is written light; an unreadable one isn't (cautious)."""
+    """Whether a leg day's GM2 workout (`steps_json`, speediance-cli's plan format) is light: at most
+    `EASED_SETS_PER_EXERCISE` sets an exercise. Its leg sets in all are checked when it's written (a saved workout
+    doesn't name the muscles), so one saved before that check counts as light on its sets an exercise alone. None (not written yet) is light, as every leg workout is written light; an
+    unreadable one isn't (cautious)."""
     if steps_json is None:
         return True
     try:
-        return not _eased_set_problems(json.loads(steps_json)["exercises"])
+        return all(len(exercise["sets"]) <= EASED_SETS_PER_EXERCISE
+                   for exercise in json.loads(steps_json)["exercises"])
     except (ValueError, TypeError, KeyError):
         return False
 
@@ -301,40 +385,88 @@ def strength_rule_item(day: str, title: str, steps_json: str | None) -> dict:
 
 
 def _leg_day_problems(workouts: list[dict]) -> list[tuple[str, str]]:
-    """(leg day's date, problem) for leg strength (a strength title without "upper" or "core") the day before or
-    after a run, unless the leg day is light (`light` True: an item without it counts as full size) and the run is an
-    easy run or walk-run (`run_allowed_beside_leg_day`); and for each leg day past the first with a run beside it in
-    a Mon-Sun plan week (at most one a week; `fixed` days count first, so the problem lands on one that can change)."""
+    """(leg day's date, problem) for leg strength (a full-body day too) beside a run it can't have. A leg day that isn't
+    light (`light` True: an item without it counts as full size) can't have a run the day before or after. A light one
+    can have an easy run the day after (`run_allowed_beside_leg_day`), and the day before any run it knows, a hard or
+    long one only when no run follows the leg day. And for each leg day past the first with a run the day after in a
+    Mon-Sun plan week (at most one a week; `fixed` days count first, so the problem lands on one that can change)."""
     runs = defaultdict(list)
     for workout in workouts:
         if workout["session_type"] not in NON_RUN_SESSION_TYPES and (day := _date(workout["date"])):
             runs[day].append(workout["session_type"])
-    problems, beside_run = [], defaultdict(list)
+    problems, run_follows = [], defaultdict(list)
     for workout in workouts:
         if workout["session_type"] != "strength" or strength_focus(workout["title"]) == "upper_core":
             continue
         day = _date(workout["date"])
         if day is None:
             continue
-        beside = [(run_day, kind) for run_day in (day - timedelta(days=1), day + timedelta(days=1))
-                  for kind in runs.get(run_day, [])]
+        before, after = day - timedelta(days=1), day + timedelta(days=1)
+        light, rest_follows = workout.get("light") is True, not runs.get(after)
+
+        def allowed(run_day: date, kind) -> bool:
+            return light and (run_allowed_beside_leg_day(kind)
+                              or (run_day == before and rest_follows and kind in TIRING_RUN_TYPES))
+
         # One problem per run beside it, so a second run beside a leg day that already had one is a new problem.
         problems += [(workout["date"], f"{workout['date']}: leg strength next to a run day ({run_day}): {kind}; only a "
-                      "light leg day may have an easy run or walk-run beside it: make it upper body and core (say so "
-                      "in its title) or move it")
-                     for run_day, kind in beside
-                     if not (workout.get("light") is True and run_allowed_beside_leg_day(kind))]
-        if beside:  # a day that can't change (`fixed`: sent to the GM2) keeps the week's one place first
-            beside_run[plan_monday(day)].append(
-                (workout.get("fixed") is not True, workout["date"], [run_day for run_day, _ in beside]))
-    # One problem per run beside it too, so another run beside a week's second leg day is new trouble.
-    problems += [(day, f"{day}: a second leg day next to a run ({run_day}) in its week; at most one a week")
-                 for days in beside_run.values() for _, day, run_days in sorted(days)[1:] for run_day in run_days]
+                      "light leg day may have a run beside it: an easy run or walk-run, or a hard or long run the day "
+                      "before when no run follows. Make it upper body and core (say so in its title) or move it")
+                     for run_day in (before, after) for kind in runs.get(run_day, []) if not allowed(run_day, kind)]
+        if not rest_follows:  # a day that can't change (`fixed`: sent to the GM2) keeps the week's one place first
+            run_follows[plan_monday(day)].append((workout.get("fixed") is not True, workout["date"], after))
+    problems += [(day, f"{day}: a second leg day with a run the day after ({after}) in its week; at most one a week")
+                 for days in run_follows.values() for _, day, after in sorted(days)[1:]]
+    return problems
+
+
+def _leg_spacing_problems(workouts: list[dict]) -> list[str]:
+    """Leg days (full body included) two days in a row, and more than `LEG_DAYS_A_WEEK` in a Mon-Sun plan week."""
+    days = {_date(w["date"]) for w in workouts
+            if w["session_type"] == "strength" and strength_focus(w["title"]) == "legs"} - {None}
+    weeks = Counter(plan_monday(day) for day in days)
+    return ([f"{day}: leg days two days in a row; leave a day between" for day in sorted(days)
+             if day - timedelta(days=1) in days]
+            + [f"week of {monday}: {count} leg days; at most {LEG_DAYS_A_WEEK}"
+               for monday, count in sorted(weeks.items()) if count > LEG_DAYS_A_WEEK])
+
+
+def _missing_leg_day_problems(workouts: list[dict], held: list[dict], last_week: int) -> list[str]:
+    """Each plan week before the last (its goal run wants fresh legs) whose strength days are all upper body and core
+    though one of them could be a light leg day as the week stands."""
+    strength = [w for w in workouts if w["session_type"] == "strength"]
+    weeks_with_legs = {w["week"] for w in strength if strength_focus(w["title"]) == "legs"}
+    everything = workouts + held
+
+    def leg_problems() -> set[str]:
+        return set(_strength_next_to_run_problems(everything) + _leg_spacing_problems(everything))
+
+    before = leg_problems()
+    problems, seen = [], set()
+    for workout in strength:
+        week = workout["week"]
+        if week in weeks_with_legs or week in seen or week >= last_week:
+            continue
+        index = next(i for i, w in enumerate(everything) if w is workout)
+        everything[index] = dict(workout, title="Leg strength", light=True)
+        if leg_problems() - before:
+            everything[index] = workout
+        else:  # it stays a leg day for the weeks after, so following every problem together never breaks the rules
+            seen.add(week)
+            problems.append(f"week {week}: no leg day, though {workout['date']}'s strength day has room for one; make "
+                            "it a leg or full-body day (say so in its title)")
     return problems
 
 
 def _strength_next_to_run_problems(workouts: list[dict]) -> list[str]:
     return [problem for _, problem in _leg_day_problems(workouts)]
+
+
+def _new_leg_day_problems(workouts: list[dict], held: list[dict]) -> list[str]:
+    """`_strength_next_to_run_problems` that `workouts` cause among what's `held` already (strength days and runs the
+    reply can't change): a break `held` has on its own isn't the reply's to fix."""
+    return [problem for problem in _strength_next_to_run_problems(workouts + held)
+            if problem not in _strength_next_to_run_problems(held)]
 
 
 def leg_days_newly_broken(before: list[dict], after: list[dict]) -> set[str]:
@@ -478,9 +610,9 @@ def goal_first_day(goal: dict) -> str:
 
 def check_new_plan(reply, goal: dict) -> list[str]:
     """Problems with a new plan for `goal`: its shape, then dates, weeks, the weekly split, hard sessions,
-    leg strength, the run cap (`goal.max_run_min`, when set) and `goal.progression`'s weekly rise (the 10% rule;
-    habit: the 5% rule, hold weeks and the long-run step, `_habit_problems`). Her runs and strength days just before the start (`goal.held_before_start`,
-    when given) count for three run days in a row and leg strength next to a run."""
+    leg strength, the run cap (`goal.max_run_min`, when set), rest between runs (`_back_to_back_problems`) and
+    `goal.progression`'s limits on the week, the single run and deload weeks (`_weekly_volume_problems`).
+    Her runs and strength days just before the start (`goal.held_before_start`, when given) count for three run days in a row and leg strength next to a run."""
     return [problem for problems in new_plan_problems_by_rule(reply, goal).values() for problem in problems]
 
 
@@ -500,6 +632,8 @@ def new_plan_problems_by_rule(reply, goal: dict) -> dict[str, list[str]]:
     held_strength = [w for w in held if w["session_type"] == "strength"]
     plan_runs = [w for w in workouts if w["session_type"] != "strength"]
     split = {"run_days": goal["run_days"], "strength_days": goal["strength_days"]}
+    # The reply's leg days are written light (`strength_generation`), once the plan is saved.
+    as_light = [dict(w, light=True) if w["session_type"] == "strength" else w for w in workouts]
     return {
         "weeks_total": [f"weeks_total is {reply['weeks_total']}; the goal has {weeks_total} weeks"]
         if reply["weeks_total"] != weeks_total else [],
@@ -508,12 +642,13 @@ def new_plan_problems_by_rule(reply, goal: dict) -> dict[str, list[str]]:
                                            split=split, week1_split=_first_week_split_dict(split, first_day)),
         "one_per_date": _one_per_date_problems(workouts),
         "three_runs_in_a_row": _three_runs_in_a_row_problems(workouts + held_runs),
+        "back_to_back_runs": _back_to_back_problems(workouts, goal["run_days"], short_week1),
         "watch_steps": _watch_steps_problems(workouts),
         "hard_sessions": _hard_session_problems(workouts),
-        # The reply's leg days are written light (`strength_generation`), once the plan is saved.
-        "strength_next_to_run": _strength_next_to_run_problems(
-            [dict(w, light=True) if w["session_type"] == "strength" else w for w in workouts] + held_runs)
+        "strength_next_to_run": _strength_next_to_run_problems(as_light + held_runs)
         + _strength_next_to_run_problems(plan_runs + held_strength),
+        "leg_days": _leg_spacing_problems(workouts + held_strength)
+        + _missing_leg_day_problems(as_light, held, weeks_total),
         "run_cap": _run_cap_problems(workouts, goal.get("max_run_min")),
         "weekly_volume": _weekly_volume_problems(workouts, reply["weeks"], weeks_total,
                                                  goal.get("progression", DEFAULT_PROGRESSION),
@@ -560,7 +695,7 @@ def _added_time_problems(weeks: list[tuple[str, int, int]], key: str, progressio
     A minute allowed for rounding."""
     # The plan already rises at its progression's rate, so a change adds nothing on top.
     return [f"{name}: {after} {_MINUTE_KEYS[key]} after {before} planned; a change never adds running time to a "
-            f"plan week; the plan already rises by {_rule_name(progression)}"
+            f"plan week; the plan already rises by up to {_rule_name(progression)}"
             for name, before, after in weeks if after > before + 1]
 
 
@@ -801,7 +936,7 @@ def _restart_problems(reply: dict, situation: dict, shift: int) -> list[str]:
     """A goal shift of `shift` days: changes stay in this plan week (the rest moves away), and the restart workouts
     fill exactly the inserted weeks from `restart_from`: each week at least one run and at most her run days, easy
     runs no longer than this week's longest (in total and running minutes) or the plan's run cap, each week's total and
-    running minutes within the plan's progression rule (`_rule_name`) of this week's, never on a date she skipped or on or next to her saved leg days, never three
+    running minutes within the restart rise (`_restart_rule_name`) of this week's, never on a date she skipped or on or next to her saved leg days, never three
     run days in a row with the runs held either side.
     A goal shift doesn't move strength days, so no run it moves may land on one or next to a leg day either. And
     no plan week it touches (the rest of this one, each restart week) holds more running time than it had planned
@@ -834,11 +969,22 @@ def _restart_problems(reply: dict, situation: dict, shift: int) -> list[str]:
         run_minutes, run_cap = run_whole_minutes(workout), rules["longest_run_run_min"]
         if run_minutes > run_cap:
             problems.append(f"{where}: {run_minutes} running min; at most {run_cap}, this week's longest run's")
-    moved = [{"date": (_date(run["date"]) + timedelta(days=shift)).isoformat(), "session_type": "run",
+    moved = [{"date": (_date(run["date"]) + timedelta(days=shift)).isoformat(), "session_type": run["session_type"],
               "duration_min": run["duration_min"], "run_min": run["run_min"]} for run in check_in["runs_from_restart"]]
-    with_strength = workouts + moved + situation.get("strength_days", [])
+    # The runs just before, after the changes: what sits before `restart_from`.
+    upcoming = {item["workout_id"]: item for item in situation["upcoming"]}
+    removed = {c["workout_id"] for c in reply["changes"] if c["action"] in ("remove", "move")}
+    runs_before = [run for run in check_in["runs_before_restart"] if run["workout_id"] not in removed]
+    # Today's runs from outside a Cadence entry (saved only at 22:00) too: on a weekend they're right before it.
+    runs_before += [{"date": run["date"], "session_type": "run"} for run in situation.get("unplanned_runs", [])]
+    runs_before += [{"date": c["date"], "session_type":
+                     (c["workout"] or upcoming.get(c["workout_id"], {"session_type": "run"}))["session_type"]}
+                    for c in reply["changes"] if c["action"] != "remove"
+                    and first - timedelta(days=RULE_REACH_DAYS) <= (_date(c["date"]) or date.min) < first]
+    strength_days = situation.get("strength_days", [])
     progression, cap = _situation_progression(situation)
-    problems += (_one_per_date_problems(with_strength) + _strength_next_to_run_problems(with_strength)
+    problems += (_one_per_date_problems(workouts + moved + strength_days)
+                 + _new_leg_day_problems(workouts + moved, strength_days + runs_before)
                  + _watch_steps_problems(workouts) + _run_cap_problems(workouts, cap))
     # Restart weeks are eased weeks after this one, like a deload: each is held to this week's planned total.
     baseline_min, baseline_run_min = rules["week_total_min"], rules["week_total_run_min"]
@@ -852,25 +998,19 @@ def _restart_problems(reply: dict, situation: dict, shift: int) -> list[str]:
         # Whole minutes per run, then added up, as the baseline counts this week (`planned_workouts.week_level`).
         week_min = sum(_total_minutes(w) for w in runs)
         week_run_min = sum(run_whole_minutes(w) for w in runs)
-        if week_min * 60 > _volume_limit(baseline_min * 60, progression):
-            problems.append(f"{name}: {week_min} min after {baseline_min} this week; over {_rule_name(progression)}")
-        if week_run_min * 60 > _volume_limit(baseline_run_min * 60, progression):
+        if week_min > _restart_limit(baseline_min, progression):
+            problems.append(f"{name}: {week_min} min after {baseline_min} this week; over "
+                            f"{_restart_rule_name(progression)}")
+        if week_run_min > _restart_limit(baseline_run_min, progression):
             problems.append(f"{name}: {week_run_min} running min after {baseline_run_min} this week; over "
-                            f"{_rule_name(progression)}")
+                            f"{_restart_rule_name(progression)}")
         problems += _weekly_split_problems(name, days, rules["run_days"], situation["weekly_split"]["strength_days"],
                                            full=False)
         problems += _strength_next_to_run_problems(days)
     problems += _planned_window_problems(reply, situation, shift, moved)
     # The runs either side: this week's last two days after the changes, and the first two days once moved.
-    removed = {c["workout_id"] for c in reply["changes"] if c["action"] in ("remove", "move")}
-    edge = [{"date": run["date"], "session_type": "run"} for run in check_in["runs_before_restart"]
-            if run["workout_id"] not in removed]
-    # Today's runs from outside a Cadence entry (saved only at 22:00) too: on a weekend they're right before it.
-    edge += [{"date": run["date"], "session_type": "run"} for run in situation.get("unplanned_runs", [])]
-    edge += [{"date": c["date"], "session_type": "run"} for c in reply["changes"] if c["action"] != "remove"
-             and first - timedelta(days=2) <= (_date(c["date"]) or date.min) < first]
-    edge += [run for run, planned in zip(moved, check_in["runs_from_restart"])
-             if _date(planned["date"]) < first + timedelta(days=RULE_REACH_DAYS)]
+    edge = runs_before + [run for run, planned in zip(moved, check_in["runs_from_restart"])
+                          if _date(planned["date"]) < first + timedelta(days=RULE_REACH_DAYS)]
     return problems + _three_runs_in_a_row_problems(workouts + edge)
 
 
@@ -974,15 +1114,16 @@ def check_pace_change(reply, situation: dict) -> list[str]:
             problems.append(f"{workout['date']}: she skipped it or added her own run; leave it free")
     strength_days = situation["strength_days"]
     problems += _one_per_date_problems(workouts + strength_days)
-    edges = [{"date": run["date"], "session_type": "run"} for run in situation["runs_before_replan"]]
-    edges += [{"date": day, "session_type": "run"} for day in situation["added_run_dates"]]
+    edges = [{"date": run["date"], "session_type": run["session_type"]} for run in situation["runs_before_replan"]]
+    edges += [{"date": day, "session_type": "easy_run"} for day in situation["added_run_dates"]]
     problems += _three_runs_in_a_row_problems(workouts + edges)
-    problems += _strength_next_to_run_problems(workouts + strength_days)
+    problems += _new_leg_day_problems(workouts, strength_days + edges)
     problems += _watch_steps_problems(workouts) + _hard_session_problems(workouts)
     progression, cap = _situation_progression(situation)
     problems += _run_cap_problems(workouts, cap)
     return problems + _weekly_volume_problems(workouts, reply["weeks"], last_week, progression, first_week,
-                                              situation["this_week"])
+                                              dict(situation["this_week"],
+                                                   ends=_date(situation["replan_from"]) - timedelta(days=1)))
 
 
 def _easy_only_problems(changes: list[dict], upcoming: dict, after: dict, why: str,
@@ -1032,7 +1173,8 @@ def check_reschedule(before: list[dict], after: list[dict], split, week1_split=N
         return ([("one_per_date", p) for p in _one_per_date_problems(items)]
                 + [("hard_sessions", p) for p in _hard_session_problems(items)]
                 + [("three_in_a_row", p) for p in _three_runs_in_a_row_problems(items)]
-                + [("strength_next_to_run", p) for p in _strength_next_to_run_problems(items)]
+                + [("strength_next_to_run", p)
+                   for p in _strength_next_to_run_problems(items) + _leg_spacing_problems(items)]
                 + [("split", p) for week in weeks for p in split_problems(week, items)])
 
     already = problems(before)
@@ -1054,9 +1196,9 @@ def check_strength_workout(reply, request: dict) -> list[str]:
     """Problems with a GM2 strength workout for `request` (`backend.strength_generation.build_strength_request`):
     its shape, then her shortlist's ids, each weight's ceiling (`exercise_ceilings_kg` for an exercise she has done,
     else the attachment's starting weight; 0 for bodyweight), the limits, the
-    focus (title, and no leg exercises on an upper-body-and-core day), the sets a muscle on a tone goal, the
-    eased-day caps and the session length (at most `session_minutes`, and at least `STRENGTH_MIN_FILL` of it unless
-    eased). Problems never say why a day is eased."""
+    focus (title, and no leg exercises on an upper-body-and-core day), the working sets
+    (`_working_set_problems`), the eased-day caps and the session length (at most `session_minutes`, and at least
+    `STRENGTH_MIN_FILL` of it on an upper-body-and-core day that isn't eased). Problems never say why a day is eased."""
     problems = check_shape(reply, STRENGTH_WORKOUT_JSON_SCHEMA)
     if problems:
         return problems
@@ -1066,16 +1208,19 @@ def check_strength_workout(reply, request: dict) -> list[str]:
     for field in ("title", "rationale"):
         if _CYCLE_WORDS.search(reply[field]):
             problems.append(f"{field}: don't name her cycle")
-    if strength_focus(reply["title"]) != request["focus"]:
+    if strength_kind(reply["title"]) != request["focus"]:
         problems.append(f"title must match the {request['focus']} focus (an upper-body-and-core title says "
-                        "upper or core; a leg title says neither)")
+                        "upper or core; a full-body one says full body; a leg title says none of them)")
     shortlist, ceilings = request["exercises_by_id"], request["starting_weights_kg"]
     for exercise in exercises:
         name, row = f"exercise {exercise['id']}", shortlist.get(exercise["id"])
         if row is None:
             problems.append(f"{name}: not on her shortlist; use an id from the catalog")
-        elif request["focus"] == "upper_core" and row["muscle"] not in UPPER_CORE_MUSCLES:
+        elif request["focus"] == "upper_core" and (row["muscle"] not in UPPER_CORE_MUSCLES
+                                                   or _LEG_MOVES.search(row["name"])):
             problems.append(f"{name}: works the legs (or the whole body); not on an upper-body-and-core day")
+        elif _BLOCKED_EXERCISES.search(row["name"]):
+            problems.append(f"{name}: no jumps, bent-over rows or upright rows; pick another")
         if _outside(len(exercise["sets"]), STRENGTH_SETS):
             problems.append(f"{name}: {len(exercise['sets'])} sets; {STRENGTH_SETS[0]} to {STRENGTH_SETS[1]}")
         ceiling = None if row is None else ceilings.get(row["accessory"])
@@ -1093,16 +1238,65 @@ def check_strength_workout(reply, request: dict) -> list[str]:
                 problems.append(f"{where}: a bodyweight exercise takes weight 0")
             elif ceiling and not 0 < one_set["weight"] <= ceiling:
                 problems.append(f"{where}: weight {one_set['weight']} kg; above 0 and at most {ceiling} kg")
-    if (most := request["max_sets_per_muscle"]) is not None:
-        sets = Counter()
-        for exercise in exercises:
-            if row := shortlist.get(exercise["id"]):
-                sets[row["muscle"]] += len(exercise["sets"])
-        problems += [f"{muscle}: {count} sets in all; at most {most} a muscle"
-                     for muscle, count in sorted(sets.items()) if count > most]
+    problems += _working_set_problems(exercises, request)
     if request["ease_off"]:
         problems += _eased_set_problems(exercises)
     return problems + _session_length_problems(exercises, request)
+
+
+def strength_limits(focus: str, session_minutes: int) -> dict:
+    """A session's set limits, for the coach's request (`limits`) and `_working_set_problems`. `leg_sets` is null on an
+    upper-body-and-core day, which has none."""
+    legs = focus != "upper_core"
+    return {"working_sets": WORKING_SETS[session_minutes], "core_sets": CORE_SETS,
+            "sets_per_exercise": EASED_SETS_PER_EXERCISE if legs else STRENGTH_SETS[1],
+            "leg_sets": LIGHT_LEG_SETS if legs else None,
+            "leg_sets_per_muscle": LEG_SETS_PER_MUSCLE if legs else None,
+            "upper_sets_per_muscle": UPPER_SETS_PER_MUSCLE}
+
+
+def _working_set_problems(exercises: list[dict], request: dict) -> list[str]:
+    """The session's sets against its `limits` (warm-ups and core work aren't working sets), each weighted working
+    set's reps, as many pulling sets as pushing ones, and legs, a pull and a push on a full-body day."""
+    limits, sets, problems = request["limits"], Counter(), []
+    core_sets = pushes = pulls = 0
+    for index, exercise in enumerate(exercises):
+        row, count = request["exercises_by_id"].get(exercise["id"]), len(exercise["sets"])
+        if count > limits["sets_per_exercise"]:
+            problems.append(f"exercise {exercise['id']}: {count} sets; at most {limits['sets_per_exercise']} each in "
+                            "this session")
+        if row is None or (row["accessory"] == "bodyweight" and index < WARM_UP_EXERCISES):
+            continue
+        muscle = row["muscle"]
+        if muscle in CORE_MUSCLES:
+            core_sets += count
+            continue
+        sets[muscle] += count
+        pulls += count if muscle in PULL_MUSCLES else 0
+        pushes += count if muscle in PUSH_MUSCLES or (muscle == "Side Delts" and "press" in row["name"].lower()) else 0
+        if row["accessory"] != "bodyweight":
+            low, high = UPPER_REPS if muscle in UPPER_CORE_MUSCLES else LEG_REPS
+            for number, one_set in enumerate(exercise["sets"], start=1):
+                most = LIGHT_WEIGHT_REPS if one_set["weight"] < LIGHT_WEIGHT_KG else high
+                if _outside(one_set["reps"], (low, most)):
+                    problems.append(f"exercise {exercise['id']} set {number}: {one_set['reps']} reps; {low} to {most} "
+                                    "on a weighted exercise")
+    leg_sets = sum(count for muscle, count in sets.items() if muscle not in UPPER_CORE_MUSCLES)
+    if sets.total() > limits["working_sets"]:
+        problems.append(f"{sets.total()} working sets; at most {limits['working_sets']} in this session")
+    if limits["leg_sets"] is not None and leg_sets > limits["leg_sets"]:
+        problems.append(f"{leg_sets} leg sets; at most {limits['leg_sets']}")
+    if core_sets > limits["core_sets"]:
+        problems.append(f"{core_sets} core sets; at most {limits['core_sets']}")
+    for muscle, count in sorted(sets.items()):
+        most = limits["upper_sets_per_muscle" if muscle in UPPER_CORE_MUSCLES else "leg_sets_per_muscle"]
+        if most is not None and count > most:
+            problems.append(f"{muscle}: {count} sets in all; at most {most} a muscle")
+    if pulls < pushes:
+        problems.append(f"{pulls} pulling sets and {pushes} pushing sets; pull at least as much as you push")
+    if request["focus"] == "full_body" and not (leg_sets and pulls and pushes):
+        problems.append("a full-body session needs legs, a pull and a push")
+    return problems
 
 
 def _session_length_problems(exercises: list[dict], request: dict) -> list[str]:
@@ -1112,6 +1306,7 @@ def _session_length_problems(exercises: list[dict], request: dict) -> list[str]:
     about = f"about {round(estimate / 60)} min by sets, reps and rest"
     if estimate > minutes * 60:
         return [f"{about}; at most {minutes} min"]
-    if not request["ease_off"] and estimate < minutes * 60 * STRENGTH_MIN_FILL:
+    # A leg day's low set cap can leave a long session short.
+    if not request["ease_off"] and request["focus"] == "upper_core" and estimate < minutes * 60 * STRENGTH_MIN_FILL:
         return [f"{about}; at least {round(minutes * STRENGTH_MIN_FILL)} min for a {minutes}-min session"]
     return []
