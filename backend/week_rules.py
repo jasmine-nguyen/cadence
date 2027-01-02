@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 
 from backend.db import Database
-from backend.plan_validation import RULE_REACH_DAYS, check_reschedule, leg_days_breaking_rule, strength_item_light
+from backend.plan_validation import RULE_REACH_DAYS, check_reschedule, leg_days_newly_broken, strength_item_light
 from backend.planned_workouts import plan_week, plan_week_start, read_held_workouts
 from backend.strength_days import read_strength_days
 from backend.weekly_split import WeeklySplit, first_week_split
@@ -44,10 +44,10 @@ class WeekRules:
 
     def leg_day_broken_by_adding(self, row: dict, day: date) -> bool:
         """Whether adding `row` (a run she adds outside the plan, with `session_type` and `title`) on `day` newly breaks
-        the leg-day rule (`plan_validation.leg_days_breaking_rule`) for a strength day read. Only that rule: an added
+        the leg-day rule (`plan_validation.leg_days_newly_broken`) for a strength day read. Only that rule: an added
         run sits outside the plan's split."""
         before = self._items({})
-        return bool(leg_days_breaking_rule(before + [self._item(row, day)]) - leg_days_breaking_rule(before))
+        return bool(leg_days_newly_broken(before, before + [self._item(row, day)]))
 
     def _item(self, row: dict, day: date) -> dict:
         strength = row.get("type") == "strength"

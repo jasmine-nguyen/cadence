@@ -2766,6 +2766,25 @@ def test_a_run_she_adds_beside_a_leg_day_follows_the_leg_day_rule(backend_db, mo
     assert added.status == status, added.body
 
 
+def test_a_run_she_adds_on_the_other_side_of_a_leg_day_that_already_has_a_run_beside_it_is_refused(
+    backend_db, monkeypatch
+):
+    # [A3] Tue 8 Dec, noon Melbourne: a full-size leg day on Fri 11 already has a run she added on Thu 10 (saved
+    # before added runs were held to the leg-day rule). A second run on Sat 12 would put runs both sides of it: the
+    # rule still refuses it, whatever was already there.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 8, 1, 0, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([plan_row(plan_id, sub, start_date="2026-11-30", weeks_total=2, strength_days_per_week=1),
+                    strength_workout_row(sub, plan_id, day="2026-12-11",
+                                         steps_json=json.dumps(sample_strength_workout(sets_per_exercise=3))),
+                    workout_row(sub, None, day="2026-12-10", title="Added run", session_type="easy_run")])
+
+    added = _add_run(database, sub, {"id": new_id(), "date": "2026-12-12", "minutes": 30})
+
+    assert added.status == 409, added.body
+
+
 @pytest.mark.parametrize("columns, minutes", [({}, 30), ({"strength_session_minutes": 45}, 45)],
                          ids=["plan_from_before_the_choice", "picked_45"])
 def test_plan_says_how_long_her_strength_sessions_are(backend_db, monkeypatch, columns, minutes):

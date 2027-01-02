@@ -32,7 +32,7 @@ from backend.db import Database, TursoSqlError, backend_name, connect
 from backend.plan_overview import plan_week_and_count
 from backend.planned_workouts import guarded_adjustment_insert, shift_planned_workouts_statements
 from backend.planned_workouts import RUNS_TABLE, first_day_sql, is_short_week_1, read_active_plan
-from backend.plan_validation import NON_RUN_SESSION_TYPES, leg_days_breaking_rule, strength_item_light
+from backend.plan_validation import NON_RUN_SESSION_TYPES, leg_days_newly_broken, strength_item_light
 from backend.secrets import get_secrets
 from backend.strength_days import (
     STRENGTH_SQL, STRENGTH_TITLES, UPPER_CORE_SQL, copy_plan_workout_set_sql, newest_focus_workout_sql, sent_to_gm2_sql,
@@ -154,7 +154,8 @@ def _leg_day_statements(database: Database, user_id: str, plan_id: str, paused_o
                         first_day: date) -> tuple[list[tuple[str, tuple]], dict[str, tuple[str, ...]]]:
     """For a resume moving the plan's planned runs from `paused_on` `shift` days later (strength days stay): the
     statements that make each planned leg day from first_day on that the moved runs newly break the leg-day rule with
-    (`plan_validation.leg_days_breaking_rule` after the shift, less what it already refused before it) upper body and
+    (`plan_validation.leg_days_newly_broken`: a problem it didn't have before the shift, even on a day that
+    already broke the rule) upper body and
     core, copying the plan's newest live upper-body-and-core workout, or take it off (`replaced`) with none to copy; no
     coach call. A day already sent to the GM2 stays. Earliest first, until none is left. Returns (statements, the
     dates by `ResumeSummary` field)."""
@@ -190,12 +191,12 @@ def _leg_day_statements(database: Database, user_id: str, plan_id: str, paused_o
             strength.append(item)
             if row["status"] == "planned" and row["scheduled_date"] >= first_day.isoformat():
                 changeable[row["scheduled_date"]] = (row, item)
-    already = leg_days_breaking_rule(run_items(0) + strength)  # not the resume's doing: left as they are
+    before = run_items(0) + strength  # problems already there aren't the resume's doing: left as they are
     items = run_items(shift) + strength
     [upper_copy] = [row["steps_json"] for row in rows if row["kind"] == "upper_copy"]
     statements, found = [], {"legs_to_upper_core": [], "legs_removed": [], "legs_sent_kept": []}
-    kept = set(already)
-    while broken := sorted(day for day in leg_days_breaking_rule(items) - kept if day in changeable):
+    kept = set()
+    while broken := sorted(day for day in leg_days_newly_broken(before, items) - kept if day in changeable):
         row, item = changeable.pop(broken[0])
         if row["sent"]:
             kept.add(broken[0])

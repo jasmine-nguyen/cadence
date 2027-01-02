@@ -333,13 +333,16 @@ def _strength_next_to_run_problems(workouts: list[dict]) -> list[str]:
     return [problem for _, problem in _leg_day_problems(workouts)]
 
 
-def leg_days_breaking_rule(workouts: list[dict]) -> set[str]:
-    """The dates (ISO) of leg days among `workouts` (the week rules' items) that the leg-day rule refuses: a run on
-    their day, or `_leg_day_problems`."""
-    run_dates = {w["date"] for w in workouts if w["session_type"] not in NON_RUN_SESSION_TYPES}
-    on_a_run = {w["date"] for w in workouts if w["session_type"] == "strength" and w["date"] in run_dates
-                and strength_focus(w["title"]) == "legs"}
-    return on_a_run | {day for day, _ in _leg_day_problems(workouts)}
+def leg_days_newly_broken(before: list[dict], after: list[dict]) -> set[str]:
+    """The dates (ISO) of leg days among `after` (the week rules' items) with a leg-day problem `before` didn't have:
+    a run on their day, or `_leg_day_problems` (one per run beside it, so a run added on the other side of a leg day
+    that already broke the rule is still new trouble)."""
+    def problems(workouts: list[dict]) -> set[tuple[str, str]]:
+        run_dates = {w["date"] for w in workouts if w["session_type"] not in NON_RUN_SESSION_TYPES}
+        on_a_run = {(w["date"], "run on its day") for w in workouts if w["session_type"] == "strength"
+                    and w["date"] in run_dates and strength_focus(w["title"]) == "legs"}
+        return on_a_run | set(_leg_day_problems(workouts))
+    return {day for day, _ in problems(after) - problems(before)}
 
 
 def _one_per_date_problems(workouts: list[dict]) -> list[str]:

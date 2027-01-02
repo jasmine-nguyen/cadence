@@ -542,6 +542,31 @@ def test_resume_leaves_a_leg_day_alone_when_no_moved_run_comes_next_to_it(backen
     assert (fri["status"], fri["session_type"], resumed.leg_days_line()) == ("planned", "legs", None)
 
 
+def test_resume_still_takes_off_a_leg_day_that_already_had_a_run_beside_it_when_a_moved_long_run_lands_on_its_other_side(
+    backend_db,
+):
+    # [A2] A full-size leg day Fri 18 Dec with a run she added on Sat 19 (allowed before added runs were checked). The
+    # resume moves Thu 10's long run a week to Thu 17: a long run beside a leg day is new trouble the resume caused,
+    # so the leg day can't stay just because it already broke the rule on its other side.
+    database = backend_db[0]
+    from backend.plan_pause import resume_plan
+
+    user_id, plan_id = _seed(database, dict(day="2026-12-10", session_type="long_easy_run", workout_id="long"),
+                             status="paused", paused_on="2026-12-01")
+    database.batch([
+        strength_workout_row(user_id, plan_id, day="2026-12-18", strength_id="fri",
+                             steps_json=json.dumps(sample_strength_workout(sets_per_exercise=3))),
+        workout_row(user_id, None, day="2026-12-19", title="Added run", session_type="easy_run"),
+    ])
+
+    resumed = resume_plan(database, user_id, date(2026, 12, 7), date(2026, 12, 8))
+
+    assert database.execute("SELECT scheduled_date FROM workouts WHERE session_type = 'long_easy_run'"
+                            " AND status = 'planned'") == [{"scheduled_date": "2026-12-17"}]
+    [fri] = database.execute("SELECT status FROM workouts WHERE id = 'fri'")
+    assert (fri["status"], resumed.legs_removed) == ("replaced", ("2026-12-18",))
+
+
 def test_the_earliest_change_day_is_the_resume_day_but_never_before_tomorrow_in_her_own_time_zone():
     from backend.plan_pause import earliest_change_day
 
