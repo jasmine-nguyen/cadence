@@ -18,7 +18,7 @@ from backend.nightly_failure_reasons import Reason, alarm_message, reason_for
 from backend.strength_pushes import StrengthPushError, mark_done_from_machine, push_name, push_strength_workouts
 from tests.support.core_rows import paired_sends, plan_row, seed_user_with_plan, strength_workout_row
 from tests.support.database import RacingDatabase
-from tests.support.fake_speediance_api import FakeSpeedianceApi, save_cli_session
+from tests.support.fake_speediance_api import FakeSpeedianceApi, signed_in_speediance
 from tests.support.fake_speediance_cli import SPEEDIANCE_CREDS, FakeSpeedianceCli, install_fake_tool, signed_out_tool
 from tests.support.strength_replies import save_shortlist_and_strength_day, sample_strength_workout
 
@@ -299,9 +299,7 @@ def test_a_session_hidden_by_an_ended_speediance_sign_in_is_still_found_and_the_
 ):
     # Speediance ended the saved sign-in (code 90): the tool lists nothing until it signs in again.
     database = backend_db[0]
-    install_fake_tool(monkeypatch, tmp_path)
-    monkeypatch.setenv("SPEEDIANCE_TOKEN_CACHE", str(tmp_path / "token.json"))
-    save_cli_session(SPEEDIANCE_CREDS, "session-token-1", "4242-secret-user-id")
+    signed_in_speediance(monkeypatch, tmp_path)
     monkeypatch.setattr(speediance_api, "NO_REDIRECT_OPENER", FakeSpeedianceApi(
         {"app/v4/customTrainingTemplate/appPage": {"code": 90, "data": None}}))
     user_id = _her_plan_with_a_strength_day(database, day="2026-12-05")

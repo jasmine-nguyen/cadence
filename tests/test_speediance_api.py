@@ -4,14 +4,15 @@ Seam: `read_machine_sessions(creds, days, run, timeout)`. Only the system bounda
 (the opener), speediance-cli (a stand-in for subprocess.run) and the token cache's folder.
 """
 
+import json
 import urllib.error
 
 import pytest
 
 from backend import speediance_api
 from backend.speediance_api import read_machine_sessions
-from tests.support.fake_speediance_api import FakeSpeedianceApi, save_cli_session
-from tests.support.fake_speediance_cli import SPEEDIANCE_CREDS, install_fake_tool, signed_out_tool
+from tests.support.fake_speediance_api import FakeSpeedianceApi, signed_in_speediance
+from tests.support.fake_speediance_cli import SPEEDIANCE_CREDS, FakeSpeedianceCli, signed_out_tool
 
 LIST_PATH = "app/v4/customTrainingTemplate/appPage"
 SESSIONS = [{"training_id": 7001, "title": "Cadence · 2026-12-04 · Legs", "date": "2026-12-03",
@@ -35,9 +36,7 @@ def _signed_out_http():
 def test_an_empty_session_list_from_an_ended_sign_in_signs_in_again_once_and_returns_her_sessions(
     monkeypatch, tmp_path, probe, signs_in_again
 ):
-    install_fake_tool(monkeypatch, tmp_path)
-    monkeypatch.setenv("SPEEDIANCE_TOKEN_CACHE", str(tmp_path / "token.json"))
-    save_cli_session(SPEEDIANCE_CREDS, "session-token-1", "4242-secret-user-id")
+    signed_in_speediance(monkeypatch, tmp_path)
     monkeypatch.setattr(speediance_api, "NO_REDIRECT_OPENER", FakeSpeedianceApi({LIST_PATH: probe}))
     tool = signed_out_tool(SPEEDIANCE_CREDS, SESSIONS)  # lists nothing until signed in again
 
@@ -49,3 +48,13 @@ def test_an_empty_session_list_from_an_ended_sign_in_signs_in_again_once_and_ret
     else:
         assert sessions == []
         assert tool.cache_at_each_run == [True]
+
+
+def test_a_session_list_with_sessions_is_trusted_without_asking_speediance(monkeypatch, tmp_path):  # [A13]
+    signed_in_speediance(monkeypatch, tmp_path)
+    api = FakeSpeedianceApi({LIST_PATH: {"code": 90, "data": None}})
+    monkeypatch.setattr(speediance_api, "NO_REDIRECT_OPENER", api)
+    tool = FakeSpeedianceCli(stdout=json.dumps(SESSIONS, ensure_ascii=False))
+
+    assert read_machine_sessions(SPEEDIANCE_CREDS, 2, run=tool, timeout=45) == SESSIONS
+    assert (api.requests, len(tool.calls)) == ([], 1)  # no probe, so never a sign-in

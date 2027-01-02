@@ -19,7 +19,7 @@ from backend.strength_pushes import push_strength_workouts
 from backend.strength_results import best_set, read_strength_results, save_strength_results
 from tests.support.commands import command_exit_code
 from tests.support.core_rows import seed_user_with_plan, strength_push_rows, strength_workout_row
-from tests.support.fake_speediance_api import FakeSpeedianceApi, save_cli_session
+from tests.support.fake_speediance_api import FakeSpeedianceApi, signed_in_speediance
 from tests.support.fake_speediance_cli import SPEEDIANCE_CREDS, FakeSpeedianceCli, install_fake_tool, signed_out_tool
 from tests.support.strength_replies import save_shortlist_and_strength_day, sample_strength_workout
 
@@ -108,9 +108,7 @@ SECRETS = ("Squat", "Jumping", "Legs", str(TRAINING_ID), TOKEN, "166", "196", "1
 def _a_sent_leg_day(database, monkeypatch, tmp_path, day=DAY):
     """Her leg day on `day` (2 sets an exercise), sent to the GM2 the night before, and the session speediance-cli
     left in its token cache; her user id."""
-    install_fake_tool(monkeypatch, tmp_path)
-    monkeypatch.setenv("SPEEDIANCE_TOKEN_CACHE", str(tmp_path / "token.json"))
-    save_cli_session(SPEEDIANCE_CREDS, TOKEN, "4242-secret-user-id")
+    signed_in_speediance(monkeypatch, tmp_path)
     user_id, plan_id = seed_user_with_plan(database, start_date="2026-11-16")
     save_shortlist_and_strength_day(database, user_id, plan_id, day, strength_id="day",
                                     steps_json=json.dumps(sample_strength_workout(sets_per_exercise=2)))

@@ -6,6 +6,7 @@ import urllib.parse
 from pathlib import Path
 
 from backend.speediance_client import cli_environment
+from tests.support.fake_speediance_cli import SPEEDIANCE_CREDS, install_fake_tool
 
 
 class FakeSpeedianceApi:
@@ -39,6 +40,14 @@ class _Response:
 
     def __exit__(self, *_):
         return None
+
+
+def signed_in_speediance(monkeypatch, tmp_path, token="session-token-1"):
+    """Her GM2 login as after speediance-cli signed in: the stand-in tool at the bundled path, the token cache under
+    `tmp_path`, and the session (`token`) the tool left there."""
+    install_fake_tool(monkeypatch, tmp_path)
+    monkeypatch.setenv("SPEEDIANCE_TOKEN_CACHE", str(tmp_path / "token.json"))
+    save_cli_session(SPEEDIANCE_CREDS, token, "4242-secret-user-id")
 
 
 def save_cli_session(creds, token, user_id):
