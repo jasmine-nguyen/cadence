@@ -166,3 +166,27 @@ resource "aws_scheduler_schedule" "nightly" {
     }
   }
 }
+
+# The daytime results check: the same starter and nightly Lambda, told to only mark finished runs done. Ends at 21:00,
+# as 22:00 is the nightly check's (backend/plan_pause.py, NIGHTLY_CHECK_HOUR).
+resource "aws_scheduler_schedule" "results_check" {
+  name                         = "cadence-results-check"
+  schedule_expression          = "cron(0 6-21 * * ? *)"
+  schedule_expression_timezone = "Australia/Melbourne"
+
+  flexible_time_window {
+    mode = "OFF"
+  }
+
+  target {
+    arn      = aws_lambda_function.nightly_starter.arn
+    role_arn = aws_iam_role.scheduler.arn
+    input    = jsonencode({ source = "schedule", results_only = true })
+
+    # No retries: the next hour tries again.
+    retry_policy {
+      maximum_retry_attempts       = 0
+      maximum_event_age_in_seconds = 300
+    }
+  }
+}
