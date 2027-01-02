@@ -120,6 +120,16 @@ def copy_plan_workout_set_sql(copy_sql: str) -> str:
             " strength_progress_json = NULL")
 
 
+def change_focus_statement(strength_id: str, focus: str, why_today: str | None = None) -> tuple[str, tuple]:
+    """An UPDATE turning a planned, unsent strength day into `focus` on the same date, with a copy of the plan's newest
+    live workout of that focus at its length and goal. With none, its exercises are cleared, so the old focus's never
+    go out under the new name, and the fill writes them. `why_today` None keeps the day's own line."""
+    copy_sql = newest_focus_workout_sql("workouts.plan_id", f"'{focus}'")
+    return (f"UPDATE workouts SET session_type = ?, title = ?, why_today = COALESCE(?, why_today),"
+            f" {copy_plan_workout_set_sql(copy_sql)} WHERE id = ? AND status = 'planned' AND {unsent_sql('workouts')}",
+            (focus, STRENGTH_TITLES[focus], why_today, strength_id))
+
+
 def strength_day_insert(user_id: str, plan_id: str, day: str, focus: str, title: str, why_today: str,
                         created_at: str, status_sql: str = "'planned'", status_args: tuple = ()) -> tuple[str, tuple]:
     """One new strength day's INSERT, with a copy of the plan's newest live workout of its focus at the plan's session

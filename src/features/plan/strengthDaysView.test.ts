@@ -58,9 +58,10 @@ describe('strengthRefusalMessage', () => {
 
 describe('strengthGoalNote', () => {
   const tone = {
-    strengthGoal: 'tone' as const, changed: true, firstDay: '2026-12-09', exercisesPending: false,
-    exercisesNotStarted: false,
+    strengthGoal: 'tone' as const, changed: true, firstDay: '2026-12-09', legDays: null,
+    exercisesPending: false, exercisesNotStarted: false,
   };
+  const same = { ...tone, changed: false, legDays: { added: 3, weeks: 5 } };
   it.each([
     // [case, the reply, the note]
     ['new workouts are on their way', { ...tone, exercisesPending: true },
@@ -70,6 +71,16 @@ describe('strengthGoalNote', () => {
     ["the rewrite couldn't start", { ...tone, exercisesNotStarted: true },
       "Strength goal: Tone without bulk. Your workouts couldn't be rewritten just now and keep their exercises for now."],
     ['the same goal again', { ...tone, changed: false }, 'No change.'],
+    ['a new goal with leg days', { ...tone, legDays: { added: 3, weeks: 5 } },
+      'Strength goal: Tone without bulk. Your workouts from Wed 9 Dec now follow it. 3 of 5 weeks got a light leg day.'],
+    ['leg days only, copied', same, '3 of 5 weeks got a light leg day.'],
+    ['leg days only, being written', { ...same, exercisesPending: true },
+      '3 of 5 weeks got a light leg day. Exercises arrive in a few minutes.'],
+    ["leg days only, whose writing couldn't start", { ...same, exercisesNotStarted: true },
+      "3 of 5 weeks got a light leg day. Exercises couldn't be written just now."],
+    ['no week with room', { ...same, legDays: { added: 0, weeks: 5 } },
+      "Your runs don't leave room for a leg day in the coming weeks."],
+    ['every week already has one', { ...same, legDays: { added: 0, weeks: 0 } }, 'No upcoming week needs a leg day added.'],
   ])('%s', (_case, reply, note) => {
     expect(strengthGoalNote(reply)).toBe(note);
   });

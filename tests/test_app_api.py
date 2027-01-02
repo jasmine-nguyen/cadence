@@ -4491,14 +4491,15 @@ def test_post_plan_strength_goal_saves_her_goal_starts_the_rewrite_only_when_nee
         return handle_request(database, "POST", STRENGTH_GOAL, _claims(sub), body, frozenset(),
                               start_strength_fill=starter)
 
-    for body in ({"strengthGoal": "bulk-secret"}, {"strengthGoal": None}, {}, None, ["tone"]):
+    for body in ({"strengthGoal": "bulk-secret"}, {"strengthGoal": None}, {}, None, ["tone"],
+                 {"strengthGoal": "tone", "addLegDays": 1}, {"strengthGoal": "running", "addLegDays": True}):
         refused = call(body)
         assert (refused.status, refused.body) == (400, {"error": "bad strength goal"}), body  # never echoes it
 
     # No workout for tone yet: the rewrite is needed, but its Lambda can't start, so her place goes back.
     not_started = call({"strengthGoal": "tone"}, starter=_failing_starter())
     assert (not_started.status, not_started.body) == (200, {
-        "strengthGoal": "tone", "changed": True, "firstDay": "2026-12-08", "exercisesPending": False,
+        "strengthGoal": "tone", "changed": True, "firstDay": "2026-12-08", "legDays": None, "exercisesPending": False,
         "exercisesNotStarted": True})
     assert usage_kinds(database, sub) == []
     assert _plan(database, sub)["strengthGoal"] == "tone"  # still there after a reload
@@ -4506,13 +4507,13 @@ def test_post_plan_strength_goal_saves_her_goal_starts_the_rewrite_only_when_nee
     # Back to running: Wed 9 was already written for it, so no coach and no place.
     back = call({"strengthGoal": "running"})
     assert (back.status, back.body) == (200, {
-        "strengthGoal": "running", "changed": True, "firstDay": "2026-12-08", "exercisesPending": False,
+        "strengthGoal": "running", "changed": True, "firstDay": "2026-12-08", "legDays": None, "exercisesPending": False,
         "exercisesNotStarted": False})
     assert started == [] and usage_kinds(database, sub) == []
 
     tone = call({"strengthGoal": "tone"})
     assert (tone.status, tone.body) == (200, {
-        "strengthGoal": "tone", "changed": True, "firstDay": "2026-12-08", "exercisesPending": True,
+        "strengthGoal": "tone", "changed": True, "firstDay": "2026-12-08", "legDays": None, "exercisesPending": True,
         "exercisesNotStarted": False})
     assert started == [plan_id]
     assert [kind for kind, _ in usage_kinds(database, sub)] == ["strength_fill"]
@@ -4520,6 +4521,10 @@ def test_post_plan_strength_goal_saves_her_goal_starts_the_rewrite_only_when_nee
     same = call({"strengthGoal": "tone"})
     assert (same.status, same.body["changed"], same.body["exercisesPending"]) == (200, False, False)
     assert started == [plan_id] and len(usage_kinds(database, sub)) == 1
+
+    # Asked for leg days too: Wed 9 is the plan's only upcoming strength day, between two runs.
+    legs = call({"strengthGoal": "tone", "addLegDays": True})
+    assert (legs.status, legs.body["changed"], legs.body["legDays"]["weeks"]) == (200, False, 1)
 
     plan = _plan(database, sub)
     assert (plan["strengthGoal"], plan["strengthDaysPerWeek"]) == ("tone", 1)

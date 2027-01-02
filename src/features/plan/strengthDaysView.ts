@@ -34,7 +34,22 @@ export function strengthRefusalMessage(refusal: Refusal): string {
 
 /** Plan's note after she changes her strength goal, from the reply. */
 export function strengthGoalNote(reply: StrengthGoalReply): string {
-  if (!reply.changed) return 'No change.';
+  const legs = reply.legDays ? legDaysNote(reply.legDays) : '';
+  if (!reply.changed) {
+    if (!reply.legDays?.added) return legs || 'No change.';
+    if (reply.exercisesNotStarted) return `${legs} Exercises couldn't be written just now.`;
+    return reply.exercisesPending ? `${legs} Exercises arrive in a few minutes.` : legs;
+  }
+  return [goalChangeNote(reply), legs].filter(Boolean).join(' ');
+}
+
+function legDaysNote({ added, weeks }: NonNullable<StrengthGoalReply['legDays']>): string {
+  if (weeks === 0) return 'No upcoming week needs a leg day added.';
+  if (added === 0) return "Your runs don't leave room for a leg day in the coming weeks.";
+  return `${added} of ${weeks} ${weeks === 1 ? 'week' : 'weeks'} got a light leg day.`;
+}
+
+function goalChangeNote(reply: StrengthGoalReply): string {
   const goal = `Strength goal: ${strengthGoalTitle(reply.strengthGoal)}.`;
   const from = weekdayDayMonth(reply.firstDay);
   if (reply.exercisesNotStarted) {

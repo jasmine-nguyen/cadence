@@ -25,7 +25,7 @@ beforeEach(() => jest.clearAllMocks());
 
 test('a new goal is saved, says what happens next and reloads Plan and Today', async () => {
   jest.mocked(setStrengthGoal).mockResolvedValue({
-    strengthGoal: 'tone', changed: true, firstDay: '2026-12-09', exercisesPending: true, exercisesNotStarted: false,
+    strengthGoal: 'tone', changed: true, firstDay: '2026-12-09', legDays: null, exercisesPending: true, exercisesNotStarted: false,
   });
   const { onChanged, setNote } = await changeGoal();
   expect(setStrengthGoal).toHaveBeenCalledWith('tone');
