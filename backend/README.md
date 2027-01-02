@@ -366,7 +366,7 @@ the goal on a plan with strength days: never a day's count, date or length. With
 goal again too) one planned, unsent upper/core day a plan week also becomes a light leg day where the leg-day rule
 leaves room (`plan_leg_day_switches`: a day with no run the next day first, then the earliest; a week that has a leg
 day, a skipped one included, is left alone; a week with one strength day gives that one up). It copies the plan's light
-leg workout or has its exercises cleared for the fill. One save with the goal: a run or strength day changed meanwhile
+leg workout or has its exercises cleared for the fill (asking again retries a fill that never stored them). One save with the goal: a run or strength day changed meanwhile
 fails it all (`plan_changed`). Upcoming unsent planned days (from the
 earliest change day an hour from now) copy a workout of the new goal when the plan has one, else the fill job
 (`plan_generation.fill_strength_days`) asks the coach once per focus, under a `strength_fill` place. A rewrite overwrites the upcoming days, so switching back

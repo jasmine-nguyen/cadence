@@ -365,7 +365,9 @@ def change_strength_goal(database: Database, user_id: str, strength_goal: str, n
     Raises StrengthDaysError (nothing saved): `bad_goal` (not in `STRENGTH_GOALS`, or leg days without `tone`),
     `no_active_plan` (none, or paused, also meanwhile), `plan_changed` (a run or strength day changed while
     leg days saved), `plan_building`, `check_in_running` or `pace_change_running`; `coach_limits.LimitReached` when a
-    limit stops a change that needs the fill. The same goal again with no leg day to add writes nothing. Returns {planId, strengthGoal, changed (the goal), firstDay, legDays, fillNeeded, claimId}:
+    limit stops a change that needs the fill. The same goal again writes nothing, unless leg days are asked for: that
+    also retries a fill that never stored a workout, as a new leg day has no exercises until then. Returns {planId,
+    strengthGoal, changed (the goal), firstDay, legDays, fillNeeded, claimId}:
     `legDays` is {added, weeks (those without one that had a day to turn)}, None when not asked for;
     `claimId` is the place a change that needs the fill claimed (None when nothing changed; release it if the fill can't start)."""
     if strength_goal not in STRENGTH_GOALS or (add_leg_days and strength_goal != "tone"):
@@ -381,7 +383,7 @@ def change_strength_goal(database: Database, user_id: str, strength_goal: str, n
         leg_days = {"added": len(switches), "weeks": weeks}
     reply = {"planId": plan["id"], "strengthGoal": strength_goal, "firstDay": first_day.isoformat(),
              "changed": strength_goal != plan["strength_goal"], "legDays": leg_days}
-    if not reply["changed"] and not switches:
+    if not reply["changed"] and not add_leg_days:
         return {**reply, "fillNeeded": False, "claimId": None}
     statements = [
         ("UPDATE plans SET strength_goal = ? WHERE id = ?", (strength_goal, plan["id"])),

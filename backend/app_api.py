@@ -460,8 +460,9 @@ def post_plan_strength_goal(database: Database, request: Request) -> Response:
     upper/core day a week into a light leg day where her runs leave room. Replies {strengthGoal, changed, firstDay,
     legDays ({added, weeks}, or null when not asked), exercisesPending, exercisesNotStarted}: upcoming
     unsent days copy a workout the plan has for the goal, else the plan-build Lambda rewrites them
-    (`exercisesPending`; until then a day keeps its old workout); `exercisesNotStarted` when that job couldn't start
-    (they keep their workouts; `--strength-only` writes them). Refused with 409 and a `code` (nothing saved); errors
+    (`exercisesPending`; until then a day keeps its old workout, but a new leg day has no exercises);
+    `exercisesNotStarted` when that job couldn't start (the same call with `addLegDays`, or `--strength-only`, tries
+    again). Refused with 409 and a `code` (nothing saved); errors
     never echo the input."""
     body = request.body if isinstance(request.body, dict) else {}
     add_leg_days = body.get("addLegDays", False)

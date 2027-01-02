@@ -4522,9 +4522,9 @@ def test_post_plan_strength_goal_saves_her_goal_starts_the_rewrite_only_when_nee
     assert (same.status, same.body["changed"], same.body["exercisesPending"]) == (200, False, False)
     assert started == [plan_id] and len(usage_kinds(database, sub)) == 1
 
-    # Asked for leg days too: Wed 9 is the plan's only upcoming strength day, between two runs.
+    # Asked for leg days too: Wed 9 is the plan's only upcoming strength day, and its runs leave no room.
     legs = call({"strengthGoal": "tone", "addLegDays": True})
-    assert (legs.status, legs.body["changed"], legs.body["legDays"]["weeks"]) == (200, False, 1)
+    assert (legs.status, legs.body["changed"], legs.body["legDays"]) == (200, False, {"added": 0, "weeks": 1})
 
     plan = _plan(database, sub)
     assert (plan["strengthGoal"], plan["strengthDaysPerWeek"]) == ("tone", 1)

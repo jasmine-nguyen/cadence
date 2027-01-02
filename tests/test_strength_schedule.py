@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from backend import plan_generation_runs, strength_schedule
+from backend import coach_limits, plan_generation_runs, strength_schedule
 from backend.plan_validation import strength_focus
 from backend.planned_workouts import read_active_plan
 from backend.exercise_catalog import refresh_exercise_catalog
@@ -840,6 +840,19 @@ def test_leg_days_on_a_plan_already_on_tone_copy_its_light_leg_workout_and_a_sec
 
     again = _tone_with_leg_days(database, user_id)
     assert (again["legDays"], _strength(database, plan_id)) == ({"added": 0, "weeks": 1}, after)
+
+
+def test_asking_for_leg_days_again_retries_the_exercises_of_one_left_empty(backend_db):
+    database = backend_db[0]
+    user_id, plan_id = _seed_tone_weeks(database)
+    coach_limits.release_claim(database, _tone_with_leg_days(database, user_id)["claimId"])  # its job never started
+    before = _strength(database, plan_id)
+
+    again = _tone_with_leg_days(database, user_id)
+
+    assert (again["changed"], again["legDays"], again["fillNeeded"]) == (False, {"added": 0, "weeks": 1}, True)
+    assert usage_kinds(database, user_id) == [("strength_fill", again["claimId"])]
+    assert _strength(database, plan_id) == before
 
 
 def test_a_leg_day_prefers_a_free_next_day_and_skips_weeks_that_have_or_turned_one_down():
