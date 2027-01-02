@@ -28,7 +28,6 @@ jest.mock('@/api/server', () => ({
   skipStrengthDay: (id: string, reason: string) => mockSkip(id, reason),
 }));
 
-
 async function renderPage(reply: StrengthDetailReply | Error) {
   mockFetch.mockImplementation(async () => {
     if (reply instanceof Error) throw reply;

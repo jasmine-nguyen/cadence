@@ -47,27 +47,26 @@ def _set(target, done, weights, capacity, max_heart_rate=0):
 EXTRA_FIELDS = ("maxHeartRate", "forceControlScore", "bilateralBalanceScore", "amplitudeStableScore")
 
 
-def _without_extras(detail):
-    """The detail with no heart rates or form scores (how a session saved before they were kept reads)."""
-    detail = copy.deepcopy(detail)
-    for exercise in detail:
-        if isinstance(exercise, dict):
-            for row in [exercise, *exercise.get("finishedReps", [])]:
-                for field in EXTRA_FIELDS:
-                    row.pop(field, None)
-    return detail
-
-
-def _zeroed_extras(detail):
-    """The detail with every heart rate and form score 0 (the machine's "not recorded")."""
+def _with_extras(detail, change):
+    """The detail with `change(row, field)` made to each heart rate and form score it holds."""
     detail = copy.deepcopy(detail)
     for exercise in detail:
         if isinstance(exercise, dict):
             for row in [exercise, *exercise.get("finishedReps", [])]:
                 for field in EXTRA_FIELDS:
                     if field in row:
-                        row[field] = 0
+                        change(row, field)
     return detail
+
+
+def _without_extras(detail):
+    """The detail with no heart rates or form scores (how a session saved before they were kept reads)."""
+    return _with_extras(detail, lambda row, field: row.pop(field))
+
+
+def _zeroed_extras(detail):
+    """The detail with every heart rate and form score 0 (the machine's "not recorded")."""
+    return _with_extras(detail, lambda row, field: row.update({field: 0}))
 
 
 # Speediance's session detail for her leg day (sent as `sample_strength_workout(2)`): the bodyweight warm-up isn't

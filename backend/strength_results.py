@@ -17,8 +17,8 @@ Commands, from the repo root (both print counts and field names only: never weig
       also fills in, once, the calories, heart rates and scores of sessions saved before they were kept
   python -m backend.strength_results --check --date YYYY-MM-DD [--user-id ID]  # how that day's session reads
 
-Health data: never print or log the weights, heart rates, scores, calories, the session id, the exercise names or the reply. The app server imports
-this module (`read_strength_results`): keep it free of COROS and Claude imports.
+Health data: never print or log the weights, heart rates, scores, calories, the session id, the exercise names or the
+reply. The app server imports this module (`read_strength_results`): keep it free of COROS and Claude imports.
 """
 
 import argparse
