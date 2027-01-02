@@ -622,3 +622,10 @@ This sends real weights to her GM2. Items 1 and 2 block the merge.
    - Read side, after the session: on one two-handle exercise and on the rope she left unchanged, the weight the machine showed per handle while she lifted equals the weight in the strength page's "What you lifted" for that session, in kg.
    - If the send side doesn't match, fix `SPEEDIANCE_WEIGHT_TO_KG` or the send before the session after. If the two-handle reading is double, halve two-handle reads (or file a fix card) before the session after.
 3. [ ] **Plan shows the new weights.** The night after that session, Plan's next day of that focus shows each exercise one step up where she hit every rep at the planned weight (0.5 kg on handles and the rope, 1 kg on the barbell), her own weight where she changed it on the machine, and the same weight where she missed reps. The night's log says `strength: next weights set on N day(s)`, never a weight.
+
+## Watch effort ratings 1, 4 and 5 (CAD-164)
+
+Numbers 2 (Light) and 3 (Moderate) are confirmed; 1, 4 and 5 follow from the order.
+
+1. [ ] **Very Light, Hard and Max Effort.** After a run rated Very Light, Hard or Max Effort on the watch (and synced), run `PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.watch_effort_ratings --check --date <that day> --user-id <her user id>` and confirm the raw number is 1, 4 or 5 respectively. If it doesn't match, fix the line in `WATCH_FEEL_RATINGS`.
+2. [ ] **In the app.** After the next night, that run's Activity page shows the same rating, and Today doesn't ask "How did it feel?".

@@ -108,10 +108,12 @@ def pain_ease_until(hurts_at: str | None) -> date | None:
 
 
 def read_recent_feedback(database: Database, user_id: str, first_day: str, last_day: str) -> list[dict]:
-    """Her ratings for done runs scheduled `first_day`..`last_day` (one-offs too), in date order."""
+    """Her feedback on done runs scheduled `first_day`..`last_day` (one-offs too), in date order: every run with a
+    rating (from the app or the watch) or a feedback row; note and hurts_at None without one."""
     return database.execute(
-        "SELECT w.scheduled_date, w.session_type, w.type, w.effort_rating, f.note, f.hurts_at FROM feedback f"
-        f" JOIN {RUNS_TABLE} w ON w.id = f.workout_id WHERE f.user_id = ? AND w.status = 'completed'"
-        " AND w.scheduled_date BETWEEN ? AND ? ORDER BY w.scheduled_date",
+        "SELECT w.scheduled_date, w.session_type, w.type, w.effort_rating, f.note, f.hurts_at"
+        f" FROM {RUNS_TABLE} w LEFT JOIN feedback f ON f.workout_id = w.id WHERE w.user_id = ?"
+        " AND w.status = 'completed' AND w.scheduled_date BETWEEN ? AND ?"
+        " AND (w.effort_rating IS NOT NULL OR f.workout_id IS NOT NULL) ORDER BY w.scheduled_date",
         (user_id, first_day, last_day),
     )

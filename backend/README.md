@@ -1712,6 +1712,22 @@ which laps last 5 minutes; never distances, heart rates or paces), then saves a 
 read, through the web login. Use it to check a real benchmark's lap layout, and to save a day again
 after the rule is fixed.
 
+## Watch effort ratings (`watch_effort_ratings.py`)
+
+```sh
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.watch_effort_ratings --check --date YYYY-MM-DD [--days N] --user-id <user id>
+```
+
+The nightly check (after the day's results, before the coach) and the hourly results check (for the runs it just
+marked done) save the watch's effort rating (`sportFeelInfo.feelType` in COROS's activity detail) in
+`workouts.effort_rating`, on done runs of the last 3 days (today included, so a late watch sync is caught). Numbers,
+lightest first: 1 `very_light`, 2 `light`, 3 `moderate`, 4 `hard`, 5 `max_effort`. 2 and 3 are confirmed on her runs;
+1, 4 and 5 follow from the order (manual check open). 0 is not rated (seen on an unrated walk), and 0, a missing or
+an unknown number saves nothing. It fills an empty rating only: her own is never overwritten, and the note and
+Something hurts are never touched. Walks get none. A failed read is counted and never fails the night; lines hold
+counts only. The command is by hand on the Mac only and reads COROS only: each done run's date, name, minutes and raw
+`feelType`, never a rating word (the one place the raw number is shown).
+
 ## Pause and resume (`plan_pause.py`)
 
 ```sh
