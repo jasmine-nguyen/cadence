@@ -339,8 +339,8 @@ session of the same exercise id. Plain code, no Claude; the numbers are in the c
   easier few days.` (never why it's easier). `first_time`, `unreadable` and `new_reps` say nothing, and so does
   `at_limit`: a step up or down that the cap or the one-step floor left at the weight she finished on (reps unchanged
   too). Storing another workout on a day clears its saved reason.
-- **Assumption**: weights are kg per hand, read and sent (`SPEEDIANCE_WEIGHT_TO_KG`). Not confirmed: see the P0 check
-  in `docs/pending-manual-checks.md`.
+- **Unit**: weights are kg per hand (`SPEEDIANCE_WEIGHT_TO_KG`), confirmed on her 31 Dec 2026 session. One look at the
+  machine is left, for the weight it starts at (`docs/pending-manual-checks.md`).
 
 A local `python -m backend.nightly --user-id <user id>` now runs the tool too, so her Speediance login must be stored on any
 night with a strength day tomorrow; without it the night fails after the sync.

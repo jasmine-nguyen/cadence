@@ -2,7 +2,8 @@
 
 The two research reports Jas commissioned (2 January 2027) in one document, kept as the source for the strength prompts. What
 Cadence uses from them, and what it doesn't yet: [strength-research.md](../strength-research.md). "Current rules" and "your"
-mean Cadence's rules before the reports. Both parts are kept as written.
+mean Cadence's rules before the reports. Both parts are kept as written, apart from
+corrections marked **Cadence correction**.
 
 - [Part 1: Legs](#part-1-legs): leg sessions, and where they go around runs.
 - [Part 2: Upper body, core and the whole week](#part-2-upper-body-core-and-the-whole-week): written after Part 1, and adds to it.
@@ -717,7 +718,7 @@ All leg limits still apply. These are additions.
 | Upright row | Not in the library |
 | Lateral raise | Stop at shoulder height |
 | Core | Max 4 sets a session; holds max 60 s |
-| Weight increase | 2.5–5% of the weight shown, or 0.5 kg with the light-weight gates. Shown weight is per arm for single-handle moves, total for two-handed |
+| Weight increase | 2.5–5% of the weight shown, or 0.5 kg with the light-weight gates. Shown weight is per arm for single-handle moves, total for two-handed (**Cadence correction:** per hand for two-handed too) |
 | Time off | Tracked per movement: 14–27 days −10%; 28+ days −20–30% and intro |
 | Session time | Computed time at or under the slot |
 | Red-flag symptom | Block the session and show the referral message |
@@ -777,6 +778,8 @@ The swaps are *judgement*. Have a physiotherapist review them before launch. Use
 
 - Can the arms be set high, middle and low? The pulldown, press and row need this.
 - Confirmed: the machine shows weight per arm for single-handle moves and the total for two-handed ones. The 5 kg and 10 kg gates use the number shown.
+  - **Cadence correction:** two-handed weights are per hand, not the total. Confirmed on her 31 December 2026 session
+    (commit `a0e8c24`).
 - What is the lowest weight? It may be too heavy for face pulls or single-arm presses.
 
 **Sources read beyond the abstract (in part)**

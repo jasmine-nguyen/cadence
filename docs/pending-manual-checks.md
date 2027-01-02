@@ -615,13 +615,10 @@ In the Simulator or on her phone, with her real GM2 sessions saved.
 
 ## Next strength weights from last time (CAD-181)
 
-This sends real weights to her GM2. Items 1 and 2 block the merge.
+This sends real weights to her GM2.
 
-1. [ ] **Merge decision: the unit and per hand (working assumption).** Cadence reads and sends weights as kg per hand (`SPEEDIANCE_WEIGHT_TO_KG` = 1.0 in `backend/strength_results.py`), and Jas isn't sure of either yet. Her `--check` for 2026-12-31 read `other 8, ≈ same 2, ≈ ×2 1, ≈ ×2.2 1`: that fits kg plus her own raises by hand, but it neither confirms nor rules out two-handle weights being read as a total. Worst case: if two-handle weights are read as a total but sent per hand, the next two-handle session after a normal one is sent at about double the weight a hand, up to the 25 kg cap. Jas accepts this or holds the merge.
-2. [ ] **P0, at her next strength session (both halves together confirm item 1).**
-   - Send side, before lifting: on one two-handle exercise and on the rope, the machine's starting weight equals the one Cadence shows on the strength page, in kg.
-   - Read side, after the session: on one two-handle exercise and on the rope she left unchanged, the weight the machine showed per handle while she lifted equals the weight in the strength page's "What you lifted" for that session, in kg.
-   - If the send side doesn't match, fix `SPEEDIANCE_WEIGHT_TO_KG` or the send before the session after. If the two-handle reading is double, halve two-handle reads (or file a fix card) before the session after.
+1. [x] **The unit and per hand.** Kg, per hand on two-handle exercises: confirmed on her 31 Dec 2026 session (see "The unit" and "Per hand or total" above, commit `a0e8c24`).
+2. [ ] **The starting weight, at her next strength session.** Before lifting, on one two-handle exercise and on the rope, the machine's weight equals the one on Cadence's strength page, in kg. If not, fix the send before the session after.
 3. [ ] **Plan shows the new weights.** The night after that session, Plan's next day of that focus shows each exercise one step up where she hit every rep at the planned weight (0.5 kg on handles and the rope, 1 kg on the barbell), her own weight where she changed it on the machine, and the same weight where she missed reps. The night's log says `strength: next weights set on N day(s)`, never a weight.
 
 ## Removing old workouts from the Gym Monster (CAD-197)

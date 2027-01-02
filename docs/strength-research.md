@@ -39,6 +39,9 @@ Working sets leave out warm-ups and core work. Each ends with about 3 good reps 
   ranges and rest for each goal, what goes first when time is short, no leg day in the 3 days before the goal run.
 - Nothing she reads promises fewer injuries, faster running, weight loss or a body result: the evidence doesn't support it.
 
+Weights are kg per hand, on two-handle exercises too (confirmed on her 31 December 2026 session). The second report says
+the machine shows a two-handed total: that is wrong, and is marked as corrected there.
+
 ## Not done yet
 
 - Next weights (`backend/strength_progression.py`) don't follow the report's steps yet: smaller steps, more reps first on
