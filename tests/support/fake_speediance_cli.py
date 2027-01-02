@@ -1,6 +1,7 @@
 """Stand-ins for speediance-cli: `FakeSpeedianceCli` replaces subprocess.run on the tool, and `install_fake_tool`
 puts a runnable file at the bundled tool's path so `speediance_client.cli_path()` finds one."""
 
+import json
 import subprocess
 from pathlib import Path
 
@@ -41,4 +42,24 @@ def install_fake_tool(monkeypatch, tmp_path, script=""):
     tool.write_text("#!/bin/sh\n" + script)
     tool.chmod(0o755)
     monkeypatch.setattr(speediance_client, "SPEEDIANCE_CLI_PATH", tool)
+    return tool
+
+
+def signed_out_tool(creds, sessions):
+    """speediance-cli's `workouts --json` after Speediance ended the saved sign-in (code 90): it lists nothing while
+    `creds`' token cache is there, and `sessions` once the cache was dropped (it signs in afresh and saves the new
+    session there, as the real tool does). `cache_at_each_run` records, per call, whether the cache was there."""
+    cache = Path(speediance_client.cli_environment(creds)["SPEEDIANCE_TOKEN_CACHE"])
+    tool = FakeSpeedianceCli(stdout="[]")
+    tool.cache_at_each_run = []
+
+    def on_call():
+        signed_in_again = not cache.exists()
+        tool.cache_at_each_run.append(not signed_in_again)
+        tool.stdout = json.dumps(sessions, ensure_ascii=False) if signed_in_again else "[]"
+        if signed_in_again:
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            cache.write_text(json.dumps({"token": "session-token-2", "user_id": "4242-secret-user-id"}))
+
+    tool.on_call = on_call
     return tool

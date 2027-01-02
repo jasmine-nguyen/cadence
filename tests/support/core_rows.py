@@ -8,6 +8,7 @@ from datetime import date, datetime, timezone
 
 from backend import db, plan_generation_runs
 from backend.fingerprints import content_hash
+from backend.strength_pushes import push_name
 from backend.user_time_zone import utc_stamp
 from backend.weekly_split import DEFAULT_STRENGTH_SESSION_MINUTES
 from backend.workout_steps import heart_rate_bands
@@ -183,16 +184,23 @@ def paired_sends(database, user_id, columns):
     return pushes
 
 
-def strength_push_rows(user_id, workout_id, day, status="sent"):
-    """The day's workout (version 1) sent to the GM2 the evening before, as the nightly push records it: a
-    (strength_pushes row, its strength_push_history copy with the same id)."""
-    push_id, name, created_at = new_id(), f"Cadence · {day} · Legs", f"{day}T00:00:00+00:00"
+def legs_push_name(day, version=1):
+    """The GM2 name the nightly push gives a leg day's `version` sent for `day` (ISO)."""
+    return push_name(date.fromisoformat(day), "legs", version)
+
+
+def strength_push_rows(user_id, workout_id, day, status="sent", version=1):
+    """The day's workout (`version`, named ` · vN` from 2) sent to the GM2 the evening before, as the nightly push
+    records it: a (strength_pushes row, its strength_push_history copy with the same id)."""
+    name = legs_push_name(day, version)
+    push_id, created_at = new_id(), f"{day}T00:00:00+00:00"
     return (
         ("INSERT INTO strength_pushes (id, user_id, workout_id, scheduled_date, name, plan_hash, version,"
-         " status, created_at) VALUES (?, ?, ?, ?, ?, 'hash', 1, ?, ?)",
-         (push_id, user_id, workout_id, day, name, status, created_at)),
+         " status, created_at) VALUES (?, ?, ?, ?, ?, 'hash', ?, ?, ?)",
+         (push_id, user_id, workout_id, day, name, version, status, created_at)),
         ("INSERT INTO strength_push_history (id, user_id, scheduled_date, name, plan_hash, version, status,"
-         " created_at) VALUES (?, ?, ?, ?, 'hash', 1, ?, ?)", (push_id, user_id, day, name, status, created_at)),
+         " created_at) VALUES (?, ?, ?, ?, 'hash', ?, ?, ?)",
+         (push_id, user_id, day, name, version, status, created_at)),
     )
 
 

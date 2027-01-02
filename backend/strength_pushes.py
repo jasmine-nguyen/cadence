@@ -5,9 +5,9 @@ never trained on; `strength_push_history` (same id, no link to a plan) keeps eve
 holds it. Each write goes to both in one batch (`_paired_writes`), and "already sent" and the next version are read
 from the history, so a new plan's day on a date a deleted plan sent is never sent again as a second v1.
 
-Speediance doesn't de-duplicate a repeated push, can't date one and has no delete command, so each workout is named
-with its date and focus (`Cadence · 2026-12-06 · Legs`) and recorded before it's sent. A workout whose content
-changed after it was sent goes again as `… · v2`, and the old one is named for removal by hand in the Speediance app.
+Speediance doesn't de-duplicate a repeated push and can't date one, so each workout is named with its date and focus
+(`Cadence · 2026-12-06 · Legs`) and recorded before it's sent. A workout whose content changed after it was sent goes
+again as `… · v2`; the same night's removal step (`backend/gym_workout_removals.py`) deletes the old one.
 The next nights read the GM2's recent sessions back and mark a strength day done when one carries its exact name.
 
 Imports only the database, the COROS name prefix and speediance-cli's wrapper: never the plan generator or the
@@ -23,7 +23,8 @@ from datetime import date, datetime, timedelta, timezone
 from backend.coros_client import CADENCE_WORKOUT_PREFIX
 from backend.db import Database
 from backend.fingerprints import content_hash
-from backend.speediance_client import Runner, SpeedianceCliError, get_workouts, push_plan
+from backend.speediance_api import read_machine_sessions
+from backend.speediance_client import Runner, SpeedianceCliError, push_plan
 from backend.strength_days import strength_sql
 
 FOCUS_NAMES = {"legs": "Legs", "upper_core": "Upper-Core"}
@@ -86,7 +87,8 @@ def latest_send(database: Database, user_id: str, day: str) -> dict | None:
 
 
 def removal_line(send: dict) -> str:
-    """The line naming a `latest_send` to remove by hand; a failed or unfinished one may not be on the machine."""
+    """The line naming a send to remove by hand (the removal step's fallback); a failed or unfinished one may not be
+    on the machine."""
     need = "needs" if send["status"] == "sent" else "may need"
     return f"strength: {send['name']} {need} removing in the Speediance app"
 
@@ -132,15 +134,14 @@ def push_strength_workouts(database: Database, creds: dict, user_id: str, today:
                 else f"strength: not sent again: earlier push {latest['status']}"]
     version = latest["version"] + 1 if latest else 1
     name = push_name(tomorrow, row["session_type"], version)
-    lines = [removal_line(latest)] if latest else []
     workout = {"name": name, "exercises": plan["exercises"]}
 
     if dry_run:
         try:
             push_plan(creds, workout, dry_run=True, run=run)
         except SpeedianceCliError as error:
-            return [*lines, f"strength: practice send failed: {error}"]
-        return [*lines, f"would send {name}"]
+            return [f"strength: practice send failed: {error}"]
+        return [f"would send {name}"]  # an older version goes in tonight's removal step
 
     push_id = str(uuid.uuid4())
     claimed = database.batch(_claim_statements(push_id, user_id, row["id"], tomorrow.isoformat(), name,
@@ -160,7 +161,7 @@ def push_strength_workouts(database: Database, creds: dict, user_id: str, today:
         exit_code = "?" if error.exit_code is None else error.exit_code
         raise StrengthPushError(f"strength push failed (exit {exit_code})", exit_code=error.exit_code) from None
     database.batch(_paired_writes("UPDATE {table} SET status = 'sent' WHERE id = ?", (push_id,)))
-    return [*lines, f"sent {name}"]
+    return [f"sent {name}"]
 
 
 def mark_done_from_machine(database: Database, creds: dict, user_id: str, today: date, dry_run: bool = False,
@@ -179,7 +180,7 @@ def mark_done_from_machine(database: Database, creds: dict, user_id: str, today:
             (user_id, *days))
         if not sent:
             return []
-        sessions = get_workouts(creds, 2, run=run, timeout=MACHINE_READ_TIMEOUT_S) or []
+        sessions = read_machine_sessions(creds, 2, run=run, timeout=MACHINE_READ_TIMEOUT_S)
         titles = {session.get("title") for session in sessions}
         matched = {row["id"] for row in sent if row["name"] in titles}
         if dry_run:
