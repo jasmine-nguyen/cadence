@@ -3,6 +3,7 @@
 Where the running plan's limits come from: a research report Jas commissioned (January 2027) on beginner 5K, 10K and
 habit plans. Most of the evidence is weak or expert opinion, and the main single-run study was of experienced, mostly
 male runners, so the limits lean cautious. The report advises a review by a sports doctor or physio before launch.
+In full: [research/running-plans.md](research/running-plans.md).
 
 Running minutes only, walks left out. Where two limits are given, whichever allows more.
 

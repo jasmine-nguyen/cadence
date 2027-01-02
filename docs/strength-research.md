@@ -2,7 +2,8 @@
 
 Where the strength rules come from: two research reports Jas commissioned (January 2027), one on leg strength and one on
 upper body, core and the whole week, for recreational runners. Much of the evidence is from trained or male athletes, or is
-expert opinion, so the limits lean cautious. Both advise a review by a physio or sports doctor before launch.
+expert opinion, so the limits lean cautious. Both advise a review by a physio or sports doctor before launch. Both in full, as
+one document: [research/strength-training.md](research/strength-training.md).
 
 ## The week
 

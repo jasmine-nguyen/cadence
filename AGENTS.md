@@ -46,7 +46,7 @@ cadence/
 ├── app/                      # Expo Router screens (exists)
 ├── src/                      # Expo app components, state, theme (exists)
 ├── design_handoff_full_app/  # design reference for the app (exists)
-├── docs/                     # conventions (decision records: Jas's Obsidian vault, projects/cadence/adr/)
+├── docs/                     # conventions, research summaries, and the full reports behind the coach prompts in docs/research/ (decision records: Jas's Obsidian vault, projects/cadence/adr/)
 ├── backend/
 │   ├── nightly.py            # run_nightly() — all logic, no AWS knowledge
 │   ├── nightly_failure_reasons.py  # a failed night's fixed reasons and the failure email's text (handler.py sends it)
