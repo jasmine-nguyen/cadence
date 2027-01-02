@@ -668,6 +668,11 @@ and the night still reports the earlier one.
   `run_nightly: eased N run(s) to easy runs` (`would ease` in a practice run). Today's missed or skipped run is then
   let go (a move never shares a night with an ease or hold, nor happens while something hurts). The Sunday coach still
   sees the eased week; after a skip, pain or a long break's ease it gets `eased_until` and its reply must keep those days easy.
+  Last, each planned leg day in those days (not a long break's), not yet sent to the GM2, becomes upper body & core
+  (a copy of the plan's upper workout, WHY TODAY `Changed to upper body & core tonight.`) or, with none to copy, is
+  taken off (`replaced`), as a resume does (`strength_days.leg_day_off_statement`); sent and done days stay, no
+  adjustment row. It prints `run_nightly: N leg day(s) changed to upper body & core` or `… taken off` (`would …` in
+  a practice run), never the reason.
 - **Why a run was eased (the app only):** each eased copy also saves the reasons that eased it in
   `workouts.ease_reasons` (migration 0041, in the same save): JSON `{from, shortened_only, reasons}`, `from` its old
   session type, each reason `{reason, until}` in the order `cycle` (plus `expected_on`, `on_period`), `recovery`,

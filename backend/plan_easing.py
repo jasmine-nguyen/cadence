@@ -69,6 +69,22 @@ def ease_windows(today: date, recovery: dict | None, cycle: dict | None, skip_re
     return windows
 
 
+LEG_DAY_SWAP_WINDOWS = ("cycle", "recovery", "skip", "pain")  # a long break's first week back keeps its leg days
+
+
+def leg_day_swap_days(today: date, windows: dict) -> tuple[date, date] | None:
+    """The days (tomorrow, the last one) in which a planned leg day becomes upper body and core tonight: those of
+    `windows` in `LEG_DAY_SWAP_WINDOWS`. None when there's none."""
+    last_days = [windows[name]["last_day"] for name in LEG_DAY_SWAP_WINDOWS if name in windows]
+    last_day = max(last_days, default=None)
+    return None if last_day is None or last_day <= today else (today + timedelta(days=1), last_day)
+
+
+def swaps_leg_day(day: date, today: date, windows: dict) -> bool:
+    """Whether a leg day on `day` falls after `today` in one of `windows` in `LEG_DAY_SWAP_WINDOWS`."""
+    return any(today < day <= windows[name]["last_day"] for name in LEG_DAY_SWAP_WINDOWS if name in windows)
+
+
 def break_window(first_run_back: date, level: dict) -> dict:
     """The first week back after a long break as an ease window: hard sessions and the benchmark made easy, and every
     run held to `cap`, the longest run (total and running whole minutes) of `level` (`read_week_level` of the plan

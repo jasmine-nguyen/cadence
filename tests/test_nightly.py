@@ -2509,6 +2509,37 @@ def test_poor_recovery_eases_a_hard_session_or_long_run_in_the_next_3_days_in_pl
     assert _live_session_type(database, hard_day) == ("easy_run" if eased else ahead[1])
 
 
+# [A1] The whole night: the swap is saved before tomorrow's GM2 send, so the machine gets upper body & core.
+def test_poor_recovery_sends_tomorrows_leg_day_to_the_gm2_as_the_plans_upper_body_workout(backend_db, monkeypatch):
+    from tests.support.core_rows import strength_workout_row
+
+    database = backend_db[0]
+    nights, ahead, _ = RECOVERY_NIGHTS["hrv_low_3_nights_with_intervals_in_2_days"]
+    today, _, user_id, plan_id = _poor_recovery_night(database, monkeypatch, nights, ahead)
+    tomorrow = (today + timedelta(days=1)).isoformat()
+    _a_legs_day_tomorrow(database, user_id, plan_id)
+    database.execute(*strength_workout_row(user_id, plan_id, day=(today - timedelta(days=1)).isoformat(),
+                                           focus="upper_core", title="Upper body & core strength",
+                                           steps_json='{"upper": true}', status="completed"))
+    from backend import nightly
+
+    sent = []
+
+    def recorded_push(database, creds, user_id, today, dry_run=False):
+        sent.extend(database.execute(
+            "SELECT session_type, title, steps_json FROM workouts WHERE type = 'strength' AND status = 'planned'"
+            " AND scheduled_date = ?", (tomorrow,)))
+        return []
+
+    monkeypatch.setattr(nightly, "push_strength_workouts", recorded_push)
+
+    nightly.run_nightly(database, dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"), user_id, today,
+                        client=_no_change_coach(), limits_exempt=True)
+
+    assert sent == [{"session_type": "upper_core", "title": "Upper body & core strength",
+                     "steps_json": '{"upper": true}'}]
+
+
 def test_a_morning_check_in_doesnt_stop_that_nights_poor_recovery_easing(backend_db, monkeypatch, capsys):
     # Check-ins never see recovery: a check-in this morning mustn't stop the night easing intervals in 2 days.
     database = backend_db[0]
