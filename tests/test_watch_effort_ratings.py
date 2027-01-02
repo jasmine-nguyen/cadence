@@ -5,6 +5,8 @@ it leaves alone, and that its lines hold counts only. Only the system boundaries
 in-memory COROS, behind a real `CorosSession`) and Turso (`backend_db`). Dates and activities are made up.
 """
 
+from datetime import datetime, timezone
+
 from backend.coros_client import CorosSession
 from backend.workout_feedback import EFFORT_RATINGS
 from tests.support.account_logins import SECRET_WITH_OLD_LOGINS, store_logins_from
@@ -124,3 +126,30 @@ def test_the_by_hand_check_prints_each_done_runs_raw_watch_number_and_never_a_ra
     assert f"{day} Run 20 min: feelType none" in out.splitlines()
     assert all(rating not in out for rating in EFFORT_RATINGS)
     assert _ratings(database, user_id) == {"rated": None, "unrated": None}  # read-only
+
+
+def test_a_rating_she_saves_in_the_app_while_the_watch_is_read_wins(
+    backend_db, monkeypatch
+):
+    # [A4] The save fills an empty rating only, checked at the write: her app rating landing mid-read is kept.
+    database, backend_name, _, _ = backend_db
+    from backend.watch_effort_ratings import save_watch_ratings
+    from backend.workout_feedback import save_feedback
+
+    coros = FakeCorosCalendar()
+    coros.install(monkeypatch)
+    coros.add_activity(0, activity_id="hers", hour=7)
+    coros.activity_details["hers"] = _detail(5)
+    user_id, _ = seed_user_with_plan(database, dict(workout_id="hers", day=melbourne_day(0), status="completed",
+                                                    coros_activity_id="hers"))
+    session = CorosSession(CREDS)
+    real_read = session.read_activity_feel_type
+
+    def read_while_she_rates(activity_id, sport_type):
+        save_feedback(database, user_id, "hers", "light", None, datetime(2026, 12, 20, 10, tzinfo=timezone.utc))
+        return real_read(activity_id, sport_type)
+
+    monkeypatch.setattr(session, "read_activity_feel_type", read_while_she_rates)
+    save_watch_ratings(database, session, user_id, melbourne_today())
+
+    assert _ratings(database, user_id) == {"hers": "light"}, backend_name
