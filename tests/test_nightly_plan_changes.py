@@ -423,3 +423,123 @@ def test_a_run_eased_and_held_the_same_night_keeps_its_reason_and_a_run_only_hel
     assert ease_explanation(rows[melbourne_day(2)]["ease_reasons"], melbourne_day(2)) == (
         f"Your recovery has been low, so hard and long runs are easy until {until}.")
     assert (rows[melbourne_day(4)]["why_today"], rows[melbourne_day(4)]["ease_reasons"]) == ("Shortened tonight.", None)
+
+
+# Wed 18 Nov 2026, 22:00 in Melbourne: each signal below keeps tomorrow to Sat 21 Nov (the next 3 days) easy.
+LEG_NIGHT, LEG_NOW = date(2026, 11, 18), datetime(2026, 11, 18, 22, tzinfo=MELBOURNE)
+LEG_DAY_SIGNALS = {
+    "recovery": dict(recovery=POOR_RECOVERY),
+    "cycle": dict(cycle=LUTEAL_CYCLE),
+    "pain": dict(hurts_at=(LEG_NOW - timedelta(hours=12)).astimezone(timezone.utc).isoformat()),
+    "skip": dict(skip_reason="injury"),
+}
+
+
+def _leg_days_in_an_easy_window(database, signal, upper_core):
+    """Her plan from Mon 16 Nov with a done run she rated, a done upper/core day (Tue 17, workout "upper newer") when
+    `upper_core`, and leg days: planned tomorrow ("swap"), sent to the GM2 on Fri 20 ("sent"), done on Sat 21 ("done",
+    status only) and planned on Sun 22, the day after the easy days ("outside"). Returns (user_id, the night's
+    apply_nightly_plan_changes keyword arguments for `signal`)."""
+    def day(offset):
+        return (LEG_NIGHT + timedelta(days=offset)).isoformat()
+
+    user_id, plan_id = seed_user_with_plan(
+        database, dict(timed_run("Easy run", "easy_run", 30), day=day(-9), workout_id="rated", status="completed"),
+        strength_days_per_week=2)
+    upper = [strength_workout_row(user_id, plan_id, day=day(-1), focus="upper_core", title="Upper body & core strength",
+                                  steps_json="upper newer", status="completed")] if upper_core else []
+    database.batch([
+        *upper,
+        strength_workout_row(user_id, plan_id, day=day(1), steps_json="legs planned", strength_id="swap",
+                             strength_progress_json='{"set": "by last time"}'),
+        strength_workout_row(user_id, plan_id, day=day(2), steps_json="legs planned", strength_id="sent"),
+        *strength_push_rows(user_id, "sent", day(2)),
+        strength_workout_row(user_id, plan_id, day=day(3), steps_json="legs planned", strength_id="done",
+                             status="completed"),
+        strength_workout_row(user_id, plan_id, day=day(4), steps_json="legs planned", strength_id="outside"),
+    ])
+    settings = LEG_DAY_SIGNALS[signal]
+    if "hurts_at" in settings:
+        database.batch([feedback_row(user_id, "rated", "easy", hurts_at=settings["hurts_at"])])
+    skipped = [{"id": "skipped", "plan_id": plan_id, "skip_reason": settings["skip_reason"]}] \
+        if "skip_reason" in settings else []
+    return user_id, dict(comparison=DayComparison([], []), skipped=skipped, recovery=settings.get("recovery"),
+                         cycle=settings.get("cycle"), now=LEG_NOW, missed_run=False)
+
+
+def _strength_days(database, user_id):
+    return {row["id"]: row for row in database.execute(
+        "SELECT id, status, session_type, title, steps_json, why_today, strength_progress_json FROM workouts"
+        " WHERE user_id = ? AND type = 'strength'", (user_id,))}
+
+
+def _assert_reason_never_said(lines, rows):
+    texts = [*lines, *(f"{row['title']} {row['why_today']}" for row in rows)]
+    assert not any(word in text.lower() for text in texts
+                   for word in ("hurt", "pain", "injur", "cycle", "period", "recover"))
+
+
+@pytest.mark.parametrize("signal", list(LEG_DAY_SIGNALS))
+def test_each_easing_signal_swaps_an_unsent_leg_day_in_its_days_to_the_plans_upper_body_workout(backend_db, signal):
+    database, backend_name, _, _ = backend_db
+    user_id, night = _leg_days_in_an_easy_window(database, signal, upper_core=True)
+    before = _strength_days(database, user_id)
+
+    outcome = apply_nightly_plan_changes(database, user_id, LEG_NIGHT, **night)
+
+    after = _strength_days(database, user_id)
+    swapped = after["swap"]
+    assert (swapped["status"], swapped["session_type"], swapped["title"], swapped["steps_json"]) == (
+        "planned", "upper_core", "Upper body & core strength", "upper newer"), (backend_name, signal)
+    assert swapped["why_today"] == "Changed to upper body & core tonight."
+    assert swapped["strength_progress_json"] is None
+    # Sent to the GM2, already done, or after the easy days: never changed.
+    assert {key: after[key] for key in ("sent", "done", "outside")} == {
+        key: before[key] for key in ("sent", "done", "outside")}
+    assert "run_nightly: 1 leg day(s) changed to upper body & core" in outcome.lines
+    _assert_reason_never_said(outcome.lines, after.values())
+    # A rerun the same night finds no leg day left to change.
+    rerun = apply_nightly_plan_changes(database, user_id, LEG_NIGHT, **night)
+    assert not any("leg day" in line for line in rerun.lines)
+    assert _strength_days(database, user_id) == after
+
+
+@pytest.mark.parametrize("dry_run, line", [
+    (False, "run_nightly: 1 leg day(s) taken off"),
+    (True, "run_nightly: would take 1 leg day(s) off"),
+], ids=["saved", "practice run"])
+def test_a_leg_day_in_poor_recoverys_days_is_taken_off_when_the_plan_has_no_upper_body_workout(backend_db, dry_run,
+                                                                                               line):
+    database, backend_name, _, _ = backend_db
+    user_id, night = _leg_days_in_an_easy_window(database, "recovery", upper_core=False)
+    before = _strength_days(database, user_id)
+
+    outcome = apply_nightly_plan_changes(database, user_id, LEG_NIGHT, dry_run=dry_run, **night)
+
+    after = _strength_days(database, user_id)
+    expected = dict(before, swap=dict(before["swap"], status="replaced")) if not dry_run else before
+    assert after == expected, backend_name
+    assert line in outcome.lines
+
+
+def test_a_leg_day_the_missed_run_rule_slides_into_poor_recoverys_days_becomes_upper_body(backend_db):
+    # Tue 24 Nov: she skipped today's leg day as too busy, so it moves to Wed 25 (a rest day), inside poor recovery's
+    # easy days: the moved copy (a new row) becomes upper body and core the same night.
+    database, backend_name, _, _ = backend_db
+    night, now = date(2026, 11, 24), datetime(2026, 11, 24, 22, tzinfo=MELBOURNE)
+    user_id, plan_id = seed_user_with_plan(database, dict(EASY_30, day="2026-11-27"), strength_days_per_week=2)
+    database.batch([
+        strength_workout_row(user_id, plan_id, day="2026-11-23", focus="upper_core", title="Upper body & core strength",
+                             steps_json="upper newer", status="completed"),
+        strength_workout_row(user_id, plan_id, day=night.isoformat(), status="skipped", strength_id="gym",
+                             steps_json="legs planned", skip_reason="too-busy"),
+    ])
+
+    outcome = apply_nightly_plan_changes(database, user_id, night, DayComparison([], []), [], POOR_RECOVERY, None,
+                                         now)
+
+    [moved] = database.execute("SELECT id, session_type, steps_json FROM workouts WHERE type = 'strength'"
+                               " AND scheduled_date = '2026-11-25' AND status = 'planned'")
+    assert (moved["id"] != "gym", moved["session_type"], moved["steps_json"]) == (True, "upper_core", "upper newer"), (
+        backend_name, outcome.lines)
+    assert "run_nightly: 1 leg day(s) changed to upper body & core" in outcome.lines

@@ -157,7 +157,8 @@ sent GM2 workouts that no longer belong: for a date from 13 days ago to tomorrow
 (skipped, moved by the week shift, or replaced). Kept: a day still planned after its date, a date whose day was
 replaced by another (until a newer version goes), and any workout whose session she did (its day is done or has
 saved sets, or the machine has a session with its name; we don't yet know whether deleting a done workout also
-removes its session record). Older leftovers, and those from before this step, are removed by hand.
+removes its session record). When her sessions can't be read for certain, nothing is deleted that night. Older
+leftovers, and those from before this step, are removed by hand.
 
 Only a workout whose exact name is in that person's `strength_push_history` is deleted, one id per request
 (`DELETE app/customTrainingTemplate?ids=…`), then her workout list is read again (up to 3 times, 3 s apart) to
@@ -692,6 +693,11 @@ and the night still reports the earlier one.
   `run_nightly: eased N run(s) to easy runs` (`would ease` in a practice run). Today's missed or skipped run is then
   let go (a move never shares a night with an ease or hold, nor happens while something hurts). The Sunday coach still
   sees the eased week; after a skip, pain or a long break's ease it gets `eased_until` and its reply must keep those days easy.
+  Last, each planned leg day in those days (not a long break's), not yet sent to the GM2, becomes upper body & core
+  (a copy of the plan's upper workout, WHY TODAY `Changed to upper body & core tonight.`) or, with none to copy, is
+  taken off (`replaced`), as a resume does (`strength_days.leg_day_off_statement`); sent and done days stay, no
+  adjustment row. It prints `run_nightly: N leg day(s) changed to upper body & core` or `… taken off` (`would …` in
+  a practice run), never the reason.
 - **Why a run was eased (the app only):** each eased copy also saves the reasons that eased it in
   `workouts.ease_reasons` (migration 0041, in the same save): JSON `{from, shortened_only, reasons}`, `from` its old
   session type, each reason `{reason, until}` in the order `cycle` (plus `expected_on`, `on_period`), `recovery`,
@@ -1729,6 +1735,22 @@ which laps last 5 minutes; never distances, heart rates or paces), then saves a 
 (`--dry-run`: prints only). Other runs end with `not a benchmark: nothing saved`. COROS is only
 read, through the web login. Use it to check a real benchmark's lap layout, and to save a day again
 after the rule is fixed.
+
+## Watch effort ratings (`watch_effort_ratings.py`)
+
+```sh
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.watch_effort_ratings --check --date YYYY-MM-DD [--days N] --user-id <user id>
+```
+
+The nightly check (after the day's results, before the coach) and the hourly results check (for the runs it just
+marked done) save the watch's effort rating (`sportFeelInfo.feelType` in COROS's activity detail) in
+`workouts.effort_rating`, on done runs of the last 3 days (today included, so a late watch sync is caught). Numbers,
+lightest first: 1 `very_light`, 2 `light`, 3 `moderate`, 4 `hard`, 5 `max_effort`. 2 and 3 are confirmed on her runs;
+1, 4 and 5 follow from the order (manual check open). 0 is not rated (seen on an unrated walk), and 0, a missing or
+an unknown number saves nothing. It fills an empty rating only: her own is never overwritten, and the note and
+Something hurts are never touched. Walks get none. A failed read is counted and never fails the night; lines hold
+counts only. The command is by hand on the Mac only and reads COROS only: each done run's date, name, minutes and raw
+`feelType`, never a rating word (the one place the raw number is shown).
 
 ## Pause and resume (`plan_pause.py`)
 

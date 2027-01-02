@@ -5,6 +5,7 @@ faked: Speediance's own API (the opener), speediance-cli (a stand-in for subproc
 """
 
 import json
+import urllib.error
 import urllib.parse
 from datetime import date
 
@@ -232,9 +233,11 @@ def test_only_sends_that_no_longer_belong_and_she_did_not_do_are_removed(
     assert _removed(database, user_id) == sorted(recorded)
 
 
-# When Cadence can't tell what's on the machine (the session read fails, or her workout list has another shape),
-# nothing is deleted or recorded, and the workout is named for removal by hand.
-@pytest.mark.parametrize("trouble", ["session read fails", "list has another shape"])
+# When Cadence can't tell what's on the machine (the session read fails, comes back empty while Speediance drops out
+# for a moment, so a session she did may be hidden, or her workout list has another shape), nothing is deleted or recorded, and the
+# workout is named for removal by hand.
+@pytest.mark.parametrize("trouble", ["session read fails", "empty sessions, unconfirmed",
+                                     "list has another shape"])
 def test_nothing_is_deleted_when_the_machine_cannot_be_read(backend_db, monkeypatch, tmp_path, trouble):  # [A12]
     database = backend_db[0]
     user_id = _one_skipped_send(database, monkeypatch, tmp_path)
@@ -243,6 +246,10 @@ def test_nothing_is_deleted_when_the_machine_cannot_be_read(backend_db, monkeypa
     tool = _sessions_tool()
     if trouble == "session read fails":
         tool = FakeSpeedianceCli(returncode=1, stdout="")
+    elif trouble == "empty sessions, unconfirmed":
+        tool = FakeSpeedianceCli(stdout="[]")
+        blip = iter([urllib.error.URLError("no connection")])  # the first request only: a delete would work
+        machine.api.replies[LIST_PATH] = lambda request: next(blip, None) or machine._list(request)
     else:
         machine.api.replies[LIST_PATH] = {"code": 0, "data": {"total": 9}}
 

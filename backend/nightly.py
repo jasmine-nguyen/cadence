@@ -73,6 +73,7 @@ from backend.strength_achievements import save_new_achievements
 from backend.strength_progression import apply_strength_progression, try_strength_progression
 from backend.strength_pushes import StrengthPushError, mark_done_from_machine, push_strength_workouts
 from backend.strength_results import save_strength_results
+from backend.watch_effort_ratings import save_watch_ratings
 from backend.weekly_split import WeeklySplit, WeeklySplitError, read_weekly_split
 from backend.workout_comparison import DayComparison, compare_day_with_coros
 from backend.workout_results import save_day_results
@@ -162,6 +163,10 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
             print(f"extra {a['sport_name']} {_minutes(a['minutes'])} min")
         if not practice:
             save_day_results(database, user_id, comparison, today, _read_splits(coros, comparison))
+        # Before the coach and the ease card read ratings. Counts only; never fails the night.
+        for line in save_watch_ratings(database, coros, user_id, today, dry_run=practice,
+                                       activities=_done_activities(comparison)):
+            print(line)
         for line in mark_done_from_machine(database, creds, user_id, today, dry_run=practice):
             print(line)  # counts only; reads the GM2 only after a sent workout for today or yesterday
         # Before tomorrow's GM2 send, so the next session can use them. Counts only; never fails the night.
@@ -366,11 +371,16 @@ def _save_benchmarks(database: Database, coros: CorosSession, user_id: str, work
         print(f"benchmark: {status}")  # never the distance: health data
 
 
+def _done_activities(comparison: DayComparison) -> dict[str, dict]:
+    """Each done and unplanned run's activity, by activity id."""
+    runs = [o.activity for o in comparison.outcomes if o.activity] + list(comparison.unplanned_runs)
+    return {str(activity["activity_id"]): activity for activity in runs}
+
+
 def _read_splits(coros: CorosSession, comparison: DayComparison) -> dict[str, list[dict]]:
     """Per-km splits for each done and unplanned run: activity id → splits. A failed read is left out."""
-    runs = [o.activity for o in comparison.outcomes if o.activity] + list(comparison.unplanned_runs)
     splits = {}
-    for activity in runs:
+    for activity in _done_activities(comparison).values():
         run_splits = read_run_splits(coros, activity)
         if run_splits is not None:
             splits[str(activity["activity_id"])] = run_splits
@@ -430,6 +440,9 @@ def run_results_check(database: Database, secrets: dict, user_id: str, now: date
     found = comparison.only(lambda o: o.activity is not None and o.workout_id in open_ids)
     save_day_results(database, user_id, found, today, _read_splits(coros, found))
     _save_benchmarks(database, coros, user_id, planned, found)
+    for line in save_watch_ratings(database, coros, user_id, today, activities=_done_activities(found),
+                                   workout_ids={o.workout_id for o in found.outcomes}):
+        print(line)  # counts only
     print(f"results check: saved {len(found.outcomes) + len(found.added_walks)} done today")
 
 

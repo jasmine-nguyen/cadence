@@ -10,7 +10,8 @@ Deleting can't be undone, so:
 - only a workout whose exact name is in this person's `strength_push_history` (sent or failed, never one still
   sending) is deleted, never one matched by prefix or date;
 - a workout whose session she did is kept (its day is done or has saved sets, or the machine has a session with its
-  name), until we know whether deleting it also removes the session's record;
+  name), until we know whether deleting it also removes the session's record; when her sessions can't be read for
+  certain, nothing is deleted that night;
 - one id per request, then her workout list is read again to confirm it's gone before `removed_at` is set (also
   set, quietly, when her list has no workout with that name: already gone or never created), so a rerun does nothing;
 - anything that fails keeps the old "needs removing in the Speediance app" line for removal by hand, and never fails
@@ -79,7 +80,7 @@ def remove_stale_gym_workouts(database: Database, creds: dict, user_id: str, tod
         oldest = date.fromisoformat(candidates[0]["scheduled_date"])
         days = max((today - oldest).days + 2, 1)
         titles = {session.get("title") for session in read_machine_sessions(
-            creds, days, run=run, timeout=MACHINE_READ_TIMEOUT_S) if isinstance(session, dict)}
+            creds, days, run=run, timeout=MACHINE_READ_TIMEOUT_S, must_be_certain=True) if isinstance(session, dict)}
         left = [send for send in candidates if send["name"] not in titles]  # one done on the machine stays, quietly
         if not left:
             return []

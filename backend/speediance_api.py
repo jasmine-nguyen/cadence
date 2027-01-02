@@ -122,13 +122,14 @@ def sign_in_again(creds: dict[str, str], days: int = 1, run: Runner = subprocess
     return get_workouts(creds, days, run=run, timeout=timeout) or []
 
 
-def read_machine_sessions(creds: dict[str, str], days: int, run: Runner = subprocess.run, timeout: int = 120
-                          ) -> list[dict]:
+def read_machine_sessions(creds: dict[str, str], days: int, run: Runner = subprocess.run, timeout: int = 120,
+                          must_be_certain: bool = False) -> list[dict]:
     """Her GM2 sessions from the last `days` days (speediance-cli's `workouts`), signing in again once when an empty
     list came from an ended sign-in. Rows hold workout titles: never log them.
 
     Only an empty list is checked, by one read of her workout list (not a sign-in), and only a signed-out reply to it
-    signs in again. Any other failure of that check keeps the empty list."""
+    signs in again. Any other failure of that check keeps the empty list, or with `must_be_certain` (before a delete)
+    raises it: an empty list nobody could confirm may hide a session she did."""
     sessions = get_workouts(creds, days, run=run, timeout=timeout) or []
     if sessions:
         return sessions
@@ -137,5 +138,6 @@ def read_machine_sessions(creds: dict[str, str], days: int, run: Runner = subpro
     except SpeedianceSignedOutError:
         return sign_in_again(creds, days, run, timeout)
     except SpeedianceReadError:  # unreachable, unreadable or no cached session: can't tell, keep the tool's answer
-        pass
+        if must_be_certain:
+            raise
     return sessions

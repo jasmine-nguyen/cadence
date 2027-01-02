@@ -10,7 +10,9 @@ from datetime import date, timedelta
 
 import pytest
 
-from backend.plan_easing import break_window, ease_reasons, ease_rule, ease_windows, eased_run
+from backend.plan_easing import (
+    break_window, ease_reasons, ease_rule, ease_windows, eased_run, leg_day_swap_days, swaps_leg_day,
+)
 from tests.support.core_rows import JAS_HEART_RATE
 from tests.support.fake_coros_api import easy_run_steps, intervals_steps
 from tests.support.health_summaries import CALM_RECOVERY, LUTEAL_CYCLE, POOR_RECOVERY
@@ -192,3 +194,36 @@ def test_a_run_eased_on_her_period_saves_that_she_is_on_it_and_her_next_expected
 
     assert ease_reasons(_run("intervals", intervals_steps(), day="2026-12-04"), TODAY, windows) == [
         {"reason": "cycle", "until": "2026-12-06", "expected_on": "2026-12-30", "on_period": True}]
+
+
+LEG_DAY_SWAP_CASES = {
+    # (recovery, today's skip reasons, pain's last day (days ahead), a long break's window; the leg day (days
+    #  ahead); swapped)
+    "tomorrow_in_poor_recovery": (POOR_RECOVERY, [], None, False, 1, True),
+    "poor_recoverys_last_day": (POOR_RECOVERY, [], None, False, 3, True),
+    "the_day_after_poor_recoverys_last": (POOR_RECOVERY, [], None, False, 4, False),
+    "today_already_went_to_the_gm2": (POOR_RECOVERY, [], None, False, 0, False),
+    "pain_lasting_past_poor_recoverys_days": (POOR_RECOVERY, [], 5, False, 5, True),
+    "a_long_breaks_week_back_keeps_its_leg_days": (CALM_RECOVERY, [], None, True, 2, False),
+    "a_too_busy_skip_keeps_its_leg_days": (CALM_RECOVERY, ["too-busy"], None, False, 1, False),
+}
+
+
+# [A4] A leg day becomes upper body & core from tomorrow to a swapping reason's last day, never in a long break's
+# week back; the nightly read's days cover every day that swaps.
+@pytest.mark.parametrize("recovery, skips, pain_days, long_break, ahead, swapped", LEG_DAY_SWAP_CASES.values(),
+                         ids=LEG_DAY_SWAP_CASES)
+def test_a_leg_day_swaps_only_from_tomorrow_to_the_last_easy_day_of_a_reason_that_swaps_it(
+        recovery, skips, pain_days, long_break, ahead, swapped):
+    pain_until = None if pain_days is None else TODAY + timedelta(days=pain_days)
+    windows = ease_windows(TODAY, recovery, None, skips, pain_until)
+    if long_break:
+        windows["break"] = break_window(TODAY + timedelta(days=1), {"longest_run_min": 30, "longest_run_run_min": 30})
+    day = TODAY + timedelta(days=ahead)
+    reach = leg_day_swap_days(TODAY, windows)
+
+    assert swaps_leg_day(day, TODAY, windows) is swapped
+    if swapped:
+        assert reach is not None and reach[0] == TODAY + timedelta(days=1) <= day <= reach[1]
+    elif not any(name in windows for name in ("recovery", "cycle", "skip", "pain")):
+        assert reach is None

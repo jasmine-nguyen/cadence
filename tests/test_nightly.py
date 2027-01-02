@@ -410,6 +410,63 @@ def test_a_done_run_and_an_unplanned_run_are_saved_with_their_melbourne_start_ti
     assert started_at() == expected
 
 
+def test_tonights_done_and_unplanned_runs_get_their_watch_rating_and_a_failed_read_never_fails_the_night(
+    backend_db, monkeypatch, capsys
+):
+    # The watch's effort rating (feelType, lightest first) lands on tonight's runs before the coach is asked. A night
+    # whose detail read fails still saves the runs (no rating) and ends normally; the next night fills them in.
+    database, backend_name, _, _ = backend_db
+    user_id, today, coros, easy, extra_run = _a_planned_and_an_unplanned_run_today(database, monkeypatch)
+    from backend.nightly import run_nightly
+
+    coros.activity_detail_error = RuntimeError(f"detail broke for {CREDS['COROS_PASSWORD']}")
+    run_nightly(database, CREDS, user_id, today, client=_no_change_coach(), limits_exempt=True)
+    assert _saved_by_activity(database, user_id, "effort_rating") == {easy: None, extra_run: None}, backend_name
+    assert _saved_by_activity(database, user_id, "status") == {easy: "completed", extra_run: "completed"}
+
+    coros.activity_detail_error = None
+    coros.activity_details[easy] = {**RUN_LAP_DETAIL, "sportFeelInfo": {"feelType": 4}}
+    coros.activity_details[extra_run] = {**RUN_LAP_DETAIL, "sportFeelInfo": {"feelType": 2}}
+    run_nightly(database, CREDS, user_id, today, client=_no_change_coach(), limits_exempt=True)
+    assert _saved_by_activity(database, user_id, "effort_rating") == {easy: "hard", extra_run: "light"}
+
+    out, err = capsys.readouterr()
+    assert "watch ratings" in out
+    assert "hard" not in out + err and "detail broke" not in out + err
+
+
+def test_a_sunday_coach_hears_tonights_watch_rating_and_a_practice_night_only_counts_an_earlier_one(
+    backend_db, monkeypatch, capsys
+):
+    # [A1] The rating is saved before the coach is asked, so a run rated only on the watch (no feedback row) is in its
+    # recent_feedback. [A2] A practice night reads an earlier unrated run's rating but writes nothing.
+    database, backend_name, _, _ = backend_db
+    user_id, today, coros, easy, _ = _a_planned_and_an_unplanned_run_today(database, monkeypatch)
+    yesterday = (today - timedelta(days=1)).isoformat()
+    base = (today - datetime.now(MELBOURNE).date()).days
+    earlier = coros.add_activity(base - 1, minutes=25, distance_km=4.0, hour=7)
+    database.execute(*workout_row(user_id, None, day=yesterday, status="completed", workout_id="earlier",
+                                  coros_activity_id=str(earlier), title="Run"))
+    coros.activity_details[str(earlier)] = {**RUN_LAP_DETAIL, "sportFeelInfo": {"feelType": 5}}
+    coros.activity_details[easy] = {**RUN_LAP_DETAIL, "sportFeelInfo": {"feelType": 4}}
+    from backend.nightly import run_nightly
+
+    before = _all_rows(database)
+    run_nightly(database, CREDS, user_id, today, client=_no_change_coach(), practice=True, limits_exempt=True)
+    assert "watch ratings: would save 1, no rating 0, unknown 0, not read 0" in capsys.readouterr().out.splitlines()
+    assert _all_rows(database) == before, backend_name
+
+    _with_the_sunday_review(monkeypatch)
+    client = _no_change_coach()
+    run_nightly(database, dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"), user_id, today, client=client,
+                limits_exempt=True)
+    [request] = client.calls
+    feedback = json.loads(tagged_block(request["messages"][0]["content"], "nightly_data"))["recent_feedback"]
+    assert {(row["date"], row["effort_rating"]) for row in feedback} == {
+        (yesterday, "max_effort"), (today.isoformat(), "hard")}
+    assert database.execute("SELECT workout_id FROM feedback") == []  # the import writes no feedback row
+
+
 def test_done_and_unplanned_runs_get_their_per_km_splits_and_a_failed_lap_read_never_loses_them(
     backend_db, monkeypatch, capsys
 ):
@@ -2534,6 +2591,37 @@ def test_poor_recovery_eases_a_hard_session_or_long_run_in_the_next_3_days_in_pl
     assert _live_session_type(database, hard_day) == ("easy_run" if eased else ahead[1])
 
 
+# [A1] The whole night: the swap is saved before tomorrow's GM2 send, so the machine gets upper body & core.
+def test_poor_recovery_sends_tomorrows_leg_day_to_the_gm2_as_the_plans_upper_body_workout(backend_db, monkeypatch):
+    from tests.support.core_rows import strength_workout_row
+
+    database = backend_db[0]
+    nights, ahead, _ = RECOVERY_NIGHTS["hrv_low_3_nights_with_intervals_in_2_days"]
+    today, _, user_id, plan_id = _poor_recovery_night(database, monkeypatch, nights, ahead)
+    tomorrow = (today + timedelta(days=1)).isoformat()
+    _a_legs_day_tomorrow(database, user_id, plan_id)
+    database.execute(*strength_workout_row(user_id, plan_id, day=(today - timedelta(days=1)).isoformat(),
+                                           focus="upper_core", title="Upper body & core strength",
+                                           steps_json='{"upper": true}', status="completed"))
+    from backend import nightly
+
+    sent = []
+
+    def recorded_push(database, creds, user_id, today, dry_run=False):
+        sent.extend(database.execute(
+            "SELECT session_type, title, steps_json FROM workouts WHERE type = 'strength' AND status = 'planned'"
+            " AND scheduled_date = ?", (tomorrow,)))
+        return []
+
+    monkeypatch.setattr(nightly, "push_strength_workouts", recorded_push)
+
+    nightly.run_nightly(database, dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"), user_id, today,
+                        client=_no_change_coach(), limits_exempt=True)
+
+    assert sent == [{"session_type": "upper_core", "title": "Upper body & core strength",
+                     "steps_json": '{"upper": true}'}]
+
+
 def test_a_morning_check_in_doesnt_stop_that_nights_poor_recovery_easing(backend_db, monkeypatch, capsys):
     # Check-ins never see recovery: a check-in this morning mustn't stop the night easing intervals in 2 days.
     database = backend_db[0]
@@ -2996,11 +3084,19 @@ def test_the_results_check_only_marks_a_finished_run_done_and_leaves_the_rest_of
 
     linked = coros.add_activity(0, sport_type=101, minutes=30, distance_km=4.0, hour=7)
     coros.entries[0]["activity_id"] = linked
+    coros.activity_details[str(linked)] = {**RUN_LAP_DETAIL, "sportFeelInfo": {"feelType": 3}}  # rated on the watch
     coros.add_activity(0, minutes=20, distance_km=3.0, hour=8)  # outside her plan: waits for 22:00
+    # [A3] An earlier done run still unrated waits for 22:00 too: the hourly check rates only the runs it just marked.
+    earlier = coros.add_activity(-1, minutes=25, distance_km=4.0, hour=7)
+    coros.activity_details[str(earlier)] = {**RUN_LAP_DETAIL, "sportFeelInfo": {"feelType": 4}}
+    database.execute(*workout_row(user_id, None, day=melbourne_day(-1), status="completed", workout_id="earlier",
+                                  coros_activity_id=str(earlier), title="Run"))
     check(18)
-    assert day_statuses(database) == {"today": "completed", "later": "planned"}
-    [row] = database.execute("SELECT coros_activity_id, actual_duration_seconds FROM workouts WHERE id = 'today'")
-    assert row == {"coros_activity_id": str(linked), "actual_duration_seconds": 1800}
+    assert database.execute("SELECT effort_rating FROM workouts WHERE id = 'earlier'") == [{"effort_rating": None}]
+    assert day_statuses(database) == {"today": "completed", "later": "planned", "earlier": "completed"}
+    [row] = database.execute("SELECT coros_activity_id, actual_duration_seconds, effort_rating FROM workouts"
+                             " WHERE id = 'today'")
+    assert row == {"coros_activity_id": str(linked), "actual_duration_seconds": 1800, "effort_rating": "moderate"}
     assert database.execute("SELECT id FROM adjustments") == []
     assert [entry["name"] for entry in coros.entries] == names
     assert "results check: saved 1 done today" in capsys.readouterr().out
@@ -3012,7 +3108,9 @@ def test_the_results_check_only_marks_a_finished_run_done_and_leaves_the_rest_of
 
     result = nightly.run_nightly(database, SECRET_WITH_OLD_LOGINS, user_id, melbourne_today(), limits_exempt=True)
     assert [o.status for o in result.comparison.outcomes] == ["full"]  # the night agrees, and saves the other run once
-    assert list(day_statuses(database).values()).count("completed") == 2
+    assert list(day_statuses(database).values()).count("completed") == 3  # today's, the unplanned one, earlier
+    # The night looks back: the earlier run gets its watch rating now.
+    assert database.execute("SELECT effort_rating FROM workouts WHERE id = 'earlier'") == [{"effort_rating": "hard"}]
 
 
 def test_the_results_check_fixes_last_nights_late_run_by_morning_and_drops_its_moved_copy(results_check):

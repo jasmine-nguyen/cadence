@@ -629,3 +629,10 @@ After the first real night that prints `strength: removed <name> from the Gym Mo
 
 1. [ ] **Gone, and nothing else.** In the Speediance app and on the machine, that workout is gone, and every other workout (tomorrow's, done ones, her own) is still there.
 2. [ ] **Still untested: a done workout's session record.** Cadence keeps any workout whose session she did, because we don't know whether deleting it also deletes the session from her history. Until someone tests that on a spare workout, leave this rule as it is.
+
+## Watch effort ratings 1, 4 and 5 (CAD-164)
+
+Numbers 2 (Light) and 3 (Moderate) are confirmed; 1, 4 and 5 follow from the order.
+
+1. [ ] **Very Light, Hard and Max Effort.** After a run rated Very Light, Hard or Max Effort on the watch (and synced), run `PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.watch_effort_ratings --check --date <that day> --user-id <her user id>` and confirm the raw number is 1, 4 or 5 respectively. If it doesn't match, fix the line in `WATCH_FEEL_RATINGS`.
+2. [ ] **In the app.** After the next night, that run's Activity page shows the same rating, and Today doesn't ask "How did it feel?".

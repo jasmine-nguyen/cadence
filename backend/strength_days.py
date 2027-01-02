@@ -14,7 +14,8 @@ from backend.plan_validation import (
     EASED_SETS_PER_EXERCISE, EASED_SETS_TOTAL, LEG_DAY_NEIGHBOUR_RUN_TYPES, strength_focus, strength_rule_item,
 )
 from backend.planned_workouts import (
-    COPY_COLUMNS, DONE_STATUS, PLANNED_STATUS, SKIPPED_STATUS, can_skip, fail_batch_if_exists, plan_week, reply_status,
+    COPY_COLUMNS, DONE_STATUS, PLANNED_STATUS, SKIPPED_STATUS, can_skip, fail_batch_if_exists, plan_week,
+    replace_workout_update, reply_status,
 )
 
 # Strength days are `workouts` rows of type 'strength': `session_type` is the focus (legs or upper_core),
@@ -28,6 +29,7 @@ def strength_sql(alias: str = "") -> str:
 
 STRENGTH_SQL = strength_sql()
 STRENGTH_TITLES = {"legs": "Leg strength", "upper_core": "Upper body & core strength"}  # days placed in plain code
+LEG_DAY_SWAPPED_WHY_TODAY = "Changed to upper body & core tonight."  # neutral: never the reason (health data)
 
 _STRENGTH_SQL = (
     f"SELECT id, scheduled_date, status, skip_reason, {', '.join(COPY_COLUMNS)} FROM workouts"
@@ -128,6 +130,23 @@ def change_focus_statement(strength_id: str, focus: str, why_today: str | None =
     return (f"UPDATE workouts SET session_type = ?, title = ?, why_today = COALESCE(?, why_today),"
             f" {copy_plan_workout_set_sql(copy_sql)} WHERE id = ? AND status = 'planned' AND {unsent_sql('workouts')}",
             (focus, STRENGTH_TITLES[focus], why_today, strength_id))
+
+
+def upper_core_copy_sql(plan_sql: str) -> str:
+    """Whether the plan has an upper-body-and-core workout to copy (`newest_focus_workout_sql`), as a condition."""
+    return f"{newest_focus_workout_sql(plan_sql, UPPER_CORE_SQL)} IS NOT NULL"
+
+
+def leg_day_off_statement(strength_id: str, has_upper_copy: bool, why_today: str | None = None) -> tuple[str, tuple]:
+    """An UPDATE taking a planned, unsent leg day off its legs: upper body and core with a copy of the plan's workout
+    (`change_focus_statement`), or, with none to copy (`upper_core_copy_sql`), off (`replaced`), so no day goes out
+    without exercises and no coach call is paid. A rerun matches nothing (no longer a planned leg day)."""
+    if has_upper_copy:
+        sql, args = change_focus_statement(strength_id, "upper_core", why_today)
+    else:
+        sql, args = replace_workout_update(strength_id)
+        sql += f" AND {unsent_sql('workouts')}"
+    return f"{sql} AND session_type = {LEGS_SQL}", args
 
 
 def strength_day_insert(user_id: str, plan_id: str, day: str, focus: str, title: str, why_today: str,
