@@ -263,6 +263,34 @@ def test_the_backfill_fills_calories_heart_rates_and_scores_once_on_a_session_sa
         assert secret not in first + second  # counts only: never a heart rate, score or calories
 
 
+# [A1] A fill-in whose re-read fails or reads nothing marks nothing, so a later backfill still fills the day in, and
+# the fill-in never rewrites the sets, reps and weights saved the first time.
+def test_a_failed_or_empty_fill_in_leaves_the_day_to_fill_later_and_never_rewrites_its_sets(
+    backend_db, monkeypatch, tmp_path
+):
+    database = backend_db[0]
+    user_id = _a_sent_leg_day(database, monkeypatch, tmp_path)
+    _save(monkeypatch, database, user_id, TODAY, run=_machine(),
+          api=_api({"code": 0, "data": _without_extras(SESSION_DETAIL)}))
+    database.execute("UPDATE workouts SET strength_calories = NULL, strength_extras_saved_at = NULL WHERE id = 'day'")
+    saved_sets = read_strength_results(database, "day")
+
+    refused = _api(urllib.error.HTTPError("https://x", 500, "her details", None, None))
+    for api, failed in ((refused, ["strength: results read failed for 1 (SpeedianceReadError)"]),
+                        (_api({"code": 0, "data": []}), [])):
+        assert _save(monkeypatch, database, user_id, TODAY, run=_machine(), api=api, fill_extras=True).lines == [
+            "strength: results saved for 0 session(s)", "strength: details filled for 0 session(s)", *failed]
+        assert read_strength_results(database, "day") == saved_sets
+
+    # The machine now reads other weights and reps: only the calories, heart rates and scores are filled in.
+    reread = copy.deepcopy(SESSION_DETAIL)
+    reread[1]["finishedReps"][0].update(finishedCount=6, trainingInfoDetail={"weights": [20] * 6})
+    assert _save(monkeypatch, database, user_id, TODAY, run=_machine(), api=_api({"code": 0, "data": reread}),
+                 fill_extras=True).lines == [
+        "strength: results saved for 0 session(s)", "strength: details filled for 1 session(s)"]
+    assert read_strength_results(database, "day") == WHAT_SHE_LIFTED
+
+
 def test_zero_calories_heart_rates_and_scores_are_saved_as_not_recorded(backend_db, monkeypatch, tmp_path):
     database = backend_db[0]
     user_id = _a_sent_leg_day(database, monkeypatch, tmp_path)
