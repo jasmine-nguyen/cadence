@@ -44,6 +44,15 @@ test('resumedMessage for a plan not started yet names its first day', () => {
   expect(resumedMessage('2026-12-03', '2026-12-01', '2026-12-07')).toBe('Your plan starts on Mon 7 Dec.');
 });
 
+// A resume that changed leg days its moved runs now sit next to names each one, by what happened to it.
+test('resumedMessage names the leg days a moved run changed', () => {
+  const legDays = { madeUpperCore: ['2026-12-03'], removed: ['2026-12-05', '2026-12-10'], alreadySent: [] };
+  expect(resumedMessage('2026-12-01', '2026-11-30', '2026-09-28', legDays)).toBe(
+    'Your runs start again on Tue 1 Dec. Your leg day on Thu 3 Dec is now upper body and core, as a moved run is ' +
+      'next to it. Your leg days on Sat 5 Dec and Thu 10 Dec were taken off, as a moved run is next to them.',
+  );
+});
+
 let result: { current: ReturnType<typeof usePlanPause> };
 async function renderPause() {
   const onChanged = jest.fn();

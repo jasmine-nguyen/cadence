@@ -54,7 +54,7 @@ from backend.plan_cleanup import retire_or_remove_statements
 from backend.plan_pause import BUILD_ALLOWANCE, earliest_change_day
 from backend.plan_validation import (
     DEFAULT_PROGRESSION, PROGRESSIONS, RULE_REACH_DAYS, RUN_CAP_MIN_RANGE, goal_first_day, strength_focus,
-    valid_run_cap,
+    strength_rule_item, valid_run_cap,
 )
 from backend.planned_workouts import (
     RUNS_TABLE, fail_batch_unless_exists, finish_past_plan, plan_week_upsert, planner_workout_insert,
@@ -63,8 +63,8 @@ from backend.planned_workouts import (
 from backend.secrets import fill_from_env, get_secrets
 from backend.strength_progression import try_strength_progression
 from backend.strength_days import (
-    STRENGTH_SQL, copy_workouts_statement, needs_workout_where, plan_goal_sql, store_workout_statement,
-    strength_day_insert, strength_sql,
+    STRENGTH_SQL, copy_workouts_statement, needs_workout_where, plan_goal_sql,
+    store_workout_statement, strength_day_insert, strength_sql,
 )
 from backend.weekly_split import (
     DEFAULT_STRENGTH_GOAL, DEFAULT_STRENGTH_SESSION_MINUTES, STRENGTH_GOALS, STRENGTH_SESSION_MINUTES,
@@ -319,10 +319,10 @@ def read_held_before_start(database: Database, user_id: str, first_day: str, tod
         " AND (status = 'completed' OR (status = 'planned' AND plan_id IS NULL))"
         " ORDER BY scheduled_date",
         (user_id, (start - timedelta(days=RULE_REACH_DAYS)).isoformat(), (start - timedelta(days=1)).isoformat()))
-    strength = database.execute(
-        f"SELECT scheduled_date AS date, 'strength' AS session_type, title FROM workouts WHERE {STRENGTH_SQL}"
+    strength = [strength_rule_item(row["date"], row["title"], row["steps_json"]) for row in database.execute(
+        f"SELECT scheduled_date AS date, title, steps_json FROM workouts WHERE {STRENGTH_SQL}"
         " AND user_id = ? AND scheduled_date = ? AND status = 'completed'",
-        (user_id, (start - timedelta(days=1)).isoformat()))
+        (user_id, (start - timedelta(days=1)).isoformat()))]
     if start - timedelta(days=RULE_REACH_DAYS) <= today < start:
         try:
             # Run sport types only, and not the activity linked to a walk she added (it goes as a run workout).

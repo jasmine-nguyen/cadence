@@ -42,7 +42,7 @@ When you shift, `restart_workouts` fills the restart weeks (dates from `restart_
 - Never on a date in `skipped_dates_in_restart`, never three run days in a row (counting the runs either side), one workout a date.
 - `week` is the plan week the date falls in, counted from `plan_start_date`.
 
-Strength days don't move with a shift. Pick a shift only when no run in `runs_from_restart`, moved by it, lands on a date in `strength_days` or the day before or after a leg day (a title without "upper" or "core"). If neither 7 nor 14 fits, pick 0.
+Strength days don't move with a shift. Pick a shift only when no run in `runs_from_restart`, moved by it, lands on a date in `strength_days` or the day before or after a leg day (a title without "upper" or "core"). If neither 7 nor 14 fits, pick 0. A restart run (an easy run) may sit the day before or after a leg day only when the leg day is `light`, and at most one leg day a plan week may have a run beside it; never a hard or long run.
 
 ## Output
 

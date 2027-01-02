@@ -19,6 +19,7 @@ from backend.iso_dates import parse_iso_date
 from backend.plan_overview import last_plan_day
 from backend.plan_pause import earliest_change_day
 from backend.planned_workouts import RUNS_AND_WALKS_SQL, planned_minutes, read_current_plan
+from backend.week_rules import read_week_rules
 from backend.workout_steps import coros_steps, easy_distance_steps, heart_rate_bands, read_heart_rate
 
 ADHOC_TITLE = "Added run"  # not "Easy run": a plan run's watch name could match it on the same day
@@ -93,11 +94,20 @@ def _steps(kind: str, unit: str, amount: float, bands: dict | None) -> list[dict
     return easy_distance_steps(amount, bands, kind)
 
 
+def _next_to_a_leg_day(database: Database, user_id: str, plan: dict, day: date) -> bool:
+    """Whether an added easy run on `day` would break the plan's leg-day rule: beside a full-size leg day, or a second
+    leg day with a run beside it that week (`week_rules.WeekRules.leg_day_broken_by_adding`)."""
+    rules = read_week_rules(database, user_id, plan["id"], date.fromisoformat(plan["start_date"]), day, None,
+                            date.fromisoformat(plan["first_day"]))
+    return rules.leg_day_broken_by_adding({"session_type": ADHOC_SESSION_TYPE, "title": ADHOC_TITLE}, day)
+
+
 def add_ad_hoc_run(database: Database, user_id: str, body: object, today: date, now_utc: datetime) -> tuple[int, dict]:
     """Save `{"id": uuid, "date": ISO, "minutes": n}` or `{..., "distanceKm": n}`, with an optional `"type"` (`run`,
     the default, or `walk`), as a planned easy run or walk: (status code, reply). A distance one is measured on
     `planned_distance_km`, with no minutes. With a plan, the day is within its weeks: from its start day to its last
-    day (`last_plan_day`). One live added session a day, a run or a walk.
+    day (`last_plan_day`). One live added session a day, a run or a walk. An added run never breaks the plan's leg-day
+    rule (`_next_to_a_leg_day`; a walk isn't running).
 
     The app makes the id, so a retry with the same id is a safe repeat with the same reply; the same id with another
     day, length or kind (a changed retry after a lost reply) is 409, since the first one is already saved.
@@ -123,6 +133,8 @@ def add_ad_hoc_run(database: Database, user_id: str, body: object, today: date, 
     if not rows:  # not a retry: a retry is answered from what's saved, never checked again
         # shortcut: check-then-insert, so two adds for one day at the same moment could both land; one user, one phone.
         if same_day:
+            return 409, _CANT_ADD
+        if kind == "run" and plan and _next_to_a_leg_day(database, user_id, plan, day):
             return 409, _CANT_ADD
         # A walk gets no target: a heart-rate band would nag her on the watch.
         bands = heart_rate_bands(read_heart_rate(database, user_id)) if kind == "run" else None
