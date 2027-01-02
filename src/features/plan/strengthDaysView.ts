@@ -32,9 +32,29 @@ export function strengthRefusalMessage(refusal: Refusal): string {
   return refusalMessage(refusal, REFUSALS, "Strength days can't be added right now.");
 }
 
+const RETRY_EXERCISES = 'Tap Add a weekly leg day in Strength goal to try again.';
+
 /** Plan's note after she changes her strength goal, from the reply. */
 export function strengthGoalNote(reply: StrengthGoalReply): string {
-  if (!reply.changed) return 'No change.';
+  const legs = reply.legDays ? legDaysNote(reply.legDays) : '';
+  if (!reply.changed) {
+    if (!legs) return 'No change.';
+    if (reply.exercisesNotStarted) return `${legs} Exercises couldn't be written just now. ${RETRY_EXERCISES}`;
+    return reply.exercisesPending ? `${legs} Exercises arrive in a few minutes.` : legs;
+  }
+  const parts = [goalChangeNote(reply), legs];
+  // Unlike a rewritten day, a new leg day has no old exercises to keep.
+  if (reply.exercisesNotStarted && reply.legDays?.added) parts.push(`New leg days may be empty. ${RETRY_EXERCISES}`);
+  return parts.filter(Boolean).join(' ');
+}
+
+function legDaysNote({ added, weeks }: NonNullable<StrengthGoalReply['legDays']>): string {
+  if (weeks === 0) return 'No upcoming week needs a leg day added.';
+  if (added === 0) return "Your runs don't leave room for a leg day in the coming weeks.";
+  return `${added} of ${weeks} ${weeks === 1 ? 'week' : 'weeks'} got a light leg day.`;
+}
+
+function goalChangeNote(reply: StrengthGoalReply): string {
   const goal = `Strength goal: ${strengthGoalTitle(reply.strengthGoal)}.`;
   const from = weekdayDayMonth(reply.firstDay);
   if (reply.exercisesNotStarted) {

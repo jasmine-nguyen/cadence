@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from backend import plan_generation_runs, strength_schedule
+from backend import coach_limits, plan_generation_runs, strength_schedule
 from backend.plan_validation import strength_focus
 from backend.planned_workouts import read_active_plan
 from backend.exercise_catalog import refresh_exercise_catalog
@@ -780,3 +780,129 @@ def test_a_strength_goal_change_at_her_limit_or_after_a_pause_meanwhile_saves_no
         strength_schedule.change_strength_goal(racing, user_id, "tone", MONDAY_10AM, limits_exempt=True)
     assert refused.value.code == "no_active_plan"
     assert (_strength(database, plan_id), _plan_strength_settings(database, plan_id)) == before
+
+
+def _seed_tone_weeks(database, **plan_overrides):
+    """Three plan weeks from 30 Nov, weeks 2 and 3 with runs Tue (easy), Thu (easy, then intervals), Sat (easy)
+    and Sun (long); upper/core days Mon 7 (today), Wed 9, Fri 11, Wed 16 and Fri 18, written for `running`."""
+    runs = [{"day": day, "session_type": kind} for day, kind in {
+        "2026-12-08": "easy_run", "2026-12-10": "easy_run", "2026-12-12": "easy_run", "2026-12-13": "long_easy_run",
+        "2026-12-15": "easy_run", "2026-12-17": "intervals", "2026-12-19": "easy_run", "2026-12-20": "long_easy_run",
+    }.items()]
+    user_id, plan_id = _seed_gym_owner(database, *runs, start_date="2026-11-30", weeks_total=3, **plan_overrides)
+    database.batch([strength_workout_row(user_id, plan_id, day=day, focus="upper_core", title=UPPER,
+                                         steps_json=f"upper {day}", strength_goal="running")
+                    for day in ("2026-12-07", "2026-12-09", "2026-12-11", "2026-12-16", "2026-12-18")])
+    return user_id, plan_id
+
+
+def _tone_with_leg_days(database, user_id):
+    return strength_schedule.change_strength_goal(database, user_id, "tone", MONDAY_10AM, limits_exempt=False,
+                                                  add_leg_days=True)
+
+
+def test_switching_to_tone_turns_one_unsent_upper_core_day_a_week_into_a_light_leg_day_where_it_fits(backend_db):
+    # Week 2: Wed 9 and Fri 11 both sit between easy runs, so the earliest. Week 3: both are beside the intervals.
+    database = backend_db[0]
+    user_id, plan_id = _seed_tone_weeks(database)
+    before = _strength(database, plan_id)
+
+    change = _tone_with_leg_days(database, user_id)
+
+    assert (change["changed"], change["legDays"], change["fillNeeded"]) == (True, {"added": 1, "weeks": 2}, True)
+    assert usage_kinds(database, user_id) == [("strength_fill", change["claimId"])]  # one place for both foci
+    # Its upper-body exercises are gone, so they're never sent as Legs; every other day is as it was.
+    assert _strength(database, plan_id) == [
+        {**row, "session_type": "legs", "title": "Leg strength", "steps_json": None, "strength_goal": "tone"}
+        if row["scheduled_date"] == "2026-12-09" else row for row in before]
+    assert _plan_strength_settings(database, plan_id)["strength_goal"] == "tone"
+
+
+def test_leg_days_on_a_plan_already_on_tone_copy_its_light_leg_workout_and_a_second_tap_adds_none(backend_db):
+    # Wed 9 was already sent to the GM2, so Fri 11 is the one; a done leg day's light workout is copied, no coach.
+    database = backend_db[0]
+    user_id, plan_id = _seed_tone_weeks(database, strength_goal="tone")
+    [wednesday] = [row["id"] for row in _strength(database, plan_id) if row["scheduled_date"] == "2026-12-09"]
+    database.batch([
+        ("UPDATE workouts SET strength_goal = 'tone' WHERE type = 'strength'", ()),
+        strength_workout_row(user_id, plan_id, day="2026-12-02", steps_json=LIGHT_LEGS, strength_goal="tone",
+                             status="completed"),
+        *strength_push_rows(user_id, wednesday, "2026-12-09"),
+    ])
+
+    change = _tone_with_leg_days(database, user_id)
+
+    assert (change["changed"], change["legDays"], change["fillNeeded"]) == (False, {"added": 1, "weeks": 2}, False)
+    after = _strength(database, plan_id)
+    assert [(row["scheduled_date"], row["steps_json"]) for row in after if row["session_type"] == "legs"] == [
+        ("2026-12-02", LIGHT_LEGS), ("2026-12-11", LIGHT_LEGS)]
+    assert usage_kinds(database, user_id) == []
+
+    again = _tone_with_leg_days(database, user_id)
+    assert (again["legDays"], _strength(database, plan_id)) == ({"added": 0, "weeks": 1}, after)
+
+
+def test_asking_for_leg_days_again_retries_the_exercises_of_one_left_empty(backend_db):
+    database = backend_db[0]
+    user_id, plan_id = _seed_tone_weeks(database)
+    coach_limits.release_claim(database, _tone_with_leg_days(database, user_id)["claimId"])  # its job never started
+    before = _strength(database, plan_id)
+
+    again = _tone_with_leg_days(database, user_id)
+
+    assert (again["changed"], again["legDays"], again["fillNeeded"]) == (False, {"added": 0, "weeks": 1}, True)
+    assert usage_kinds(database, user_id) == [("strength_fill", again["claimId"])]
+    assert _strength(database, plan_id) == before
+
+
+def test_a_leg_day_prefers_a_free_next_day_and_skips_weeks_that_have_or_turned_one_down():
+    def switched(runs, *rows):
+        switches, weeks = strength_schedule.plan_leg_day_switches(
+            date(2026, 12, 7), date(2026, 12, 8), date(2026, 12, 13),
+            {date(2026, 12, day): "easy_run" for day in runs}, [{**row, "sent": 0} for row in rows])
+        return [row["scheduled_date"] for row in switches], weeks
+
+    wednesday, friday = _row(9, "upper_core"), _row(11, "upper_core")
+    assert switched({8, 10}, wednesday, friday) == (["2026-12-11"], 1)
+    assert switched({8, 10}, wednesday, _row(11, "legs", "skipped")) == ([], 0)
+    assert switched({8, 10}, wednesday, _row(7, "legs", "completed")) == ([], 0)
+    assert switched({13}, _row(7, "upper_core"), _row(9, "upper_core", "completed")) == ([], 0)
+    assert switched({10}, _row(6, "legs"), _row(8, "upper_core")) == (["2026-12-08"], 1)
+
+
+@pytest.mark.parametrize("meanwhile", [
+    "UPDATE workouts SET session_type = 'intervals' WHERE scheduled_date = '2026-12-10'",
+    "UPDATE workouts SET scheduled_date = '2026-12-09' WHERE scheduled_date = '2026-12-12'",
+    "UPDATE workouts SET status = 'skipped' WHERE scheduled_date = '2026-12-09'",
+    "UPDATE workouts SET session_type = 'legs' WHERE scheduled_date = '2026-12-11'",
+    "INSERT INTO strength_push_history (id, user_id, scheduled_date, name, plan_hash, version, status, created_at)"
+    " SELECT id, user_id, scheduled_date, 'Upper-Core', 'hash', 1, 'sent', '' FROM workouts"
+    " WHERE scheduled_date = '2026-12-09'",
+], ids=["a_hard_run_beside_it", "a_run_on_its_day", "she_skipped_it", "another_leg_day_that_week", "sent_to_the_gm2"])
+def test_a_plan_changed_while_leg_days_save_saves_nothing_goal_included(backend_db, meanwhile):
+    database = backend_db[0]
+    user_id, plan_id = _seed_tone_weeks(database)
+    with pytest.raises(StrengthDaysError) as refused:
+        _tone_with_leg_days(RacingDatabase(database, (meanwhile, ())), user_id)
+    assert refused.value.code == "plan_changed"
+    assert _plan_strength_settings(database, plan_id)["strength_goal"] == "running"
+    assert "Leg strength" not in {row["title"] for row in _strength(database, plan_id)}
+    assert usage_kinds(database, user_id) == []
+
+
+def test_leg_days_avoid_a_hard_run_done_today_on_the_plan_this_one_replaced(backend_db):
+    # Today's intervals belong to the old plan: Tue 8 can't be the leg day, Sat 12 (no run beside it) can.
+    database = backend_db[0]
+    user_id, plan_id = _seed_gym_owner(database, {"day": "2026-12-10", "session_type": "easy_run"},
+                                       start_date="2026-12-07", weeks_total=1, strength_goal="tone")
+    old_plan_id = new_id()
+    database.batch([
+        plan_row(old_plan_id, user_id, status="replaced"),
+        workout_row(user_id, old_plan_id, day="2026-12-07", session_type="intervals", status="completed"),
+        *(strength_workout_row(user_id, plan_id, day=day, focus="upper_core", title=UPPER, steps_json="upper",
+                               strength_goal="tone") for day in ("2026-12-08", "2026-12-12")),
+    ])
+
+    assert _tone_with_leg_days(database, user_id)["legDays"] == {"added": 1, "weeks": 1}
+    assert [row["scheduled_date"] for row in _strength(database, plan_id) if row["session_type"] == "legs"] == [
+        "2026-12-12"]

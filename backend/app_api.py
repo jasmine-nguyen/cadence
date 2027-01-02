@@ -455,16 +455,23 @@ def _start_strength_fill_or_release(database: Database, request: Request, plan_i
 
 
 def post_plan_strength_goal(database: Database, request: Request) -> Response:
-    """Set her active plan's strength goal only (`{"strengthGoal": "running"|"tone"}`): her strength days and session
-    length never change. Replies {strengthGoal, changed, firstDay, exercisesPending, exercisesNotStarted}: upcoming
+    """Set her active plan's strength goal (`{"strengthGoal": "running"|"tone", "addLegDays"?: bool}`): her strength
+    days' dates and session length never change. `addLegDays` (`tone` only; older apps leave it out) also turns one
+    upper/core day a week into a light leg day where her runs leave room. Replies {strengthGoal, changed, firstDay,
+    legDays ({added, weeks}, or null when not asked), exercisesPending, exercisesNotStarted}: upcoming
     unsent days copy a workout the plan has for the goal, else the plan-build Lambda rewrites them
-    (`exercisesPending`; until then a day keeps its old workout); `exercisesNotStarted` when that job couldn't start
-    (they keep their workouts; `--strength-only` writes them). Refused with 409 and a `code` (nothing saved); errors
+    (`exercisesPending`; until then a day keeps its old workout, but a new leg day has no exercises);
+    `exercisesNotStarted` when that job couldn't start (the same call with `addLegDays`, or `--strength-only`, tries
+    again). Refused with 409 and a `code` (nothing saved); errors
     never echo the input."""
-    goal = request.body.get("strengthGoal") if isinstance(request.body, dict) else None
+    body = request.body if isinstance(request.body, dict) else {}
+    add_leg_days = body.get("addLegDays", False)
+    if not isinstance(add_leg_days, bool):
+        return Response(400, {"error": "bad strength goal"})
     try:
-        change = strength_schedule.change_strength_goal(database, request.user_id, goal, datetime.now(timezone.utc),
-                                                        limits_exempt=request.limits_exempt)
+        change = strength_schedule.change_strength_goal(
+            database, request.user_id, body.get("strengthGoal"), datetime.now(timezone.utc),
+            limits_exempt=request.limits_exempt, add_leg_days=add_leg_days)
     except strength_schedule.StrengthDaysError as error:
         if error.code == "bad_goal":
             return Response(400, {"error": "bad strength goal"})
@@ -472,7 +479,7 @@ def post_plan_strength_goal(database: Database, request: Request) -> Response:
     needed = change["fillNeeded"]
     pending = needed and _start_strength_fill_or_release(database, request, change["planId"], change["claimId"])
     return Response(200, {"strengthGoal": change["strengthGoal"], "changed": change["changed"],
-                          "firstDay": change["firstDay"], "exercisesPending": pending,
+                          "firstDay": change["firstDay"], "legDays": change["legDays"], "exercisesPending": pending,
                           "exercisesNotStarted": needed and not pending})
 
 
