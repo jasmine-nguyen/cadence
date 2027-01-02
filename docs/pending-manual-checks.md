@@ -275,6 +275,15 @@ On the Mac, after a sent `Cadence · <date> · <focus>` session done on the GM2 
 6. [ ] **A skipped set and a stopped session.** Skip one set, and on another day stop a session early: `sets with fewer reps than the target` and `exercise N: sets sent …, read …` show how they read.
 7. [ ] **Fill in earlier sessions.** `.venv/bin/python -m backend.strength_results --backfill --dry-run --user-id <her user id>` prints `would read N strength session(s)`; then run it without `--dry-run`: `strength: results saved for N session(s)`. A done strength day's page then shows "What you lifted".
 
+## Calories, heart rate and form scores from strength sessions (CAD-192)
+
+On the Mac after the release, with her Speediance login stored.
+
+1. [ ] **Fill in earlier sessions.** `PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.strength_results --backfill --dry-run --user-id <her user id>` prints `would read N strength session(s)`; then without `--dry-run`: `strength: details filled for N session(s)`. A second run prints no `details filled` line.
+2. [ ] **The score scale.** In the Speediance app, open a session's control, balance and steadiness scores: what are they out of? If 5, add "of 5" to the note in `src/features/workout/strengthView.ts` (`doneExerciseNote`).
+3. [ ] **The calories unit.** The Speediance app's calories for a session match the page's `kcal` figure.
+4. [ ] **The strength page.** In the Simulator (or on her phone), a done strength day shows `· N kcal` after kg lifted, and under each weighted exercise a line like `Top heart rate 150 bpm · Control 4 · Balance 5 · Steadiness 3`; the warm-up has none, a rope exercise no Balance.
+
 ## Email already linked to another login (CAD-92)
 
 https://github.com/jasmine-nguyen/cadence/pull/99

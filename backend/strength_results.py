@@ -8,13 +8,16 @@ done (`strength_pushes.mark_done_from_machine` does, by its own rule). A day wit
 failed read is one line and the next night tries again. Saved once: a rerun adds nothing.
 
 Weights and volumes are saved as Speediance sends them; only `read_strength_results` converts them
-(`SPEEDIANCE_WEIGHT_TO_KG`). Rope speed, power and per-rep data are left out.
+(`SPEEDIANCE_WEIGHT_TO_KG`). The same reads also give the session's calories (list row), each set's top heart rate
+and each exercise's three form scores (control, balance, steadiness; scale unconfirmed), 0 or missing = not recorded.
+Rope speed, power and per-rep data are left out.
 
 Commands, from the repo root (both print counts and field names only: never weights, names, ids or a reply):
-  python -m backend.strength_results --backfill [--dry-run] [--user-id ID]  # every sent day, up to 180 days back
+  python -m backend.strength_results --backfill [--dry-run] [--user-id ID]  # every sent day, up to 180 days back;
+      also fills in, once, the calories, heart rates and scores of sessions saved before they were kept
   python -m backend.strength_results --check --date YYYY-MM-DD [--user-id ID]  # how that day's session reads
 
-Health data: never print or log the weights, the session id, the exercise names or the reply. The app server imports
+Health data: never print or log the weights, heart rates, scores, calories, the session id, the exercise names or the reply. The app server imports
 this module (`read_strength_results`): keep it free of COROS and Claude imports.
 """
 
@@ -90,21 +93,45 @@ def _exercises(detail: Any) -> list[dict]:
             if isinstance(row, dict) and isinstance(row.get("actionLibraryGroupId"), int)]
 
 
+# `strength_sets` column → the exercise's field in Speediance's detail.
+_SCORE_FIELDS = {"force_control_score": "forceControlScore", "bilateral_balance_score": "bilateralBalanceScore",
+                 "amplitude_stable_score": "amplitudeStableScore"}
+_EXTRA_COLUMNS = ("max_heart_rate", *_SCORE_FIELDS)
+
+
+def _recorded(value) -> float | None:
+    """A number the machine recorded: 0, below or not a number is None (not recorded)."""
+    number = number_or_none(value)
+    return number if number is not None and number > 0 else None
+
+
+def _whole(value) -> int | None:
+    number = _recorded(value)
+    return None if number is None else round(number)
+
+
 def _sets(exercise: dict) -> list[dict]:
     rows = exercise.get("finishedReps")
     return [row for row in (rows if isinstance(rows, list) else []) if isinstance(row, dict)]
 
 
-def sets_from_detail(detail: Any, bodyweight_ids: set[int]) -> tuple[list[dict], float | None]:
-    """The session detail's sets as `strength_sets` values, and the session's total volume (None without sets).
+class SessionDetail(NamedTuple):
+    sets: list[dict]  # `strength_sets` values, the exercise's form scores on each of its sets
+    volume: float | None  # the session's total volume; None without sets
+
+
+def sets_from_detail(detail: Any, bodyweight_ids: set[int]) -> SessionDetail:
+    """The session detail's sets as `strength_sets` values, and the session's total volume.
 
     `bodyweight_ids`: the exercises Cadence sent at weight 0. A set of one with no reps counted is NULL (not
-    counted); a weighted set with none is 0 reps. Values are kept as Speediance sent them.
+    counted); a weighted set with none is 0 reps. Values are kept as Speediance sent them; a heart rate or score of
+    0 is None (not recorded).
     """
     sets, volume = [], 0.0
     for exercise_index, exercise in enumerate(_exercises(detail)):
         exercise_id = exercise["actionLibraryGroupId"]
         exercise_sets = _sets(exercise)
+        scores = {column: _whole(exercise.get(field)) for column, field in _SCORE_FIELDS.items()}
         for set_index, one_set in enumerate(exercise_sets):
             weights = _rep_weights(one_set)
             reps = number_or_none(one_set.get("finishedCount"))
@@ -115,18 +142,23 @@ def sets_from_detail(detail: Any, bodyweight_ids: set[int]) -> tuple[list[dict],
                 "exercise_name": str(exercise.get("actionLibraryName") or "").strip(),
                 "target_reps": number_or_none(one_set.get("targetCount")), "reps_done": reps,
                 "weight_raw": majority_weight(weights), "volume_raw": number_or_none(one_set.get("capacity")),
+                "max_heart_rate": _recorded(one_set.get("maxHeartRate")), **scores,
             })
         total = number_or_none(exercise.get("totalCapacity"))
         volume += total if total is not None else sum(number_or_none(s.get("capacity")) or 0 for s in exercise_sets)
-    return sets, (volume if sets else None)
+    return SessionDetail(sets, volume if sets else None)
 
 
 def _sent_days(database: Database, user_id: str, first_day: date, last_day: date,
-               needing_results: bool = True) -> list[dict]:
+               needing_results: bool = True, needing_extras: bool = False) -> list[dict]:
     """Each sent strength day between the two dates: `{id, scheduled_date, steps_json, names}`, the sent names
-    newest version first. `needing_results`: only planned or done days with no saved sets."""
-    pending = (" AND s.status IN ('planned', 'completed')"
-               " AND NOT EXISTS (SELECT 1 FROM strength_sets r WHERE r.workout_id = s.id)") if needing_results else ""
+    newest version first. `needing_results`: only planned or done days with no saved sets. `needing_extras`
+    (with `needing_results` False): only planned or done days with saved sets whose calories, heart rates and scores
+    were never read."""
+    has_sets = "EXISTS (SELECT 1 FROM strength_sets r WHERE r.workout_id = s.id)"
+    pending = (f" AND s.status IN ('planned', 'completed') AND NOT {has_sets}" if needing_results
+               else f" AND s.status IN ('planned', 'completed') AND {has_sets} AND s.strength_extras_saved_at IS NULL"
+               if needing_extras else "")
     rows = database.execute(
         "SELECT s.id, s.scheduled_date, s.steps_json, p.name FROM strength_pushes p JOIN workouts s"
         " ON s.id = p.workout_id WHERE p.user_id = ? AND p.status = 'sent'"
@@ -165,18 +197,39 @@ def _bodyweight_ids(day: dict) -> set[int]:
             if sets and all(isinstance(s, dict) and not s.get("weight") for s in sets)}
 
 
+def _now_utc() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
 def _save_statements(user_id: str, day: dict, session: dict, sets: list[dict], volume) -> list[tuple[str, tuple]]:
     seconds = number_or_none(session.get("duration_secs"))
     return [
-        ("UPDATE workouts SET actual_duration_seconds = ?, strength_volume_raw = ? WHERE id = ?"
-         " AND NOT EXISTS (SELECT 1 FROM strength_sets WHERE workout_id = ?)",
-         (None if seconds is None else round(seconds), volume, day["id"], day["id"])),
+        ("UPDATE workouts SET actual_duration_seconds = ?, strength_volume_raw = ?, strength_calories = ?,"
+         " strength_extras_saved_at = ? WHERE id = ? AND NOT EXISTS (SELECT 1 FROM strength_sets WHERE workout_id = ?)",
+         (None if seconds is None else round(seconds), volume, _whole(session.get("calories")), _now_utc(),
+          day["id"], day["id"])),
         *(("INSERT INTO strength_sets (workout_id, user_id, scheduled_date, exercise_index, set_index, exercise_id,"
-           " exercise_name, target_reps, reps_done, weight_raw, volume_raw) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+           " exercise_name, target_reps, reps_done, weight_raw, volume_raw, max_heart_rate, force_control_score,"
+           " bilateral_balance_score, amplitude_stable_score) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
            " ON CONFLICT DO NOTHING",
            (day["id"], user_id, day["scheduled_date"], s["exercise_index"], s["set_index"], s["exercise_id"],
-            s["exercise_name"], s["target_reps"], s["reps_done"], s["weight_raw"], s["volume_raw"]))
+            s["exercise_name"], s["target_reps"], s["reps_done"], s["weight_raw"], s["volume_raw"],
+            *(s[column] for column in _EXTRA_COLUMNS)))
           for s in sets),
+    ]
+
+
+def _extras_statements(day: dict, session: dict, sets: list[dict]) -> list[tuple[str, tuple]]:
+    """A saved session's calories, heart rates and scores only, once: its sets, reps and weights stay as saved."""
+    return [
+        *(("UPDATE strength_sets SET max_heart_rate = ?, force_control_score = ?, bilateral_balance_score = ?,"
+           " amplitude_stable_score = ? WHERE workout_id = ? AND exercise_index = ? AND set_index = ?"
+           " AND EXISTS (SELECT 1 FROM workouts WHERE id = ? AND strength_extras_saved_at IS NULL)",
+           (*(s[column] for column in _EXTRA_COLUMNS), day["id"], s["exercise_index"], s["set_index"], day["id"]))
+          for s in sets),
+        ("UPDATE workouts SET strength_calories = ?, strength_extras_saved_at = ?"
+         " WHERE id = ? AND strength_extras_saved_at IS NULL",
+         (_whole(session.get("calories")), _now_utc(), day["id"])),
     ]
 
 
@@ -197,9 +250,11 @@ class SavedResults(NamedTuple):
 def save_strength_results(database: Database, creds: dict, user_id: str, today: date, dry_run: bool = False,
                           run: Runner = subprocess.run, first_day: date | None = None,
                           budget_s: float = RESULTS_BUDGET_S, list_timeout_s: float = LIST_TIMEOUT_S,
-                          clock=time.monotonic) -> SavedResults:
+                          clock=time.monotonic, fill_extras: bool = False) -> SavedResults:
     """Save what she lifted in each sent strength session from `first_day` (default: 6 days ago) to today that has
     no results yet. Skips the Speediance login with no such day.
+    `fill_extras` (the backfill only): also fill in, once, the calories, heart rates and scores of saved sessions
+    that never had them read; their sets, reps and weights stay as saved.
     `dry_run`: lists the sessions, reads no detail, writes nothing. Never raises.
     `budget_s`: the whole step's seconds (`math.inf` for the backfill), `list_timeout_s` the session list's share;
     sessions it leaves unread, and every one after Speediance stops answering, wait for a later night.
@@ -208,18 +263,22 @@ def save_strength_results(database: Database, creds: dict, user_id: str, today: 
     deadline = clock() + budget_s
     try:
         days = _sent_days(database, user_id, first_day, today)
-        if not days:
+        saved_days = _sent_days(database, user_id, first_day, today, needing_results=False,
+                                needing_extras=True) if fill_extras else []
+        if not days and not saved_days:
             return SavedResults([], [])
         sessions = get_workouts(creds, _list_days(today, first_day), run=run, timeout=list_timeout_s) or []
-        matched = [(day, session) for day in days if (session := _matching_session(day, sessions))]
+        already_saved = {day["id"] for day in saved_days}
+        matched = [(day, session) for day in days + saved_days if (session := _matching_session(day, sessions))]
         if dry_run:
             return SavedResults([f"would read {len(matched)} strength session(s)"], [])
         if not matched:
-            return SavedResults(["strength: results saved for 0 session(s)"], [])
+            return SavedResults(["strength: results saved for 0 session(s)"]
+                                + (["strength: details filled for 0 session(s)"] if already_saved else []), [])
         api = SpeedianceSession(creds)
     except Exception as error:  # a failed read never fails the night; its text may hold her details
         return SavedResults([f"strength: results read failed ({type(error).__name__})"], [])
-    saved_ids, failures, left = [], Counter(), 0
+    saved_ids, filled, failures, left = [], 0, Counter(), 0
     for index, (day, session) in enumerate(matched):
         remaining = deadline - clock()
         if remaining < MIN_READ_S:
@@ -228,7 +287,12 @@ def save_strength_results(database: Database, creds: dict, user_id: str, today: 
         try:
             detail = _read_detail(api, session, timeout=min(READ_TIMEOUT_S, remaining))
             sets, volume = sets_from_detail(detail, _bodyweight_ids(day))
-            if sets:  # nothing readable: left to retry
+            if not sets:  # nothing readable: left to retry
+                continue
+            if day["id"] in already_saved:
+                database.batch(_extras_statements(day, session, sets))
+                filled += 1
+            else:
                 database.batch(_save_statements(user_id, day, session, sets, volume))
                 saved_ids.append(day["id"])
         except SpeedianceUnreachableError as error:  # the next read would wait as long: stop here
@@ -238,6 +302,8 @@ def save_strength_results(database: Database, creds: dict, user_id: str, today: 
         except Exception as error:  # one session's failure leaves the others
             failures[type(error).__name__] += 1
     lines = [f"strength: results saved for {len(saved_ids)} session(s)"]
+    if already_saved:
+        lines.append(f"strength: details filled for {filled} session(s)")
     if failures:
         lines.append(f"strength: results read failed for {sum(failures.values())}"
                      f" ({', '.join(sorted(failures))})")
@@ -252,23 +318,34 @@ def weight_kg(value):
 
 
 def read_strength_results(database: Database, workout_id: str) -> dict | None:
-    """What she lifted in a strength session, in kg, for the app: `{minutes, volumeKg, exercises: [{id, title,
-    sets: [{targetReps, reps, weightKg}]}]}` (`reps` None: not counted); None with nothing saved."""
+    """What she lifted in a strength session, in kg, for the app: `{minutes, volumeKg, calories, exercises: [{id,
+    title, scores: {control, balance, steadiness} | None, sets: [{targetReps, reps, weightKg, maxHeartRate}]}]}`
+    (`reps` None: not counted; calories, a score or a whole-bpm heart rate None: not recorded; `scores` None with
+    none recorded); None with nothing saved."""
     rows = database.execute(
         "SELECT r.exercise_index, r.exercise_id, r.exercise_name, r.target_reps, r.reps_done, r.weight_raw,"
-        " s.actual_duration_seconds, s.strength_volume_raw FROM strength_sets r JOIN workouts s ON s.id = r.workout_id"
+        " r.max_heart_rate, r.force_control_score, r.bilateral_balance_score, r.amplitude_stable_score,"
+        " s.actual_duration_seconds, s.strength_volume_raw, s.strength_calories"
+        " FROM strength_sets r JOIN workouts s ON s.id = r.workout_id"
         " WHERE r.workout_id = ? ORDER BY r.exercise_index, r.set_index", (workout_id,))
     if not rows:
         return None
     exercises: dict[int, dict] = {}
     for row in rows:
-        exercise = exercises.setdefault(row["exercise_index"], {
-            "id": row["exercise_id"], "title": row["exercise_name"], "sets": []})
-        exercise["sets"].append({"targetReps": row["target_reps"], "reps": row["reps_done"],
-                                 "weightKg": weight_kg(row["weight_raw"])})
+        if row["exercise_index"] not in exercises:  # the scores are the exercise's, on each of its sets
+            scores = {"control": row["force_control_score"], "balance": row["bilateral_balance_score"],
+                      "steadiness": row["amplitude_stable_score"]}
+            exercises[row["exercise_index"]] = {
+                "id": row["exercise_id"], "title": row["exercise_name"],
+                "scores": scores if any(value is not None for value in scores.values()) else None, "sets": []}
+        heart_rate = row["max_heart_rate"]
+        exercises[row["exercise_index"]]["sets"].append({
+            "targetReps": row["target_reps"], "reps": row["reps_done"], "weightKg": weight_kg(row["weight_raw"]),
+            "maxHeartRate": None if heart_rate is None else round(heart_rate)})
     seconds = rows[0]["actual_duration_seconds"]
     return {"minutes": None if seconds is None else round(seconds / 60),
-            "volumeKg": weight_kg(rows[0]["strength_volume_raw"]), "exercises": list(exercises.values())}
+            "volumeKg": weight_kg(rows[0]["strength_volume_raw"]), "calories": rows[0]["strength_calories"],
+            "exercises": list(exercises.values())}
 
 
 def weight_ratio_category(read: float, sent: float) -> str:
@@ -314,7 +391,8 @@ def describe_session(day: dict, session: dict, detail: Any) -> list[str]:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Fill in earlier strength results, or check how a session reads.")
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--backfill", action="store_true", help="save every sent session without results yet")
+    mode.add_argument("--backfill", action="store_true", help="save every sent session without results yet,"
+                      " and fill in calories, heart rates and scores once on those saved before")
     mode.add_argument("--check", action="store_true", help="print how --date's session reads (counts only)")
     parser.add_argument("--date", type=date.fromisoformat, help="with --check: the strength day, YYYY-MM-DD")
     parser.add_argument("--dry-run", action="store_true", help="with --backfill: list only, save nothing")
@@ -334,7 +412,8 @@ def main(argv: list[str] | None = None) -> None:
         if args.backfill:
             for line in save_strength_results(database, creds, user_id, today, dry_run=args.dry_run,
                                               first_day=today - timedelta(days=BACKFILL_DAYS - 1),
-                                              budget_s=math.inf, list_timeout_s=MANUAL_LIST_TIMEOUT_S).lines:
+                                              budget_s=math.inf, list_timeout_s=MANUAL_LIST_TIMEOUT_S,
+                                              fill_extras=True).lines:
                 print(line)
             return
         days = _sent_days(database, user_id, args.date, args.date, needing_results=False)

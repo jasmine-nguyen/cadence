@@ -6,6 +6,7 @@ speediance-cli (a stand-in for subprocess.run, or a script at the tool's path), 
 the date and Turso (`backend_db`).
 """
 
+import copy
 import json
 import urllib.error
 import urllib.parse
@@ -35,37 +36,74 @@ def _detail_of(training_id):
 DETAIL_PATH = _detail_of(TRAINING_ID)
 
 
-def _set(target, done, weights, capacity):
-    """One set of a session detail's `finishedReps`, with the rope and per-rep lists results never keep."""
+def _set(target, done, weights, capacity, max_heart_rate=0):
+    """One set of a session detail's `finishedReps`, with the rope and per-rep lists results never keep; a top heart
+    rate of 0 is the machine's "no reading"."""
     detail = {"weights": weights, "speeds": [0.4] * len(weights), "powers": [55] * len(weights)} if weights else {}
-    return {"targetCount": target, "finishedCount": done, "capacity": capacity, "trainingInfoDetail": detail}
+    return {"targetCount": target, "finishedCount": done, "capacity": capacity, "maxHeartRate": max_heart_rate,
+            "trainingInfoDetail": detail}
+
+
+EXTRA_FIELDS = ("maxHeartRate", "forceControlScore", "bilateralBalanceScore", "amplitudeStableScore")
+
+
+def _without_extras(detail):
+    """The detail with no heart rates or form scores (how a session saved before they were kept reads)."""
+    detail = copy.deepcopy(detail)
+    for exercise in detail:
+        if isinstance(exercise, dict):
+            for row in [exercise, *exercise.get("finishedReps", [])]:
+                for field in EXTRA_FIELDS:
+                    row.pop(field, None)
+    return detail
+
+
+def _zeroed_extras(detail):
+    """The detail with every heart rate and form score 0 (the machine's "not recorded")."""
+    detail = copy.deepcopy(detail)
+    for exercise in detail:
+        if isinstance(exercise, dict):
+            for row in [exercise, *exercise.get("finishedReps", [])]:
+                for field in EXTRA_FIELDS:
+                    if field in row:
+                        row[field] = 0
+    return detail
 
 
 # Speediance's session detail for her leg day (sent as `sample_strength_workout(2)`): the bodyweight warm-up isn't
 # counted; the squat's weight changes during both sets (the second is a tie); the deadlift's second set is skipped.
+# The warm-up has no heart rate (0) and no form scores; the deadlift has no balance score (as on a rope exercise).
 SESSION_DETAIL = [
     {"actionLibraryGroupId": 201, "actionLibraryName": "Jumping Jack", "totalCapacity": 0,
      "finishedReps": [_set(20, 0, [], 0)]},
     {"actionLibraryGroupId": 202, "actionLibraryName": "Barbell Back Squat", "totalCapacity": 166,
-     "finishedReps": [_set(10, 10, [6, 6, 8, 8, 8, 8, 8, 8, 8, 8], 76),
-                      _set(10, 10, [8, 8, 8, 8, 8, 10, 10, 10, 10, 10], 90)]},
+     "forceControlScore": 4, "bilateralBalanceScore": 5, "amplitudeStableScore": 3,
+     "finishedReps": [_set(10, 10, [6, 6, 8, 8, 8, 8, 8, 8, 8, 8], 76, max_heart_rate=141.6),
+                      _set(10, 10, [8, 8, 8, 8, 8, 10, 10, 10, 10, 10], 90, max_heart_rate=150.2)]},
     {"actionLibraryGroupId": 203, "actionLibraryName": "Single-Arm Romanian Deadlift", "totalCapacity": 30,
-     "finishedReps": [_set(10, 10, [3] * 10, 30), _set(10, 0, [], 0)]},
+     "forceControlScore": 4, "amplitudeStableScore": 5,
+     "finishedReps": [_set(10, 10, [3] * 10, 30, max_heart_rate=128.4), _set(10, 0, [], 0)]},
     "not an exercise",
 ]
 DETAIL_REPLY = {"code": 0, "data": SESSION_DETAIL}
 WHAT_SHE_LIFTED = {
     "minutes": 32,
     "volumeKg": 196,
+    "calories": 210,
     "exercises": [
-        {"id": 201, "title": "Jumping Jack", "sets": [{"targetReps": 20, "reps": None, "weightKg": 0}]},
-        {"id": 202, "title": "Barbell Back Squat", "sets": [
-            {"targetReps": 10, "reps": 10, "weightKg": 8}, {"targetReps": 10, "reps": 10, "weightKg": 8}]},
-        {"id": 203, "title": "Single-Arm Romanian Deadlift", "sets": [
-            {"targetReps": 10, "reps": 10, "weightKg": 3}, {"targetReps": 10, "reps": 0, "weightKg": 0}]},
+        {"id": 201, "title": "Jumping Jack", "scores": None,
+         "sets": [{"targetReps": 20, "reps": None, "weightKg": 0, "maxHeartRate": None}]},
+        {"id": 202, "title": "Barbell Back Squat", "scores": {"control": 4, "balance": 5, "steadiness": 3}, "sets": [
+            {"targetReps": 10, "reps": 10, "weightKg": 8, "maxHeartRate": 142},
+            {"targetReps": 10, "reps": 10, "weightKg": 8, "maxHeartRate": 150}]},
+        {"id": 203, "title": "Single-Arm Romanian Deadlift",
+         "scores": {"control": 4, "balance": None, "steadiness": 5}, "sets": [
+            {"targetReps": 10, "reps": 10, "weightKg": 3, "maxHeartRate": 128},
+            {"targetReps": 10, "reps": 0, "weightKg": 0, "maxHeartRate": None}]},
     ],
 }
-SECRETS = ("Squat", "Jumping", "Legs", str(TRAINING_ID), TOKEN, "166", "196")  # names, the session id, weights
+# Names, the session id, weights, heart rates and calories.
+SECRETS = ("Squat", "Jumping", "Legs", str(TRAINING_ID), TOKEN, "166", "196", "141", "142", "150", "128", "210")
 
 
 def _a_sent_leg_day(database, monkeypatch, tmp_path, day=DAY):
@@ -82,23 +120,24 @@ def _a_sent_leg_day(database, monkeypatch, tmp_path, day=DAY):
     return user_id
 
 
-def _session_row(training_id, title, seconds, volume=0):
+def _session_row(training_id, title, seconds, volume=0, calories=0):
     """One of `speediance-cli workouts --json`'s rows; its date is the machine's UTC one, a day behind."""
     return {"training_id": training_id, "title": title, "date": "2026-12-03", "duration_secs": seconds,
-            "volume": volume, "kind": "program"}
+            "volume": volume, "calories": calories, "kind": "program"}
 
 
-def _sessions(title):
+def _sessions(title, calories=210):
     """The tool's rows: a walk and her session called `title`."""
-    return [_session_row(7000, "Morning walk", 900), _session_row(TRAINING_ID, title, 1920, volume=196)]
+    return [_session_row(7000, "Morning walk", 900),
+            _session_row(TRAINING_ID, title, 1920, volume=196, calories=calories)]
 
 
 def _machine_listing(*rows):
     return FakeSpeedianceCli(stdout=json.dumps(rows, ensure_ascii=False))
 
 
-def _machine(title=f"Cadence · {DAY} · Legs"):
-    return _machine_listing(*_sessions(title))
+def _machine(title=f"Cadence · {DAY} · Legs", calories=210):
+    return _machine_listing(*_sessions(title, calories))
 
 
 def _api(detail=None):
@@ -168,11 +207,12 @@ def test_only_a_session_with_the_exact_sent_name_is_read(backend_db, monkeypatch
     assert (lines, api.requests) == (["strength: results saved for 0 session(s)"], [])
 
 
-def _run_command(monkeypatch, tmp_path, database, title, argv):
-    """`python -m backend.strength_results` on TODAY, the tool listing her session called `title`; the exit code."""
+def _run_command(monkeypatch, tmp_path, database, title, argv, api=None):
+    """`python -m backend.strength_results` on TODAY, the tool listing her session called `title`, Speediance's own
+    API answered by `api` (default: her session's detail); the exit code."""
     listing = json.dumps(_sessions(title), ensure_ascii=False)
     install_fake_tool(monkeypatch, tmp_path, script=f"cat <<'EOF'\n{listing}\nEOF\n")
-    monkeypatch.setattr(speediance_api, "NO_REDIRECT_OPENER", _api())
+    monkeypatch.setattr(speediance_api, "NO_REDIRECT_OPENER", api or _api())
     monkeypatch.setattr(strength_results, "local_today", lambda *_: TODAY)
     monkeypatch.setattr(strength_results, "get_secrets", dict)
     monkeypatch.setattr(strength_results, "connect", lambda secrets: database)
@@ -192,6 +232,50 @@ def test_the_backfill_fills_a_session_older_than_the_nights_week(backend_db, mon
     assert read_strength_results(database, "day") == WHAT_SHE_LIFTED
 
 
+def test_the_backfill_fills_calories_heart_rates_and_scores_once_on_a_session_saved_before_they_were_kept(
+    backend_db, monkeypatch, tmp_path, capsys
+):
+    database = backend_db[0]
+    user_id = _a_sent_leg_day(database, monkeypatch, tmp_path)
+    # Saved by a night before calories, heart rates and scores were kept: its sets, with none of them.
+    _save(monkeypatch, database, user_id, TODAY, run=_machine(),
+          api=_api({"code": 0, "data": _without_extras(SESSION_DETAIL)}))
+    database.execute("UPDATE workouts SET strength_calories = NULL, strength_extras_saved_at = NULL WHERE id = 'day'")
+    assert _save(monkeypatch, database, user_id, TODAY, run=_machine(), api=_api()).lines == []  # never read again
+
+    title = f"Cadence · {DAY} · Legs"
+    code = _run_command(monkeypatch, tmp_path, database, title, ["--backfill"])
+    first = capsys.readouterr().out
+    assert code == 0
+    assert "strength: details filled for 1 session(s)\n" in first
+    assert read_strength_results(database, "day") == WHAT_SHE_LIFTED
+
+    # A second run fills nothing, even with other numbers on the machine: nothing is added or changed twice.
+    other = _api({"code": 0, "data": _zeroed_extras(SESSION_DETAIL)})
+    assert _run_command(monkeypatch, tmp_path, database, title, ["--backfill"], api=other) == 0
+    second = capsys.readouterr().out
+    assert "details filled for 1" not in second
+    assert read_strength_results(database, "day") == WHAT_SHE_LIFTED
+    [count] = database.execute("SELECT COUNT(*) AS n FROM strength_sets WHERE workout_id = 'day'")
+    assert count["n"] == 5
+
+    for secret in SECRETS:
+        assert secret not in first + second  # counts only: never a heart rate, score or calories
+
+
+def test_zero_calories_heart_rates_and_scores_are_saved_as_not_recorded(backend_db, monkeypatch, tmp_path):
+    database = backend_db[0]
+    user_id = _a_sent_leg_day(database, monkeypatch, tmp_path)
+
+    _save(monkeypatch, database, user_id, TODAY, run=_machine(calories=0),
+          api=_api({"code": 0, "data": _zeroed_extras(SESSION_DETAIL)}))
+
+    results = read_strength_results(database, "day")
+    assert results["calories"] is None
+    assert [exercise["scores"] for exercise in results["exercises"]] == [None, None, None]
+    assert {one["maxHeartRate"] for exercise in results["exercises"] for one in exercise["sets"]} == {None}
+
+
 def test_the_check_prints_field_names_counts_and_weight_ratios_only(backend_db, monkeypatch, tmp_path, capsys):
     database = backend_db[0]
     _a_sent_leg_day(database, monkeypatch, tmp_path)
@@ -200,7 +284,7 @@ def test_the_check_prints_field_names_counts_and_weight_ratios_only(backend_db, 
 
     out = capsys.readouterr().out
     assert code == 0
-    assert "list row fields: date, duration_secs, kind, title, training_id, volume\n" in out
+    assert "list row fields: calories, date, duration_secs, kind, title, training_id, volume\n" in out
     assert "trainingInfoDetail fields: powers, speeds, weights\n" in out
     assert "exercises read: 3, sent: 4, ids matching a sent one: 3\n" in out
     assert "exercise 2: sets sent 2, read 2\n" in out
@@ -222,8 +306,8 @@ def test_the_check_prints_field_names_counts_and_weight_ratios_only(backend_db, 
 def test_a_sessions_volume_falls_back_to_its_sets_and_an_empty_detail_reads_as_nothing(
     detail, expected_volume, expected_sets
 ):
-    sets, volume = strength_results.sets_from_detail(detail, set())
-    assert (len(sets), volume) == (expected_sets, expected_volume)
+    parsed = strength_results.sets_from_detail(detail, set())
+    assert (len(parsed.sets), parsed.volume) == (expected_sets, expected_volume)
 
 
 # [A2] A detail with nothing readable saves nothing (no length, no volume), and a later night saves it.

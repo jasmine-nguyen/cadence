@@ -479,11 +479,17 @@ export interface StrengthResults {
   minutes: number | null;
   /** The session's total volume. */
   volumeKg: number | null;
+  /** The session's calories; null (or left out by an older server): not recorded. */
+  calories?: number | null;
   exercises: {
     id: number;
     title: string;
-    /** `reps` null: the machine didn't count them (a bodyweight exercise). */
-    sets: { targetReps: number | null; reps: number | null; weightKg: number }[];
+    /** The exercise's form scores as the GM2 gives them (scale unconfirmed); a score null: not recorded; null (or
+     * left out by an older server): none recorded. */
+    scores?: { control: number | null; balance: number | null; steadiness: number | null } | null;
+    /** `reps` null: the machine didn't count them (a bodyweight exercise). `maxHeartRate`: the set's top heart rate
+     * in whole bpm; null (or left out by an older server): no reading. */
+    sets: { targetReps: number | null; reps: number | null; weightKg: number; maxHeartRate?: number | null }[];
   }[];
 }
 
