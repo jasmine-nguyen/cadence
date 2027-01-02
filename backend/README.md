@@ -1143,15 +1143,15 @@ pace (`progression`) and run cap (`max_run_min`) from Plan; the coach re-plans t
   makes the goal date. 200 `{hasGoalDate: false}`, or `{hasGoalDate: true, fits, weeksLate, readyBy}` (a Sunday,
   null past 26 weeks); 400 `bad pace`; 409 `no_active_plan`. `pace_change.estimate_pace` runs
   `goal_date_estimate.estimate_pace_change`: `weeks_to_goal` from the re-planned week's plan week number, rising from
-  this week's planned running minutes (`read_week_baseline`). Plain code, read-only, no Claude. The worker gives the
+  this week's planned running minutes and longest run (`read_week_baseline`). Plain code, read-only, no Claude. The worker gives the
   coach the same `{fits, weeks_late}` as `goal_date_estimate`, a hint for `goal_shift_days` only, never checked.
 - While one runs, `POST /check-in` and `POST /plan/strength-days` are refused with code `pace_change_running` and
   `POST /plan/generate` with `pace change running`. Pausing isn't: the worker then saves nothing.
-- The worker (`run_pace_change`) claims the row once, asks Claude once (`plan_generation.md` then
+- The worker (`run_pace_change`) claims the row once, asks Claude once (`plan_generation.md`, `strength_plan.md` then
   `pace_change.md`; one retry), and checks the reply (`check_pace_change`): runs only, from next Monday to the goal
   date (or the plan's last Sunday), the plan's own week numbers, the split, her strength, skipped and added-run days
   left alone, the new cap, and the new progression's weekly rise from this plan week's planned running minutes (no
-  deload rebound; habit's hold weeks are the plan's weeks 3, 6, 9…), so speeding up never jumps. Every week's running
+  deload rebound), its single-run limit from this week's longest run, and deload weeks, so speeding up never jumps. Every week's running
   minutes, new plans' included, count whole minutes per run, then add up, as this week's do. On a plan with a
   goal date the coach may move it 7 or 14 days when the slower pace can't reach it; the added weeks get her
   strength days (below).
@@ -1340,8 +1340,8 @@ week (a guide only). `check_new_plan` works week 1's share out from the goal's f
 hold week and a check-in's restart weeks count a short week 1's total as a full week (`is_short_week_1`), their
 longest-run caps as planned.
 With no `target_date` it runs 10 weeks (5K), 12 (10K) or 8 (habit) from week 1's Monday, at most 26.
-`progression` sets how fast it ramps (`habit`: +5% a week, 10% under 60 min, every 3rd week a hold, the long run
-+5 min a week; `balanced`, the default, and `goal_date`: the 10% rule) and `max_run_min` caps every run (blank: no
+`progression` (`habit`, `balanced`, the default, or `goal_date`) sets how fast it ramps: how much a week and a single
+run may grow, and how often a deload comes (limits and why: `docs/running-plan-research.md`), and `max_run_min` caps every run (blank: no
 cap; whole 20–180). Both are checked in code (`check_new_plan`) and saved on `plans` (migration 0025; older plans
 read as balanced with no cap). The app sends them from onboarding step 3.
 `--dry-run` writes nothing (no database, no COROS) and needs only
@@ -1409,8 +1409,9 @@ first reply fails the checks below.
 
 Code counts the weeks (`weeks_between`); Claude follows
 `prompts/coaching_rules.md` (shared by every Claude call) plus
-`prompts/plan_generation.md`, and replies in the shape `NEW_PLAN_JSON_SCHEMA`
-(`workout_planner.py`) sets. Days not listed are rest days. Every second week
+`prompts/plan_generation.md` (the running plan) and
+`prompts/strength_plan.md` (where strength days go), both in the one call so the days fit together, and replies in the shape `NEW_PLAN_JSON_SCHEMA`
+(`workout_planner.py`) sets. Days not listed are rest days. About every 4 weeks
 one run is a `benchmark` ("5-min benchmark": one steady 5-minute step), marked ★ in the preview.
 
 ### App plan generation
@@ -1496,12 +1497,10 @@ It prints dates, statuses and counts only.
 `{startDate, latestTargetDate, readyBy, fits, weeksLate, faster}`, so onboarding can say "at this pace you'd be
 ready around …" before the build. Plain code, no Claude, nothing written, no plan or logins needed. A guide only:
 week by week from her starting weekly running minutes to the goal's, at the pace's weekly rise
-(`plan_validation.weekly_rise_limit_s`), with habit's hold weeks (`is_hold_week`) and a deload every
-`DELOAD_EVERY` weeks (habit and balanced 4, goal_date 5: the only difference that makes "Reach my goal by the date"
-quicker) adding nothing; the week after a deload rebounds (`rebound_baselines`). The goal week counts as one more.
+(`plan_validation.weekly_rise_limit_s`), with a deload every `DELOAD_EVERY` weeks adding nothing, and until the goal run is within the single-run limit; the week after a deload rebounds (`rebound_baselines`). The goal week counts as one more.
 `readyBy` is that week's Sunday, null past 26 weeks; `faster` is the next quicker pace that's ready sooner. The
 starting and goal minutes are guesses in the constants block at the top of the file (`START_RUN_MIN`,
-`GOAL_RUN_MIN`): tune them against a real build. The run cap isn't modelled.
+`GOAL_RUN_MIN`, `GOAL_LONGEST_RUN_MIN`, for an easy pace of 10 min a km): tune them against a real build. The run cap isn't modelled.
 
 - **One at a time, never retried:** a unique index allows one running build per
   user, the API refuses (409) when a plan exists, and Lambda's async retries are
@@ -1529,8 +1528,8 @@ every run has watch steps (blocks repeated at least once, steps over 0 seconds),
 one workout a date, exactly `run_days` runs a week (at most, in a part week at
 the end) and at most `strength_days` strength days, never three runs in a row,
 at most one interval or fartlek a week, "the leg-day rule" in
-AGENTS.md (a strength title without upper or core is a leg day; every leg workout is written light), and weekly run minutes within
-10% (20% under 60 min; the week after a deload may climb back). Adjustment:
+AGENTS.md (a strength title without upper or core is a leg day; every leg workout is written light), no back-to-back runs on up to 3 runs a week, and the progression's limits on each
+week, each run and deload weeks (`docs/running-plan-research.md`; the week after a deload may climb back). Adjustment:
 dates from tomorrow to today + 7, each change fits its action and the coming
 week, every added or changed run has watch steps (as a new plan), only today's missed or skipped workouts can be moved
 from today, no strength adds,

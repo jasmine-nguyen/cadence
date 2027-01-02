@@ -135,7 +135,7 @@ def build_pace_situation(database: Database, user_id: str, plan: dict, today: da
     split = check_weekly_split(plan["days_per_week"], plan["strength_days_per_week"])
     replan_from, last_day = _replan_from(plan, today), _last_day(database, plan)
     baseline = _read_this_week(database, user_id, plan, replan_from)
-    estimate = _goal_estimate(database, plan, baseline["week_total_run_min"], replan_from, progression)
+    estimate = _goal_estimate(database, plan, baseline, replan_from, progression)
     runs =[row for row in read_plan_workouts(database, user_id, plan["id"], replan_from.isoformat(), _FAR_FUTURE)
             if row["status"] == "planned"]
     first_week = plan_week(start, replan_from)
@@ -182,7 +182,7 @@ def _read_this_week(database: Database, user_id: str, plan: dict, replan_from: d
     return read_week_baseline(database, user_id, plan, measured, replan_from)
 
 
-def _goal_estimate(database: Database, plan: dict, this_week_run_min: int, replan_from: date,
+def _goal_estimate(database: Database, plan: dict, this_week: dict, replan_from: date,
                    progression: str) -> dict | None:
     """`goal_date_estimate.estimate_pace_change` for the plan, or None without a goal date."""
     if not plan["target_date"]:
@@ -190,7 +190,7 @@ def _goal_estimate(database: Database, plan: dict, this_week_run_min: int, repla
     from backend.goal_date_estimate import estimate_pace_change  # here: it loads plan_generation
 
     [row] = database.execute("SELECT goal_type FROM plans WHERE id = ?", (plan["id"],))
-    return estimate_pace_change(plan, row["goal_type"], this_week_run_min, replan_from, progression)
+    return estimate_pace_change(plan, row["goal_type"], this_week, replan_from, progression)
 
 
 def estimate_pace(database: Database, user_id: str, plan: dict, progression: str, today: date) -> dict | None:
@@ -200,7 +200,7 @@ def estimate_pace(database: Database, user_id: str, plan: dict, progression: str
         return None
     replan_from = _replan_from(plan, today)
     baseline = _read_this_week(database, user_id, plan, replan_from)
-    return _goal_estimate(database, plan, baseline["week_total_run_min"], replan_from, progression)
+    return _goal_estimate(database, plan, baseline, replan_from, progression)
 
 
 def _save_statements(database: Database, user_id: str, plan: dict, pace_change_id: str, change: dict,

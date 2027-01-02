@@ -24,17 +24,16 @@ def _later_or_never(ready_by):
 
 
 def test_a_gentle_pace_is_ready_later_than_a_quicker_one_and_a_date_too_soon_says_how_late_and_what_go_faster_gives():
-    # A new runner's 5K one week out can't be reached at any pace: Go gently (habit, with its hold weeks and gentler
-    # rise) is ready later than Balanced, and the estimate says how many weeks late and what the next quicker pace gives.
+    # A new runner's 5K one week out can't be reached at any pace: Go gently (habit, with its more frequent deloads and
+    # gentler rise) is ready later than Balanced, and the estimate says how many weeks late and what the next quicker pace gives.
     habit = estimate_ready_date(_goal("5k", "habit", "new", 0, FIRST_SUNDAY))
     balanced = estimate_ready_date(_goal("5k", "balanced", "new", 0, FIRST_SUNDAY))
 
     assert (habit["start_date"], habit["latest_target_date"]) == (START.isoformat(), LATEST_TARGET)
     assert habit["fits"] is False and balanced["fits"] is False
     assert _later_or_never(habit["ready_by"]) > _later_or_never(balanced["ready_by"])
-    # With today's guesses Go gently never gets a new runner to 5K within 26 weeks: late at least from her goal date
-    # (29 Nov) to the day after the latest date (24 May), 176 days, rounded up to 26 weeks.
-    assert (habit["ready_by"], habit["weeks_late"]) == (None, 26)
+    # Ready in week 20 at Go gently: 19 weeks after a goal date at the end of week 1.
+    assert (habit["ready_by"], habit["weeks_late"]) == ("2027-04-11", 19)
     faster = habit["faster"]
     assert faster is not None and faster["progression"] in ("balanced", "goal_date")
     assert _later_or_never(faster["ready_by"]) < _later_or_never(habit["ready_by"])
@@ -46,7 +45,7 @@ def test_a_gentle_pace_is_ready_later_than_a_quicker_one_and_a_date_too_soon_say
     # A date the pace reaches in time fits: nothing late, and the ready date is on or before it.
     roomy = estimate_ready_date(_goal("5k", "balanced", "getting-back", 3, LATEST_TARGET))
     assert (roomy["fits"], roomy["weeks_late"]) == (True, 0)
-    # 60 min a week to 90 at the 10% rule, deloading in week 4: reached in week 7, ready the goal week's Sunday.
+    # 60 min a week to 100 and a 20-min longest run to 45, deloading in week 4: week 7, ready the goal week's Sunday.
     assert roomy["ready_by"] == "2027-01-17"
 
     # Build the habit (goal type) has no level to reach, so any date fits, even the first week's Sunday.
@@ -55,27 +54,35 @@ def test_a_gentle_pace_is_ready_later_than_a_quicker_one_and_a_date_too_soon_say
 
 
 # [A1] The week-by-week steps, with the tunable guesses pinned here so the stepping itself is what's checked:
-# a 50-min start, the pace's rise each week, habit's hold week (3) and the deload weeks adding nothing, the goal
-# week counted after the level is reached, and None once that's past 26 weeks.
-@pytest.mark.parametrize("goal_min, progression, weeks", [
-    (60, "balanced", 3),   # 50 → 60 (+20% under an hour): reached in week 2, ready in week 3
-    (60, "habit", 6),      # 50 → 55, week 3 holds, week 4 deloads, week 5 rebounds to 60.5: ready in week 6
-    (50, "habit", 2),      # already at the level: only the goal week
+# a 50-min start (so a longest run of 16.7), the pace's rise each week, the deload weeks adding nothing, the goal
+# week counted after both the week's level and the goal run are within reach.
+@pytest.mark.parametrize("goal_min, goal_run_min, progression, weeks", [
+    (60, 0, "balanced", 4),   # 50 → 58 → 66.7: reached in week 3, ready in week 4
+    (60, 0, "habit", 5),      # 50 → 55, week 3 deloads, week 4 rebounds to 60.5: ready in week 5
+    (50, 0, "habit", 2),      # already at the level: only the goal week
+    # Week 3 has the minutes, but its longest run (26.7) allows 31.7; week 4 deloads, week 5 (31.7) allows 36.7.
+    (60, 35, "balanced", 6),
 ])
-def test_weeks_to_goal_rises_at_the_paces_rate_and_hold_and_deload_weeks_add_nothing(
-        monkeypatch, goal_min, progression, weeks):
-    monkeypatch.setattr(goal_date_estimate, "GOAL_RUN_MIN", {"5k": goal_min, "10k": goal_min})
-    assert goal_date_estimate.weeks_to_goal("5k", progression, 50 * 60) == weeks
+def test_weeks_to_goal_rises_at_the_paces_rate_and_waits_for_the_goal_run_to_be_within_reach(
+        monkeypatch, goal_min, goal_run_min, progression, weeks):
+    _pin_goal(monkeypatch, goal_min, goal_run_min)
+    assert goal_date_estimate.weeks_to_goal("5k", progression, 50 * 60, 50 / 3) == weeks
 
 
-# Mid-plan (a pace change): the weeks keep the plan's own numbers, so deload and hold weeks fall where the plan has
+# Mid-plan (a pace change): the weeks keep the plan's own numbers, so deload weeks fall where the plan has
 # them, and the answer is the plan week she's ready in.
 @pytest.mark.parametrize("progression, first_week, weeks", [
-    ("balanced", 1, 6),   # 50 → 60 → 66, week 4 deloads, 72.6 in week 5: ready week 6
+    ("balanced", 1, 6),   # 50 → 58 → 66.7, week 4 deloads, 76.7 in week 5: ready week 6
 ])
 def test_weeks_to_goal_from_a_mid_plan_week_counts_the_plans_own_weeks(monkeypatch, progression, first_week, weeks):
-    monkeypatch.setattr(goal_date_estimate, "GOAL_RUN_MIN", {"5k": 72, "10k": 72})
-    assert goal_date_estimate.weeks_to_goal("5k", progression, 50 * 60, first_week) == weeks
+    _pin_goal(monkeypatch, 72, 0)
+    assert goal_date_estimate.weeks_to_goal("5k", progression, 50 * 60, 50 / 3, first_week) == weeks
+
+
+def _pin_goal(monkeypatch, week_min, goal_run_min):
+    """What a goal needs, in running minutes: a week of `week_min` and a goal run of `goal_run_min`."""
+    monkeypatch.setattr(goal_date_estimate, "GOAL_RUN_MIN", {"5k": week_min, "10k": week_min})
+    monkeypatch.setattr(goal_date_estimate, "GOAL_LONGEST_RUN_MIN", {"5k": goal_run_min, "10k": goal_run_min})
 
 
 def _pinned(monkeypatch, weeks_by_pace):
@@ -119,19 +126,20 @@ def test_no_goal_date_always_fits_even_when_the_pace_never_gets_there(monkeypatc
     assert (estimate["ready_by"], estimate["fits"], estimate["weeks_late"]) == (None, True, 0)
 
 
-# [A5] The pace sheet's guide mid-plan (a plan from Mon 16 Nov, real goal levels: 5K = 90 running minutes): the first
+# [A5] The pace sheet's guide mid-plan (a plan from Mon 16 Nov, real goal levels: 5K = a 100-min week and a 50-min run): the first
 # re-planned week rises once from this week's minutes unless the plan's own week number makes it a deload, she's
 # ready the week after reaching the level, a goal date on that Sunday fits, and a level never reached is late from
 # the day after the last estimated week. A habit goal has no level: ready in the first re-planned week.
-@pytest.mark.parametrize("goal_type, progression, this_week_min, replan_from, target, expected", [
-    ("5k", "balanced", 85, "2026-12-07", "2026-12-20", (False, 1, "2026-12-27")),  # week 4 deloads: 85 held
-    ("5k", "goal_date", 85, "2026-12-07", "2026-12-20", (True, 0, "2026-12-20")),  # deloads only in week 5
-    ("habit", "habit", 10, "2026-12-14", "2026-12-20", (True, 0, "2026-12-20")),
-    ("5k", "balanced", 0, "2026-11-30", "2027-01-31", (False, 18, None)),  # never: late to 31 May 2027
+@pytest.mark.parametrize("goal_type, progression, this_week_min, longest_min, replan_from, target, expected", [
+    ("5k", "balanced", 90, 42, "2026-12-07", "2026-12-20", (False, 1, "2026-12-27")),  # week 4 deloads: 90 held
+    ("5k", "goal_date", 90, 42, "2026-12-07", "2026-12-20", (True, 0, "2026-12-20")),  # deloads only in week 5
+    ("habit", "habit", 10, 10, "2026-12-14", "2026-12-20", (True, 0, "2026-12-20")),
+    ("10k", "habit", 0, 0, "2026-11-30", "2027-01-31", (False, 18, None)),  # never: late to 31 May 2027
 ])
 def test_a_pace_change_estimate_rises_from_this_weeks_minutes_in_the_plans_own_weeks(
-        goal_type, progression, this_week_min, replan_from, target, expected):
+        goal_type, progression, this_week_min, longest_min, replan_from, target, expected):
     plan = {"start_date": "2026-11-16", "target_date": target}
     estimate = goal_date_estimate.estimate_pace_change(
-        plan, goal_type, this_week_min, date.fromisoformat(replan_from), progression)
+        plan, goal_type, {"week_total_run_min": this_week_min, "longest_run_run_min": longest_min},
+        date.fromisoformat(replan_from), progression)
     assert (estimate["fits"], estimate["weeks_late"], estimate["ready_by"]) == expected

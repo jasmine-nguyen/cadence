@@ -29,7 +29,7 @@ from tests.support.fake_coros_api import unreadable_secret
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.plan_goals import onboarding_body, sample_goal
 from tests.support.plan_replies import (
-    HABIT_RUN_MINUTES, TEN_PERCENT_IN_WEEK_2, plan_with_strength, plan_with_workout, sample_plan,
+    HABIT_RUN_MINUTES, FIFTEEN_PERCENT_IN_WEEK_2, plan_with_strength, plan_with_workout, sample_plan,
 )
 from tests.support.strength_replies import (
     LIBRARY, OWNED, planned_sets, sample_strength_reply, sample_strength_workout, sample_upper_core_reply,
@@ -524,13 +524,13 @@ def test_save_plan_saves_an_active_plan_and_its_runs_as_watch_steps_and_strength
     long_run = by_day["2026-11-29"]  # week 1, Sunday
     assert (long_run["type"], long_run["session_type"]) == ("run", "long_easy_run")
 
-    intervals = by_day["2027-01-13"]  # week 8, Wednesday: walk 5, 4 × (hard 4.75 min, walk 2), walk 5
+    intervals = by_day["2027-01-06"]  # week 7, Wednesday: walk 5, 4 × (hard 4.5 min, walk 2), walk 5
     assert (intervals["type"], intervals["session_type"]) == ("run", "intervals")
     assert json.loads(intervals["steps_json"])[1] == {"repeat": 4, "steps": [
-        {"name": "Hard run", "duration_minutes": 4.75, "intensity_low": 148, "intensity_high": 162},
+        {"name": "Hard run", "duration_minutes": 4.5, "intensity_low": 148, "intensity_high": 162},
         {"name": "Easy walk", "duration_minutes": 2, "intensity_low": 90, "intensity_high": 120}]}
-    assert intervals["planned_duration_seconds"] == 2220
-    assert parse_steps(intervals["steps_json"])[1] == 37
+    assert intervals["planned_duration_seconds"] == 2160
+    assert parse_steps(intervals["steps_json"])[1] == 36
 
 
 # Each person's watch steps follow her own values: none saved means time-only steps, other values their own bands.
@@ -991,11 +991,11 @@ def test_a_goal_stored_without_the_pace_and_run_cap_saves_a_balanced_plan_with_n
 
 
 # [A5] The app's build keeps her pace from the stored goal to the planner's check: a Build the habit build whose reply
-# rises 10% in a week over an hour is asked again with the 5% rule named, and saves only a reply that keeps to it.
+# rises 15% in a week is asked again with its 10% limit named, and saves only a reply that keeps to it.
 @pytest.mark.parametrize("second_reply, saved", [
     (HABIT_RUN_MINUTES, True),
-    (TEN_PERCENT_IN_WEEK_2, False),
-], ids=["retry_keeps_to_the_habit", "retry_still_rises_10_percent"])
+    (FIFTEEN_PERCENT_IN_WEEK_2, False),
+], ids=["retry_keeps_to_the_habit", "retry_still_rises_15_percent"])
 def test_run_generation_retries_a_habit_plan_that_rises_too_fast_and_saves_only_one_that_keeps_to_it(
         backend_db, monkeypatch, capsys, second_reply, saved):
     from backend import plan_generation_runs
@@ -1005,13 +1005,13 @@ def test_run_generation_retries_a_habit_plan_that_rises_too_fast_and_saves_only_
     goal = sample_goal(progression="habit", max_run_min=45)
     run_id = plan_generation_runs.start_run(database, user_id, goal, datetime.now(timezone.utc), limits_exempt=True)
     monkeypatch.setattr(plan_generation, "sync_calendar", lambda *args, **kwargs: None)
-    client = FakeClient(texts=[json.dumps(sample_plan(run_minutes=TEN_PERCENT_IN_WEEK_2)),
+    client = FakeClient(texts=[json.dumps(sample_plan(run_minutes=FIFTEEN_PERCENT_IN_WEEK_2)),
                                json.dumps(sample_plan(run_minutes=second_reply))])
 
     plan_generation.run_generation(database, CREDS, run_id, date(2026, 11, 18), client=client)
 
     assert len(client.calls) == 2
-    assert "over the 5% rule" in client.calls[1]["messages"][2]["content"]
+    assert "over 10% or 5 min a week" in client.calls[1]["messages"][2]["content"]
     [run] = database.execute("SELECT status FROM plan_generation_runs WHERE id = ?", (run_id,))
     plans = database.execute("SELECT progression, max_run_min FROM plans WHERE user_id = ?", (user_id,))
     if saved:
@@ -1024,7 +1024,7 @@ def test_run_generation_retries_a_habit_plan_that_rises_too_fast_and_saves_only_
     [line] = [line for line in (output.out + output.err).splitlines() if ": plan call " in line]
     second = "ok" if saved else "invalid: weekly_volume"
     assert re.search(rf"\(tries: \d+ s invalid: weekly_volume; \d+ s {second}\)$", line), line
-    assert "5%" not in line and "min" not in line
+    assert "10%" not in line and "min" not in line
 
 
 # [A4] A plan saved after the app started the build (e.g. from the command line) is refused by the worker too:

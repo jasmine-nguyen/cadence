@@ -7,7 +7,7 @@ problems (empty when the reply passes).
 
 import json
 import sqlite3
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -26,7 +26,7 @@ from tests.support.strength_replies import (
     sample_strength_reply, sample_upper_core_reply, strength_request,
 )
 from tests.support.plan_replies import (
-    HABIT_RUN_MINUTES, RUN_MINUTES, TEN_PERCENT_IN_WEEK_2, change, plan_with, plan_with_strength, plan_with_workout,
+    HABIT_RUN_MINUTES, RUN_MINUTES, FIFTEEN_PERCENT_IN_WEEK_2, change, plan_with, plan_with_strength, plan_with_workout,
     pace_change_reply, plan_with_workouts, plan_without_week_field, easy_run_workout,
     sample_adjustment, sample_plan, sample_situation, walk_run_workout,
 )
@@ -43,7 +43,7 @@ def _minutes(week, per_run):
 
 
 PLAN_CASES = {
-    # Good: +20% while under 60 min a week, and the rebound after the week-4 deload.
+    # Good: 8 min a week while weeks are short, and the rebound after each deload.
     "valid": (sample_plan(), True),
     "upper_body_strength_next_to_a_run": (plan_with_strength("2026-11-24", "Upper body and core"), True),
     "unknown_session_type": (plan_with_workout(0, session_type="tempo"), False),
@@ -56,8 +56,8 @@ PLAN_CASES = {
     # The plan's leg days are written light: between Mon's and Wed's easy runs is fine, beside Sun's long run isn't.
     "leg_strength_between_easy_runs": (plan_with_strength("2026-11-24", "Legs and glutes"), True),
     "leg_strength_next_to_a_long_run": (plan_with_strength("2026-11-28", "Legs and glutes"), False),
-    "over_10_percent_above_60_min": (_minutes(6, 18), False),  # 64 → 72 min
-    "over_20_percent_under_60_min": (_minutes(2, 13), False),  # 40 → 52 min
+    "over_15_percent": (_minutes(6, 19), False),  # 64 → 76 min; each run is only 3 min longer
+    "over_8_min_in_a_short_week": (_minutes(2, 13), False),  # 40 → 52 min
 }
 
 ADJUSTMENT_CASES = {
@@ -423,10 +423,10 @@ def _short_week_1_plan(week_2_per_run, drop_wednesday=False, add_thursday=False,
 
 SHORT_WEEK_1_CASES = {
     "week_2_over_the_full_week_rise": (_short_week_1_plan(13), "week 2: 52 run min after 40"),
-    # A 30-min Sunday makes week 1 50: as a full week 50 + 1 × 10 = 60, so week 2 may hold 66 (+1 for rounding).
-    "a_long_run_in_week_1_counts_once": (_short_week_1_plan(16, sunday_run_min=30), None),
-    "a_long_run_in_week_1_doesnt_lift_week_2_further": (_short_week_1_plan(17, sunday_run_min=30),
-                                                        "week 2: 68 run min after 60"),
+    # A 15-min Sunday makes week 1 35: as a full week 35 + 1 × 10 = 45, so week 2 may hold 53 (+1 for rounding).
+    "a_long_run_in_week_1_counts_once": (_short_week_1_plan(13, sunday_run_min=15), None),
+    "a_long_run_in_week_1_doesnt_lift_week_2_further": (_short_week_1_plan(14, sunday_run_min=15),
+                                                        "week 2: 56 run min after 45"),
     "a_run_before_the_first_day": (sample_plan(), "outside the weeks to plan (2026-11-25"),
 }
 
@@ -1471,10 +1471,9 @@ HABIT = sample_goal(progression="habit")
 
 
 def _week_2_long_run(long_min):
-    """The habit plan with week 2 still at 84 running minutes (+5%), its Sunday run `long_min` of them: the long run
-    grows `long_min - 20` minutes after week 1's 20 (both its running and its total minutes)."""
-    rest = 84 - long_min
-    return _with_week_runs(HABIT_RUN_MINUTES, 2, (rest - 2 * (rest // 3), rest // 3, rest // 3, long_min))
+    """The Go gently plan with week 2's Sunday run `long_min` running minutes, its other runs 20 as in week 1: the
+    plan's first run past 20."""
+    return _with_week_runs(HABIT_RUN_MINUTES, 2, (20, 20, 20, long_min))
 
 
 def _with_week_runs(run_minutes, week, runs):
@@ -1486,30 +1485,87 @@ def _with_week_runs(run_minutes, week, runs):
         for index, run_min in zip(in_week, runs)})
 
 
-def _habit_plan_with_week_2_sunday(workout):
-    plan = sample_plan(run_minutes=HABIT_RUN_MINUTES)
-    return plan_with_workouts(HABIT_RUN_MINUTES, {
-        next(i for i, w in enumerate(plan["workouts"]) if w["date"] == workout["date"]): workout})
+def _research_plan(*weeks):
+    """A plan of 3 runs a week (Tue, Thu, Sun) at each week's running minutes; a week given as a list is a deload."""
+    workouts = [easy_run_workout(date(2026, 11, 23) + timedelta(weeks=index, days=offset), index + 1, minutes)
+                for index, runs in enumerate(weeks) for offset, minutes in zip((1, 3, 6), runs)]
+    return {"weeks_total": len(weeks), "workouts": workouts, "rationale": "From the research.", "weeks": [
+        {"week": index + 1, "title": "A steady week", "phase": "build", "deload": isinstance(runs, list),
+         "weekly_run_min": sum(runs), "focus": "Steady"} for index, runs in enumerate(weeks)]}
+
+
+def _three_runs(goal_type, weeks_total, **overrides):
+    target = date(2026, 11, 23) + timedelta(weeks=weeks_total, days=-1)
+    return sample_goal(goal_type=goal_type, run_days=3, weeks_total=weeks_total, target_date=target.isoformat(), **overrides)
+
+
+# The research report's three sample plans (docs/running-plan-research.md): running minutes of each run.
+RESEARCH_5K = ((20, 20, 20), (20, 20, 24), (21, 24, 28), [16, 16, 20], (20, 25, 33), (20, 27, 38), (22, 28, 43),
+               [15, 22, 30], (24, 30, 46), (20, 15, 50))
+RESEARCH_10K = ((20, 20, 20), (20, 20, 25), (21, 21, 30), [16, 16, 21], (21, 24, 35), (24, 27, 40), (27, 30, 45),
+                [20, 20, 33], (30, 30, 50), (32, 35, 55), (33, 35, 60), (20, 15, 65))
+RESEARCH_HABIT = ((20, 20, 20), (20, 20, 21), (21, 21, 24), [16, 16, 18], (21, 21, 24), (24, 24, 24), (24, 24, 25),
+                  (24, 24, 25))
+
+
+def _research_5k_with(week, runs):
+    return _research_plan(*RESEARCH_5K[:week - 1], runs, *RESEARCH_5K[week:])
+
+
+def _on_monday(plan, day):
+    """`plan` with its run on `day` a day earlier."""
+    earlier = (date.fromisoformat(day) - timedelta(days=1)).isoformat()
+    return dict(plan, workouts=[dict(w, date=earlier) if w["date"] == day else w for w in plan["workouts"]])
+
+
+RESEARCH_CASES = {
+    "the_5k_plan": (_research_plan(*RESEARCH_5K), _three_runs("5k", 10), None),
+    "the_10k_plan": (_research_plan(*RESEARCH_10K), _three_runs("10k", 12), None),
+    "the_habit_plan": (_research_plan(*RESEARCH_HABIT), _three_runs("habit", 8), None),
+    # The goal run is held to the same limit as every other: 46 min allows 51.
+    "a_goal_run_too_long": (_research_5k_with(10, (20, 15, 52)), _three_runs("5k", 10),
+                            "52 running min, after a longest of 46"),
+    "two_new_longest_runs_in_a_week": (_research_5k_with(2, (20, 22, 24)), _three_runs("5k", 10),
+                                       "a new longest run within 7 days"),
+    "a_deload_week_not_marked": (_research_5k_with(4, (16, 16, 20)), _three_runs("5k", 10),
+                                 "week 4: 4 weeks in a row without a deload; at least one in every 4"),
+    "a_deload_week_barely_easier": (_research_5k_with(4, [20, 21, 22]), _three_runs("5k", 10),
+                                    "week 4: a deload of 63 run min after 73"),
+    "a_deload_week_with_a_full_long_run": (_research_5k_with(4, [12, 12, 27]), _three_runs("5k", 10),
+                                           "week 4: a deload's longest run is 27 running min after 28"),
+    "three_runs_a_week_back_to_back": (_on_monday(_research_plan(*RESEARCH_5K), "2026-12-03"), _three_runs("5k", 10),
+                                       "2026-12-01: run days two days in a row"),
+}
+
+
+@pytest.mark.parametrize("reply, goal, problem", RESEARCH_CASES.values(), ids=RESEARCH_CASES)
+def test_the_research_plans_pass_and_each_limit_they_rest_on_is_checked(reply, goal, problem):
+    problems = check_new_plan(reply, goal)
+
+    assert (problems == []) if problem is None else any(problem in found for found in problems), problems
+
+
+def test_a_hard_session_in_a_deload_week_is_refused():
+    plan = sample_plan()
+    [index] = [i for i, w in enumerate(plan["workouts"]) if w["date"] == "2026-12-16"]  # week 4, Wednesday
+
+    assert any("week 4: an interval or fartlek session in a deload week" in found
+               for found in check_new_plan(plan_with_workout(index, session_type="fartlek"), sample_goal()))
 
 
 PROGRESSION_CASES = {
-    "habit_rises_10_percent_while_under_an_hour": (
-        sample_plan(run_minutes=(10, 11, 11, 10, 12, 12, 13, 14, 14, 15)), HABIT, True),
-    "habit_hold_week_rises_under_5_percent": (  # week 3: 84 → 88
-        sample_plan(run_minutes=(20, 21, 22, 20, 22, 22, 23, 24, 24, 25)), HABIT, False),
-    "habit_long_run_5_min_longer": (_week_2_long_run(25), HABIT, True),
-    "habit_long_run_6_min_longer": (_week_2_long_run(26), HABIT, False),
-    "habit_long_run_6_min_longer_in_walks_only": (_habit_plan_with_week_2_sunday(walk_run_workout(
-        date(2026, 12, 6), 2, total_min=36, run_min=21)), HABIT, False),  # 21 running min as the week's others
-    # Balanced and Reach my goal by the date keep the 10% rule; a goal without a progression (older builds) is Balanced.
-    "balanced_rises_10_percent_over_an_hour": (
-        sample_plan(run_minutes=TEN_PERCENT_IN_WEEK_2), sample_goal(progression="balanced"), True),
-    "no_progression_rises_10_percent_over_an_hour": (sample_plan(run_minutes=TEN_PERCENT_IN_WEEK_2), sample_goal(),
-                                                     True),
-    # The cap is on each run's whole minutes, walks included, any pace (the sample plan's longest: week 8's intervals,
-    # 19 running + 4 × 2 min walk recoveries + 10 walking = 37).
-    "every_run_within_the_cap": (sample_plan(), sample_goal(max_run_min=37), True),
-    "a_run_over_the_cap": (sample_plan(), sample_goal(max_run_min=36), False),
+    "habit_rises_within_10_percent": (sample_plan(run_minutes=HABIT_RUN_MINUTES), HABIT, True),
+    "habit_rises_15_percent": (sample_plan(run_minutes=FIFTEEN_PERCENT_IN_WEEK_2), HABIT, False),
+    "habit_long_run_3_min_longer": (_week_2_long_run(23), HABIT, True),
+    "habit_long_run_4_min_longer": (_week_2_long_run(24), HABIT, False),
+    # A goal without a progression (older builds) is Balanced.
+    "balanced_rises_15_percent": (
+        sample_plan(run_minutes=FIFTEEN_PERCENT_IN_WEEK_2), sample_goal(progression="balanced"), True),
+    "no_progression_rises_15_percent": (sample_plan(run_minutes=FIFTEEN_PERCENT_IN_WEEK_2), sample_goal(), True),
+    # The cap is on each run's whole minutes, walks included, any pace (the sample plan's longest: week 7's intervals,
+    # 18 running + 4 × 2 min walk recoveries + 10 walking = 36).
+    "every_run_within_the_cap": (sample_plan(), sample_goal(max_run_min=36), True),
+    "a_run_over_the_cap": (sample_plan(), sample_goal(max_run_min=35), False),
     "a_habit_run_over_the_cap": (sample_plan(run_minutes=HABIT_RUN_MINUTES), dict(HABIT, max_run_min=30), False),
 }
 
@@ -1611,14 +1667,14 @@ def test_the_coach_and_check_ins_keep_to_the_plans_progression_and_run_cap(check
         assert any(expected in found for found in problems), problems
 
 
-def test_a_habit_plans_coach_is_never_told_the_plan_rises_10_percent():
+def test_a_habit_plans_coach_is_told_its_own_weekly_rise_not_balanceds():
     run_made_longer, _, problem = ADDED_TIME_CASES["nightly_run_made_longer"]
 
     problems = check_adjustment(run_made_longer, _at_pace(WEEK_EDGE, "habit"))
 
     assert any(problem in found for found in problems), problems
-    assert not any("10% a week" in found for found in problems), problems
-    assert any("5%" in found for found in problems), problems
+    assert not any("15%" in found for found in problems), problems
+    assert any("up to 10% or 5 min a week" in found for found in problems), problems
 
 
 # A pace change on Wed 25 Nov, in week 2 of a plan from Mon 16 Nov to Sun 13 Dec: weeks 3-4 re-planned from Mon 30 Nov
@@ -1635,7 +1691,7 @@ PACE_SITUATION = {
     "runs_before_replan": [{"date": "2026-11-27", "session_type": "run"}, {"date": "2026-11-29", "session_type": "run"}],
 }
 BALANCED = {"name": "balanced", "max_run_min": None}
-# This week's runs had walks: its longest was 40 min, 30 of them running. No cap, so only the long-run step limits.
+# This week's runs had walks: its longest was 40 min, 30 of them running. No cap, so only the single-run limit holds.
 LONGER_THIS_WEEK = {"progression": {"name": "habit", "max_run_min": None}, "this_week": {
     "week_total_min": 160, "week_total_run_min": 120, "longest_run_min": 40, "longest_run_run_min": 30}}
 
@@ -1671,14 +1727,11 @@ PACE_CASES = {
     "three_in_a_row_with_the_runs_before": (pace_change_reply(), dict(PACE_SITUATION, runs_before_replan=[
         {"date": "2026-11-28", "session_type": "run"}, {"date": "2026-11-29", "session_type": "run"}]),
         "2026-11-28: three run days in a row"),
-    # Habit: week 3 is a hold week, so no more than this week's 120 running minutes (124 is within 5%).
-    "a_hold_week_after_this_week": (pace_change_reply(run_min=(31, 31)), PACE_SITUATION,
-                                    "week 3: 124 run min; a hold week, at most the week before's 120"),
-    "faster_over_10_percent_of_this_week": (pace_change_reply(run_min=(35, 35)), dict(PACE_SITUATION, progression=BALANCED),
-                                            "week 3: 140 run min after 120; over the 10% rule"),
-    "habit_long_run_6_min_over_this_weeks": (_with_workout(pace_change_reply(run_min=(28, 28)), 0, **easy_run_workout(
-        date(2026, 11, 30), 3, 36)), dict(PACE_SITUATION, **LONGER_THIS_WEEK),
-        "week 3: longest run 36 running min after 30"),
+    "a_run_longer_than_this_weeks_longest_allows": (_with_workout(pace_change_reply(run_min=(28, 28)), 3, **easy_run_workout(
+        date(2026, 12, 6), 3, 34)), dict(PACE_SITUATION, **LONGER_THIS_WEEK),
+        "2026-12-06: 34 running min, after a longest of 30"),
+    "faster_over_15_percent_of_this_week": (pace_change_reply(run_min=(35, 35)), dict(PACE_SITUATION, progression=BALANCED),
+                                            "week 3: 140 run min after 120; over 15% or 8 min a week"),
 }
 
 
