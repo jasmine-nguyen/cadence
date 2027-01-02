@@ -12,13 +12,14 @@ from datetime import date, datetime, timedelta
 
 import pytest
 
-from backend import speediance_client
+from backend import speediance_api, speediance_client
 from backend.coros_client import MELBOURNE
 from backend.nightly_failure_reasons import Reason, alarm_message, reason_for
 from backend.strength_pushes import StrengthPushError, mark_done_from_machine, push_name, push_strength_workouts
 from tests.support.core_rows import paired_sends, plan_row, seed_user_with_plan, strength_workout_row
 from tests.support.database import RacingDatabase
-from tests.support.fake_speediance_cli import SPEEDIANCE_CREDS, FakeSpeedianceCli, install_fake_tool
+from tests.support.fake_speediance_api import FakeSpeedianceApi, save_cli_session
+from tests.support.fake_speediance_cli import SPEEDIANCE_CREDS, FakeSpeedianceCli, install_fake_tool, signed_out_tool
 from tests.support.strength_replies import save_shortlist_and_strength_day, sample_strength_workout
 
 TODAY = date(2026, 12, 5)
@@ -73,13 +74,13 @@ def test_tomorrows_workout_is_sent_once_with_its_date_and_focus_and_a_changed_wo
     assert len(cli.calls) == 1
     assert any("already sent" in line for line in lines)
 
-    # The coach's workout for that day changed: the new one goes as v2 and the old one is named for removal.
+    # The coach's workout for that day changed: the new one goes as v2 (the night's removal step takes the old one).
     changed = sample_strength_workout(sets_per_exercise=2)
     database.execute("UPDATE workouts SET steps_json = ? WHERE type = 'strength' AND id = 'tomorrow'", (json.dumps(changed),))
     lines = push_strength_workouts(database, SPEEDIANCE_CREDS, user_id, TODAY, run=cli)
     assert len(cli.calls) == 2
     assert _sent_plan(cli)[1] == {"name": f"{NAME} · v2", "exercises": changed["exercises"]}
-    assert any(f"{NAME} needs removing in the Speediance app" in line for line in lines)
+    assert lines == [f"sent {NAME} · v2"]
     assert _pushes(database, user_id) == [("2026-12-06", NAME, 1, "sent"), ("2026-12-06", f"{NAME} · v2", 2, "sent")]
 
 
@@ -293,6 +294,25 @@ def test_a_day_sent_twice_is_marked_done_once_by_either_name_and_the_count_says_
     assert machine.calls[0][1]["timeout"] == 45  # the machine read fits the night's 900 s budget
 
 
+def test_a_session_hidden_by_an_ended_speediance_sign_in_is_still_found_and_the_day_marked_done(
+    backend_db, monkeypatch, tmp_path
+):
+    # Speediance ended the saved sign-in (code 90): the tool lists nothing until it signs in again.
+    database = backend_db[0]
+    install_fake_tool(monkeypatch, tmp_path)
+    monkeypatch.setenv("SPEEDIANCE_TOKEN_CACHE", str(tmp_path / "token.json"))
+    save_cli_session(SPEEDIANCE_CREDS, "session-token-1", "4242-secret-user-id")
+    monkeypatch.setattr(speediance_api, "NO_REDIRECT_OPENER", FakeSpeedianceApi(
+        {"app/v4/customTrainingTemplate/appPage": {"code": 90, "data": None}}))
+    user_id = _her_plan_with_a_strength_day(database, day="2026-12-05")
+    push_strength_workouts(database, SPEEDIANCE_CREDS, user_id, date(2026, 12, 4), run=FakeSpeedianceCli(stdout="null"))
+    machine = signed_out_tool(SPEEDIANCE_CREDS, json.loads(_machine_sessions("Cadence · 2026-12-05 · Legs")))
+
+    assert mark_done_from_machine(database, SPEEDIANCE_CREDS, user_id, TODAY, run=machine) == [
+        "strength: 1 marked done from the machine"]
+    assert machine.cache_at_each_run == [True, False]
+
+
 @pytest.mark.parametrize("stdout", ["{not json", '{"title": "x"}', "[1, 2]"],
                          ids=["not json", "an object, not a list", "rows that aren't objects"])
 def test_an_unreadable_machine_reply_marks_nothing_and_never_raises(backend_db, monkeypatch, tmp_path, stdout):
@@ -415,7 +435,7 @@ def test_a_send_that_may_have_reached_the_machine_stays_failed_and_is_never_sent
     assert retry.calls == []
 
 
-def test_a_workout_changed_back_is_sent_again_and_a_failed_old_send_may_need_removing(backend_db, monkeypatch, tmp_path):
+def test_a_workout_changed_back_is_sent_again_as_the_next_version_after_a_failed_send(backend_db, monkeypatch, tmp_path):
     database = backend_db[0]
     install_fake_tool(monkeypatch, tmp_path)
     user_id = _her_plan_with_a_strength_day(database)
@@ -429,12 +449,11 @@ def test_a_workout_changed_back_is_sent_again_and_a_failed_old_send_may_need_rem
     push_with(first, cli)
     push_with(second, cli)
     # Back to the first workout: the machine's latest copy is the second, so the first goes again as v3.
-    assert push_with(first, cli) == [f"strength: {NAME} · v2 needs removing in the Speediance app", f"sent {NAME} · v3"]
+    assert push_with(first, cli) == [f"sent {NAME} · v3"]
     with pytest.raises(StrengthPushError):
         push_with(second, FakeSpeedianceCli(returncode=1))
-    # The failed v4 may or may not be on the machine.
-    assert push_with(first, cli) == [f"strength: {NAME} · v4 may need removing in the Speediance app",
-                                     f"sent {NAME} · v5"]
+    # The failed v4 may or may not be on the machine: it counts as a version all the same.
+    assert push_with(first, cli) == [f"sent {NAME} · v5"]
     assert [(version, status) for _, _, version, status in _pushes(database, user_id)] == [
         (1, "sent"), (2, "sent"), (3, "sent"), (4, "failed"), (5, "sent")]
 
@@ -475,7 +494,7 @@ def test_a_send_from_a_removed_plan_still_counts_for_a_new_plans_day_on_that_dat
 
     if changed:
         assert _sent_plan(cli)[1:] == [{"name": f"{NAME} · v2", "exercises": workout["exercises"]}]
-        assert any(f"{NAME} needs removing in the Speediance app" in line for line in lines)
+        assert lines == [f"sent {NAME} · v2"]
     else:
         assert len(cli.calls) == 1  # never sent a second time: Speediance would make a second copy
         assert any("already sent" in line for line in lines)

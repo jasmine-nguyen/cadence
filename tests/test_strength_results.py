@@ -20,7 +20,7 @@ from backend.strength_results import best_set, read_strength_results, save_stren
 from tests.support.commands import command_exit_code
 from tests.support.core_rows import seed_user_with_plan, strength_push_rows, strength_workout_row
 from tests.support.fake_speediance_api import FakeSpeedianceApi, save_cli_session
-from tests.support.fake_speediance_cli import SPEEDIANCE_CREDS, FakeSpeedianceCli, install_fake_tool
+from tests.support.fake_speediance_cli import SPEEDIANCE_CREDS, FakeSpeedianceCli, install_fake_tool, signed_out_tool
 from tests.support.strength_replies import save_shortlist_and_strength_day, sample_strength_workout
 
 TODAY = date(2026, 12, 5)
@@ -365,6 +365,19 @@ def test_a_failed_session_list_is_one_line_and_saves_nothing(backend_db, monkeyp
 
     assert lines == ["strength: results read failed (SpeedianceCliError)"]
     assert (api.requests, read_strength_results(database, "day")) == ([], None)
+
+
+def test_a_session_hidden_by_an_ended_speediance_sign_in_is_still_saved(backend_db, monkeypatch, tmp_path):
+    # Speediance ended the saved sign-in (code 90): the tool lists nothing until it signs in again.
+    database = backend_db[0]
+    user_id = _a_sent_leg_day(database, monkeypatch, tmp_path)
+    api = FakeSpeedianceApi({"app/v4/customTrainingTemplate/appPage": {"code": 90, "data": None},
+                             DETAIL_PATH: DETAIL_REPLY})
+    machine = signed_out_tool(SPEEDIANCE_CREDS, _sessions(f"Cadence · {DAY} · Legs"))
+
+    assert _save(monkeypatch, database, user_id, TODAY, run=machine, api=api).lines == [
+        "strength: results saved for 1 session(s)"]
+    assert read_strength_results(database, "day") == WHAT_SHE_LIFTED
 
 
 def _requested(api):

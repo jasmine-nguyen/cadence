@@ -622,3 +622,10 @@ This sends real weights to her GM2. Items 1 and 2 block the merge.
    - Read side, after the session: on one two-handle exercise and on the rope she left unchanged, the weight the machine showed per handle while she lifted equals the weight in the strength page's "What you lifted" for that session, in kg.
    - If the send side doesn't match, fix `SPEEDIANCE_WEIGHT_TO_KG` or the send before the session after. If the two-handle reading is double, halve two-handle reads (or file a fix card) before the session after.
 3. [ ] **Plan shows the new weights.** The night after that session, Plan's next day of that focus shows each exercise one step up where she hit every rep at the planned weight (0.5 kg on handles and the rope, 1 kg on the barbell), her own weight where she changed it on the machine, and the same weight where she missed reps. The night's log says `strength: next weights set on N day(s)`, never a weight.
+
+## Removing old workouts from the Gym Monster (CAD-197)
+
+After the first real night that prints `strength: removed <name> from the Gym Monster`:
+
+1. [ ] **Gone, and nothing else.** In the Speediance app and on the machine, that workout is gone, and every other workout (tomorrow's, done ones, her own) is still there.
+2. [ ] **Still untested: a done workout's session record.** Cadence keeps any workout whose session she did, because we don't know whether deleting it also deletes the session from her history. Until someone tests that on a spare workout, leave this rule as it is.

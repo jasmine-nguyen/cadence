@@ -134,8 +134,7 @@ off her shortlist sends nothing and fails the night after the sync like a failed
 (`run_nightly: strength push failed (no exercises for tomorrow)` or `(an exercise isn't on the shortlist)`; see
 "Strength day without exercises" below). Only the latest send counts: if the coach's workout for that day changed
 after it was sent (even back to an earlier one), the new one goes as the next version (`… · v2`, `… · v3`)
-and the night prints `strength: <old name> needs removing in the Speediance app` (there's no delete
-command), or `may need removing` when that old send didn't finish as `sent`. A failed send fails the night
+and that night's removal step (below) takes the old one off the machine. A failed send fails the night
 after the sync (`run_nightly: strength push failed (exit N)`, so the failure email says why). When the tool certainly
 created nothing (refused login 2, usage 64, bad plan 65, config 78, or the tool not found, 127) its record
 is deleted, so a rerun that evening sends it (see below); no later night does: each night sends only
@@ -149,6 +148,31 @@ Only if it isn't, delete that person's unfinished record for that day, in both t
 `DELETE FROM strength_push_history WHERE user_id = '<user id>' AND scheduled_date = '<date>' AND status IN ('failed', 'sending');`
 then rerun the nightly check after 22:00 and before midnight Melbourne, as below. A practice run passes it through the tool's dry run and prints
 `would send …`.
+
+#### Removing workouts that no longer belong
+
+Last in the night, after the strength send (even a failed or crashed one), `backend/gym_workout_removals.py` deletes
+sent GM2 workouts that no longer belong: for a date from 13 days ago to tomorrow, a send (`sent` or `failed`, never
+`sending`) with a newer `sent` version for that date, or one whose date has no strength day still planned or done
+(skipped, moved by the week shift, or replaced). Kept: a day still planned after its date, a date whose day was
+replaced by another (until a newer version goes), and any workout whose session she did (its day is done or has
+saved sets, or the machine has a session with its name; we don't yet know whether deleting a done workout also
+removes its session record). Older leftovers, and those from before this step, are removed by hand.
+
+Only a workout whose exact name is in that person's `strength_push_history` is deleted, one id per request
+(`DELETE app/customTrainingTemplate?ids=…`), then her workout list is read again (up to 3 times, 3 s apart) to
+confirm; then `strength_push_history.removed_at` is set and the night prints `strength: removed <name> from the Gym
+Monster`. A name not in her list is recorded as gone, quietly. Anything that fails prints
+`strength: <name> needs removing in the Speediance app` (`may need` for a failed send), is tried again the next night
+and never fails it (`strength: gym workout removal failed (<Type>)` for an unexpected error). With nothing to remove it
+never contacts Speediance; a practice run prints `would remove <name>` and contacts nothing. The step has about 60 s.
+
+Speediance can end the saved sign-in (code 90 `offline`, e.g. after the account was opened elsewhere; 91 expired).
+The tool signs in again only on 91 and, on 90, its session list comes back empty with a warning. So every read of her
+sessions (mark done from the machine, the results save, this step) goes through `speediance_api.read_machine_sessions`:
+on an empty list it reads her workout list once and, only if that says signed out (90, 91 or HTTP 401), drops the
+token cache and runs the tool once more, which signs in. The removal step does the same when its first request is
+signed out. No extra sign-in otherwise, as each may sign her phone app out.
 
 #### Failed strength send: rerun that evening
 
@@ -712,8 +736,7 @@ and the night still reports the earlier one.
   prints one line, never the reason or why it was let go:
   `run_nightly: missed session let go, no planner call`, `run_nightly: missed session moved <from> → <to>, N after it a
   day later, no planner call`, `run_nightly: missed session can't shift this week, let go, no planner call`
-  (a shifted strength day already sent to the GM2 for today adds `; strength: <name> needs removing in the
-  Speediance app`) or
+  (a shifted strength day already sent to the GM2 for today is removed by that night's removal step) or
   `run_nightly: the plan changed meanwhile (another change saved first); nothing saved` (`skipped` for a skip; `would …` in a practice run).
   With nothing to handle it prints `run_nightly: everything matches, no planner call`; a rerun after a move prints
   `run_nightly: already adjusted tonight, no planner call`.

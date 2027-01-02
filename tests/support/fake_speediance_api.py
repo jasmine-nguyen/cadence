@@ -9,7 +9,9 @@ from backend.speediance_client import cli_environment
 
 
 class FakeSpeedianceApi:
-    """Stands in for the opener: answers by path (an exception is raised), records each request."""
+    """Stands in for the opener: answers by path (an exception is raised), records each request (its method is
+    `request.get_method()`). A reply may be a callable, given the request, so it can change over calls (e.g. a list
+    that no longer holds a deleted workout)."""
 
     def __init__(self, replies):
         self.replies = replies
@@ -18,6 +20,8 @@ class FakeSpeedianceApi:
     def open(self, request, timeout):
         self.requests.append(request)
         reply = self.replies[urllib.parse.urlsplit(request.full_url).path.removeprefix("/api/")]
+        if callable(reply):
+            reply = reply(request)
         if isinstance(reply, Exception):
             raise reply
         return _Response(json.dumps(reply).encode())
