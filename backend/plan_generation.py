@@ -50,6 +50,7 @@ from backend.cli_errors import cli_failures, resolve_user_id
 from backend.coach_calls import CLIENT_TIMEOUT_S, MIN_RETRY_S, ask_coach, call_line, describe_call
 from backend.coros_client import MELBOURNE, CorosSession
 from backend.db import Database, TursoSqlError, backend_name, connect
+from backend.goal_run import goal_run_targets, read_easy_min_per_km
 from backend.plan_cleanup import retire_or_remove_statements
 from backend.plan_pause import BUILD_ALLOWANCE, earliest_change_day
 from backend.plan_validation import (
@@ -536,7 +537,9 @@ def run_generation(database: Database, secrets: dict, run_id: str, today: date, 
             secrets = user_credentials(database, secrets, user_id)  # her stored logins, never the secret's
             coros = CorosSession(secrets)  # one sign-in for today's runs and the sync
             goal = dict(goal, held_before_start=read_held_before_start(database, user_id, goal_first_day(goal), today,
-                                                                       coros), heart_rate=read_heart_rate(database, user_id))
+                                                                       coros), heart_rate=read_heart_rate(database, user_id),
+                        goal_run=goal_run_targets(goal["goal_type"], goal.get("progression", DEFAULT_PROGRESSION),
+                                                  read_easy_min_per_km(database, user_id, today)))
         asked_at = time.monotonic()
         result = generate_plan(secrets, goal, client)
         strength_budget_s = CLIENT_TIMEOUT_S - (time.monotonic() - asked_at)  # the plan call's 540 s, shared
@@ -636,6 +639,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Coach: {choice[0]} {choice[1]} (this run only)")
         tasks = ("new_plan",) if args.dry_run else ("new_plan", "strength_workout")
         secrets = fill_from_env(get_secrets(), workout_planners.task_keys(*tasks, choice=choice))
+        goal = dict(goal, goal_run=goal_run_targets(goal["goal_type"], goal["progression"], None))
         if not args.dry_run:  # every refusal comes before the paid call
             database = connect(secrets)
             print(f"database: {backend_name(database)}")
@@ -644,7 +648,9 @@ def main(argv: list[str] | None = None) -> int:
             secrets = user_credentials(database, secrets, user_id)
             coros = CorosSession(secrets)  # one sign-in for today's runs and the sync
             goal = dict(goal, held_before_start=read_held_before_start(
-                database, user_id, goal["first_day"], today, coros), heart_rate=read_heart_rate(database, user_id))
+                database, user_id, goal["first_day"], today, coros), heart_rate=read_heart_rate(database, user_id),
+                goal_run=goal_run_targets(goal["goal_type"], goal["progression"],
+                                          read_easy_min_per_km(database, user_id, today)))
         stage.name = "plan generation"
         result = generate_plan(secrets, goal, choice=choice)
         print(format_plan(result))

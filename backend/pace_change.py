@@ -21,6 +21,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from backend import plan_generation_runs
 from backend.db import Database
+from backend.goal_run import goal_run_targets, read_easy_min_per_km
 from backend.plan_generation_runs import fail_stale_runs
 from backend.plan_overview import coach_job_refusal, last_plan_day, plan_last_day, read_coach_state
 from backend.planned_workouts import (
@@ -135,8 +136,9 @@ def build_pace_situation(database: Database, user_id: str, plan: dict, today: da
     split = check_weekly_split(plan["days_per_week"], plan["strength_days_per_week"])
     replan_from, last_day = _replan_from(plan, today), _last_day(database, plan)
     baseline = _read_this_week(database, user_id, plan, replan_from)
-    estimate = _goal_estimate(database, plan, baseline, replan_from, progression)
-    runs =[row for row in read_plan_workouts(database, user_id, plan["id"], replan_from.isoformat(), _FAR_FUTURE)
+    goal_type, easy_min_per_km = _read_goal(database, user_id, plan, today)
+    estimate = _goal_estimate(goal_type, plan, baseline, replan_from, progression, easy_min_per_km)
+    runs = [row for row in read_plan_workouts(database, user_id, plan["id"], replan_from.isoformat(), _FAR_FUTURE)
             if row["status"] == "planned"]
     first_week = plan_week(start, replan_from)
     weeks = database.execute("SELECT week, title, phase, deload, focus FROM plan_weeks WHERE plan_id = ? AND week >= ?"
@@ -167,6 +169,7 @@ def build_pace_situation(database: Database, user_id: str, plan: dict, today: da
         "runs_before_replan": [{"date": run["date"], "session_type": "run"} for run in baseline["runs_before"]],
         "heart_rate": read_heart_rate(database, user_id),
         "recovery": read_recovery_summary(database, user_id, today),
+        "goal_run": goal_run_targets(goal_type, progression, easy_min_per_km),
     }
     if estimate:  # a hint for goal_shift_days only, never checked
         situation["goal_date_estimate"] = {"fits": estimate["fits"], "weeks_late": estimate["weeks_late"]}
@@ -182,15 +185,18 @@ def _read_this_week(database: Database, user_id: str, plan: dict, replan_from: d
     return read_week_baseline(database, user_id, plan, measured, replan_from)
 
 
-def _goal_estimate(database: Database, plan: dict, this_week: dict, replan_from: date,
-                   progression: str) -> dict | None:
+def _goal_estimate(goal_type: str, plan: dict, this_week: dict, replan_from: date, progression: str,
+                   easy_min_per_km: float | None) -> dict | None:
     """`goal_date_estimate.estimate_pace_change` for the plan, or None without a goal date."""
-    if not plan["target_date"]:
-        return None
     from backend.goal_date_estimate import estimate_pace_change  # here: it loads plan_generation
 
+    return estimate_pace_change(plan, goal_type, this_week, replan_from, progression, easy_min_per_km)
+
+
+def _read_goal(database: Database, user_id: str, plan: dict, today: date) -> tuple[str, float | None]:
+    """The plan's goal type and her own easy pace (`goal_run.read_easy_min_per_km`)."""
     [row] = database.execute("SELECT goal_type FROM plans WHERE id = ?", (plan["id"],))
-    return estimate_pace_change(plan, row["goal_type"], this_week, replan_from, progression)
+    return row["goal_type"], read_easy_min_per_km(database, user_id, today)
 
 
 def estimate_pace(database: Database, user_id: str, plan: dict, progression: str, today: date) -> dict | None:
@@ -200,7 +206,8 @@ def estimate_pace(database: Database, user_id: str, plan: dict, progression: str
         return None
     replan_from = _replan_from(plan, today)
     baseline = _read_this_week(database, user_id, plan, replan_from)
-    return _goal_estimate(database, plan, baseline, replan_from, progression)
+    goal_type, easy_min_per_km = _read_goal(database, user_id, plan, today)
+    return _goal_estimate(goal_type, plan, baseline, replan_from, progression, easy_min_per_km)
 
 
 def _save_statements(database: Database, user_id: str, plan: dict, pace_change_id: str, change: dict,

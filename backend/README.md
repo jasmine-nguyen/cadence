@@ -1500,7 +1500,7 @@ week by week from her starting weekly running minutes to the goal's, at the pace
 (`plan_validation.weekly_rise_limit_s`), with a deload every `DELOAD_EVERY` weeks adding nothing, and until the goal run is within the single-run limit; the week after a deload rebounds (`rebound_baselines`). The goal week counts as one more.
 `readyBy` is that week's Sunday, null past 26 weeks; `faster` is the next quicker pace that's ready sooner. The
 starting and goal minutes are guesses in the constants block at the top of the file (`START_RUN_MIN`,
-`GOAL_RUN_MIN`, `GOAL_LONGEST_RUN_MIN`, for an easy pace of 10 min a km): tune them against a real build. The run cap isn't modelled.
+`START_RUN_MIN_PER_CURRENT_RUN`); the goal's come from her own easy pace (`goal_run.py`): tune them against a real build. The run cap isn't modelled.
 
 - **One at a time, never retried:** a unique index allows one running build per
   user, the API refuses (409) when a plan exists, and Lambda's async retries are

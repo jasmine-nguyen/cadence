@@ -15,11 +15,14 @@ import pytest
 
 from backend import calendar_sync, coach_calls, db, plan_generation, workout_planners
 from backend.exercise_catalog import refresh_exercise_catalog
+from backend.goal_run import goal_run_targets
 from backend.planned_workouts import parse_steps
 from backend.workout_planner import NEW_PLAN_JSON_SCHEMA
 from tests.support.account_logins import KEY_SECRETS, STORED_COROS, store_login
 from tests.support.commands import command_exit_code
-from tests.support.core_rows import JAS_HEART_RATE, new_id, plan_row, set_heart_rate, strength_workout_row, user_row
+from tests.support.core_rows import (
+    JAS_HEART_RATE, finished_easy_run, new_id, plan_row, set_heart_rate, strength_workout_row, user_row,
+)
 from tests.support.core_rows import strength_push_rows, watch_walk_row, workout_row
 from tests.support.fake_claude_client import (
     FakeClient, RunsDuringCall, sent_strength_request, use_claude_client,
@@ -356,7 +359,8 @@ def test_main_dry_run_asks_with_the_settings_goal_and_writes_nothing(env_claude_
     (creds, goal, choice), = seen
     assert choice is None  # the task table's coach
     assert creds["CLAUDE_API_KEY"] == "sk-from-env"
-    assert goal == sample_goal(start_date="2026-11-30", target_date="2027-02-07", age=47, health_conditions=["asthma"])
+    assert goal == sample_goal(start_date="2026-11-30", target_date="2027-02-07", age=47, health_conditions=["asthma"],
+                               goal_run=goal_run_targets("5k", "balanced", None))
     out = capsys.readouterr().out
     assert "(10 weeks)" in out
     assert "asthma" not in out
@@ -614,7 +618,9 @@ def test_main_saves_a_new_plan_when_an_old_plans_planned_run_is_before_the_start
     old_plan = new_id()
     database.batch([plan_row(old_plan, user_id, status="finished"),
                     workout_row(user_id, old_plan, day="2026-11-22"),  # the Sunday before the start
-                    workout_row(user_id, None, day="2026-11-21", status="completed")])  # a run she did, two days before
+                    workout_row(user_id, None, day="2026-11-21", status="completed"),  # a run she did, two days before
+                    *[workout_row(user_id, old_plan, **finished_easy_run(date(2026, 11, 18), days_ago, 13))
+                      for days_ago in (2, 4)]])
     set_heart_rate(database, user_id)
     config, asked, synced = _wire_main(database, tmp_path, monkeypatch, PLAN_RESULT)
 
@@ -624,6 +630,7 @@ def test_main_saves_a_new_plan_when_an_old_plans_planned_run_is_before_the_start
     # Her run days just before the start go to the planner (the leftover planned run was never on the watch).
     assert asked[0]["held_before_start"] == [{"date": "2026-11-21", "session_type": "run"}]
     assert asked[0]["heart_rate"] == JAS_HEART_RATE  # her own values, for the coach's targets
+    assert (asked[0]["goal_run"]["run_min"], asked[0]["goal_run"]["pace_measured"]) == (65, True)  # her own pace
     assert len(database.execute("SELECT id FROM plans WHERE user_id = ? AND status = 'active'", (user_id,))) == 1
 
 
@@ -1716,6 +1723,7 @@ def test_run_generation_holds_the_new_plans_first_days_to_her_days_just_before_t
         assert ('"held_before_start": []' in client.calls[0]["messages"][0]["content"]) is not any(
             entry[4:] for entry in held)  # only the light leg day is held
         assert '"heart_rate": null' in client.calls[0]["messages"][0]["content"]  # no values saved: effort targets
+        assert '"run_min": 50' in client.calls[0]["messages"][0]["content"]  # a 5K at the usual pace: no runs to tell
     else:  # refused, retried once with the problem, then nothing saved
         assert (run["status"], len(client.calls)) == ("failed", 2), backend_name
         assert problem in json.dumps(client.calls[1]["messages"])

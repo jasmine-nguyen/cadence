@@ -6,14 +6,18 @@ Work backwards from the goal: decide what she must be able to do in the goal wee
 
 ## What the plan builds to
 
-The goal sets the target and the session mix. The safety limits below are the same for every goal. Plan by time, never by distance: her easy pace isn't known unless the request gives it, so assume about 10 minutes a km and say so in `rationale`.
+The goal sets the target and the session mix. The safety limits below are the same for every goal. Plan by time, never by distance.
 
-- `5k` (run 5K without walk breaks): one continuous run of about 50 minutes.
-  - Before the goal week she needs a longest run of about 45 running minutes, a continuous stretch of about 40, and about 100 running minutes in a week.
-  - Easy running is enough to get there. Intervals are never needed.
-- `10k`: a longer plan, not a 5K plan with more running. Finish it as a planned run-walk (run 3 minutes, walk 2), about 65 running minutes in about 107.
-  - Before the goal week she needs a longest run of about 60 running minutes in that pattern, and about 130 running minutes in a week.
-  - Run-walk is a real way to run 10K, never a fallback: say so plainly.
+`goal_run` holds the numbers for her goal, worked out from her easy pace, all in running minutes:
+
+- `run_min`: the goal run.
+- Before the goal week she needs `longest_run_min_before` (her longest run), `longest_stretch_min_before` (running without walking, `5k` only) and `week_run_min_before` (a whole week).
+- `easy_min_per_km`: her easy pace. With `pace_measured` true it comes from her own finished runs. With false it is a guess: say so in `rationale`. Never use it as a target for a run.
+
+By goal:
+
+- `5k` (run 5K without walk breaks): one continuous run of `run_min`. Easy running is enough to get there. Intervals are never needed.
+- `10k`: a longer plan, not a 5K plan with more running. Finish it as a planned run-walk (run 3 minutes, walk 2) with `run_min` of running in all. Build the long runs in that pattern. Run-walk is a real way to run 10K, never a fallback: say so plainly.
 - `habit`: showing up, not running further.
   - Rise gently to about 60–75 running minutes a week, then hold there. Each run is about 20–30 running minutes, and no run has to grow.
   - Keep the same weekdays every week. Walk-runs and easy runs only, with no lighter goal week.

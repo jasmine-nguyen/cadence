@@ -57,16 +57,16 @@ def test_a_gentle_pace_is_ready_later_than_a_quicker_one_and_a_date_too_soon_say
 # a 50-min start (so a longest run of 16.7), the pace's rise each week, the deload weeks adding nothing, the goal
 # week counted after both the week's level and the goal run are within reach.
 @pytest.mark.parametrize("goal_min, goal_run_min, progression, weeks", [
-    (60, 0, "balanced", 4),   # 50 → 58 → 66.7: reached in week 3, ready in week 4
-    (60, 0, "habit", 5),      # 50 → 55, week 3 deloads, week 4 rebounds to 60.5: ready in week 5
-    (50, 0, "habit", 2),      # already at the level: only the goal week
+    (60, 1, "balanced", 4),   # 50 → 58 → 66.7: reached in week 3, ready in week 4
+    (60, 1, "habit", 5),      # 50 → 55, week 3 deloads, week 4 rebounds to 60.5: ready in week 5
+    (50, 1, "habit", 2),      # already at the level: only the goal week
     # Week 3 has the minutes, but its longest run (26.7) allows 31.7; week 4 deloads, week 5 (31.7) allows 36.7.
     (60, 35, "balanced", 6),
 ])
 def test_weeks_to_goal_rises_at_the_paces_rate_and_waits_for_the_goal_run_to_be_within_reach(
         monkeypatch, goal_min, goal_run_min, progression, weeks):
-    _pin_goal(monkeypatch, goal_min, goal_run_min)
-    assert goal_date_estimate.weeks_to_goal("5k", progression, 50 * 60, 50 / 3) == weeks
+    _pin_week(monkeypatch, goal_run_min, goal_min)
+    assert goal_date_estimate.weeks_to_goal(goal_run_min, progression, 50 * 60, 50 / 3) == weeks
 
 
 # Mid-plan (a pace change): the weeks keep the plan's own numbers, so deload weeks fall where the plan has
@@ -75,20 +75,19 @@ def test_weeks_to_goal_rises_at_the_paces_rate_and_waits_for_the_goal_run_to_be_
     ("balanced", 1, 6),   # 50 → 58 → 66.7, week 4 deloads, 76.7 in week 5: ready week 6
 ])
 def test_weeks_to_goal_from_a_mid_plan_week_counts_the_plans_own_weeks(monkeypatch, progression, first_week, weeks):
-    _pin_goal(monkeypatch, 72, 0)
-    assert goal_date_estimate.weeks_to_goal("5k", progression, 50 * 60, 50 / 3, first_week) == weeks
+    _pin_week(monkeypatch, 1, 72)
+    assert goal_date_estimate.weeks_to_goal(1, progression, 50 * 60, 50 / 3, first_week) == weeks
 
 
-def _pin_goal(monkeypatch, week_min, goal_run_min):
-    """What a goal needs, in running minutes: a week of `week_min` and a goal run of `goal_run_min`."""
-    monkeypatch.setattr(goal_date_estimate, "GOAL_RUN_MIN", {"5k": week_min, "10k": week_min})
-    monkeypatch.setattr(goal_date_estimate, "GOAL_LONGEST_RUN_MIN", {"5k": goal_run_min, "10k": goal_run_min})
+def _pin_week(monkeypatch, goal_run_min, week_min):
+    """The week a goal run of `goal_run_min` running minutes needs before it, pinned to `week_min`."""
+    monkeypatch.setattr(goal_date_estimate, "WEEK_SHARE", week_min / goal_run_min)
 
 
 def _pinned(monkeypatch, weeks_by_pace):
     """Make each pace ready in a fixed number of weeks (None: past 26), so the date sums are what's checked."""
     monkeypatch.setattr(goal_date_estimate, "weeks_to_goal",
-                        lambda goal_type, progression, start_run_s, first_week=1: weeks_by_pace[progression])
+                        lambda goal_run_min, progression, *_: weeks_by_pace[progression])
 
 
 # [A3] The ready date is that week's Sunday; a goal date on it fits, a day earlier is a week late, and weeks late
@@ -117,6 +116,15 @@ def test_go_faster_is_the_next_quicker_pace_ready_sooner(monkeypatch, weeks_by_p
     _pinned(monkeypatch, weeks_by_pace)
     estimate = estimate_ready_date(sample_goal(progression=picked, target_date="2027-01-31"))
     assert estimate["faster"] == faster
+
+
+def test_a_slower_easy_pace_is_ready_later():
+    goal = _goal("5k", "balanced", "getting-back", 3, LATEST_TARGET)
+
+    at_10, at_13 = (estimate_ready_date(goal, pace)["ready_by"] for pace in (10, 13))
+
+    assert at_10 == estimate_ready_date(goal)["ready_by"]  # 10 min a km is the guess without her own
+    assert at_13 > at_10
 
 
 def test_no_goal_date_always_fits_even_when_the_pace_never_gets_there(monkeypatch):
