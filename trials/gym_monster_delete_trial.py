@@ -27,7 +27,7 @@ from backend.speediance_client import SpeedianceCliError, cli_environment, get_w
 
 BASE_URLS = {"Global": "https://api2.speediance.com/api", "EU": "https://euapi.speediance.com/api"}
 TIMEOUT_S = 30
-SIGNED_OUT = 91  # Speediance's code for a token that no longer works
+SIGNED_OUT = (90, 91)  # Speediance's codes for a token that no longer works: 90 'offline' (see CAD-163), 91 expired
 LIST_CHECKS, LIST_WAIT_S = 5, 4  # the list may take a moment to catch up after a send or a delete
 OUTPUT_PATH = Path.home() / "gm_trial_output.txt"
 
@@ -63,7 +63,8 @@ class SpeedianceAccount:
             return self._send(method, path, body)
         except SignedOutError:
             say("  (the sign-in had ended: signing in again)")
-            get_workouts(self._creds, 1)  # the tool signs in again and saves the new token
+            self._token_path.unlink(missing_ok=True)  # the tool signs in again on 91 only, never on 90
+            get_workouts(self._creds, 1)  # signs in and saves the new token
             return self._send(method, path, body)
 
     def _send(self, method: str, path: str, body: dict | None):
@@ -88,8 +89,8 @@ class SpeedianceAccount:
             raise TrialError(f"no usable answer from Speediance ({type(error).__name__})") from None
         if not isinstance(reply, dict) or reply.get("code") != 0:
             code = reply.get("code") if isinstance(reply, dict) else None
-            if code == SIGNED_OUT:
-                raise SignedOutError(f"signed out (code {SIGNED_OUT})")
+            if code in SIGNED_OUT:
+                raise SignedOutError(f"signed out (code {code})")
             message = str(reply.get("message") or "") if isinstance(reply, dict) else ""
             why = re.sub(r"\d{3,}|\S+@\S+", "…", message)[:80]
             raise TrialError(f"Speediance refused the request (code {code if isinstance(code, int) else '?'}: {why})")
@@ -203,9 +204,10 @@ def run_trial(account: SpeedianceAccount, creds: dict, exercise: dict, now: date
         scheduled = code is not None and _try("schedule", lambda: account.schedule(today, code, True))
         if scheduled:
             _try("calendar read", lambda: say(f"  on the calendar: {_yes(account.on_calendar(today, code))}"))
-        ask("   👀 Look at the Gym Monster: is the test workout there, and is it on today's calendar?\n"
+        ask("   👀 Look at the Gym Monster (not the phone app yet): is the test workout there,\n      and on today's calendar?\n"
             "   Optional: do its 5 reps and finish it, to test whether deleting keeps the session's record.\n"
             "   Press Enter when you've looked: ")
+        account.workouts()  # signs in again if needed: the tool reads no sessions, without an error, on code 90
         sessions = _sessions_named(creds, name)
         say(f"  finished sessions of the test workout: {sessions}")
 
