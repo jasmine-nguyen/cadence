@@ -13,7 +13,8 @@ import pytest
 from backend import speediance_api
 from backend.gym_workout_removals import remove_stale_gym_workouts
 from backend.strength_pushes import push_strength_workouts
-from tests.support.core_rows import seed_user_with_plan, strength_push_rows, strength_set_row, strength_workout_row
+from tests.support.core_rows import (legs_push_name, seed_user_with_plan, strength_push_rows, strength_set_row,
+                                     strength_workout_row)
 from tests.support.fake_speediance_api import FakeSpeedianceApi, save_cli_session, signed_in_speediance
 from tests.support.fake_speediance_cli import SPEEDIANCE_CREDS, FakeSpeedianceCli
 from tests.support.strength_replies import save_shortlist_and_strength_day, sample_strength_workout
@@ -178,32 +179,28 @@ def test_a_night_with_nothing_to_remove_never_contacts_speediance(backend_db, mo
     assert (tool.calls, machine.api.requests) == ([], [])
 
 
-def _name(day, version=1):
-    return f"Cadence · {day} · Legs" + (f" · v{version}" if version > 1 else "")
-
-
 # Each case: her strength days (date, status, with saved sets), what the push recorded (date, version, status) and
 # the names on her machine (a name twice: a retried push made two), then the names deleted (one id per request)
 # and the sends recorded as removed.
 @pytest.mark.parametrize("days, sends, on_machine, deleted, recorded", [
-    ([("2026-11-22", "skipped", False)], [("2026-11-22", 1, "sent")], [_name("2026-11-22")],
-     [_name("2026-11-22")], [_name("2026-11-22")]),
-    ([("2026-11-21", "skipped", False)], [("2026-11-21", 1, "sent")], [_name("2026-11-21")], [], []),
-    ([("2026-12-04", "skipped", False)], [("2026-12-04", 1, "sending")], [_name("2026-12-04")], [], []),
-    ([("2026-12-04", "skipped", False)], [("2026-12-04", 1, "failed")], [_name("2026-12-04")],
-     [_name("2026-12-04")], [_name("2026-12-04")]),
-    ([("2026-12-04", "skipped", False)], [("2026-12-04", 1, "failed")], [], [], [_name("2026-12-04")]),
-    ([("2026-12-03", "planned", False)], [("2026-12-03", 1, "sent")], [_name("2026-12-03")], [], []),
+    ([("2026-11-22", "skipped", False)], [("2026-11-22", 1, "sent")], [legs_push_name("2026-11-22")],
+     [legs_push_name("2026-11-22")], [legs_push_name("2026-11-22")]),
+    ([("2026-11-21", "skipped", False)], [("2026-11-21", 1, "sent")], [legs_push_name("2026-11-21")], [], []),
+    ([("2026-12-04", "skipped", False)], [("2026-12-04", 1, "sending")], [legs_push_name("2026-12-04")], [], []),
+    ([("2026-12-04", "skipped", False)], [("2026-12-04", 1, "failed")], [legs_push_name("2026-12-04")],
+     [legs_push_name("2026-12-04")], [legs_push_name("2026-12-04")]),
+    ([("2026-12-04", "skipped", False)], [("2026-12-04", 1, "failed")], [], [], [legs_push_name("2026-12-04")]),
+    ([("2026-12-03", "planned", False)], [("2026-12-03", 1, "sent")], [legs_push_name("2026-12-03")], [], []),
     ([("2026-12-03", "planned", True)], [("2026-12-03", 1, "sent"), ("2026-12-03", 2, "sent")],
-     [_name("2026-12-03"), _name("2026-12-03", 2)], [], []),
+     [legs_push_name("2026-12-03"), legs_push_name("2026-12-03", 2)], [], []),
     ([("2026-12-03", "completed", False)], [("2026-12-03", 1, "sent"), ("2026-12-03", 2, "sent")],
-     [_name("2026-12-03"), _name("2026-12-03", 2)], [], []),
+     [legs_push_name("2026-12-03"), legs_push_name("2026-12-03", 2)], [], []),
     ([("2026-12-06", "planned", False)], [("2026-12-06", 1, "sent"), ("2026-12-06", 2, "failed")],
-     [_name("2026-12-06"), _name("2026-12-06", 2)], [], []),
+     [legs_push_name("2026-12-06"), legs_push_name("2026-12-06", 2)], [], []),
     ([("2026-12-04", "replaced", False), ("2026-12-04", "planned", False)], [("2026-12-04", 1, "sent")],
-     [_name("2026-12-04")], [], []),
-    ([("2026-12-04", "skipped", False)], [("2026-12-04", 1, "sent")], [_name("2026-12-04")] * 2,
-     [_name("2026-12-04")] * 2, [_name("2026-12-04")]),
+     [legs_push_name("2026-12-04")], [], []),
+    ([("2026-12-04", "skipped", False)], [("2026-12-04", 1, "sent")], [legs_push_name("2026-12-04")] * 2,
+     [legs_push_name("2026-12-04")] * 2, [legs_push_name("2026-12-04")]),
 ], ids=["13 days ago is in the window", "14 days ago is left for removal by hand",
         "a send still going is never touched", "a failed send that reached the machine is removed",
         "a failed send never created is recorded quietly", "a past day still planned keeps its workout",
