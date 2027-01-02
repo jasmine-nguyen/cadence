@@ -60,7 +60,7 @@ export interface StrengthView extends WorkoutHeader {
   /** "What you lifted" once the GM2's results are in, else "Exercises" (the plan). */
   exercisesHeading: string;
   /** `exerciseId` on a done exercise only: it opens that exercise's page. `note`: why a planned exercise's weight or
-   * reps changed since last time. */
+   * reps changed since last time, or a done one's top heart rate and form scores. */
   exercises: {
     title: string;
     exerciseId?: number;
@@ -78,12 +78,28 @@ const STATUS_NOTES: Partial<Record<StrengthDetailReply['status'], string>> = {
   past: 'Not marked done',
 };
 
-/** "Strength · 32 min · 1,240 kg lifted" once the GM2's results are in, else the planned "Strength · ~30 min". */
+/** "Strength · 32 min · 1,240 kg lifted · 210 kcal" once the GM2's results are in, else the planned
+ * "Strength · ~30 min". */
 function strengthMeta(reply: StrengthDetailReply): string {
   const results = reply.results;
   const minutes = results?.minutes == null ? `~${reply.minutes} min` : `${results.minutes} min`;
   const volume = results?.volumeKg ? ` · ${kgLifted(results.volumeKg)}` : '';
-  return `Strength · ${minutes}${volume}`;
+  const calories = results?.calories ? ` · ${results.calories} kcal` : '';
+  return `Strength · ${minutes}${volume}${calories}`;
+}
+
+/** A done exercise's "Top heart rate 150 bpm · Control 4 · Balance 5 · Steadiness 3", leaving out what the GM2
+ * didn't record; undefined with nothing recorded. */
+function doneExerciseNote(exercise: StrengthResults['exercises'][number]): string | undefined {
+  const topHeartRate = Math.max(0, ...exercise.sets.map((set) => set.maxHeartRate ?? 0));
+  const scores = exercise.scores;
+  const parts = [
+    topHeartRate ? `Top heart rate ${topHeartRate} bpm` : null,
+    scores?.control ? `Control ${scores.control}` : null,
+    scores?.balance ? `Balance ${scores.balance}` : null,
+    scores?.steadiness ? `Steadiness ${scores.steadiness}` : null,
+  ].filter((part) => part !== null);
+  return parts.length ? parts.join(' · ') : undefined;
 }
 
 export function strengthViewFromReply(reply: StrengthDetailReply): StrengthView {
@@ -101,6 +117,7 @@ export function strengthViewFromReply(reply: StrengthDetailReply): StrengthView 
           title: exercise.title,
           exerciseId: exercise.id,
           sets: doneSetLines(exercise.sets),
+          note: doneExerciseNote(exercise),
         }))
       : reply.exercises.map((exercise) => ({
           title: exercise.title,

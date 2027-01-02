@@ -2306,10 +2306,12 @@ def test_a_strength_day_opens_with_its_exercises_and_says_what_she_can_still_do(
         (1, 0, 202, "Barbell Back Squat", 10, 10, 8, 80),
     ])
     assert detail("done").body["results"] == {
-        "minutes": 32, "volumeKg": 196, "exercises": [
-            {"id": 201, "title": "Jumping Jack", "sets": [{"targetReps": 20, "reps": None, "weightKg": 0}]},
-            {"id": 202, "title": "Barbell Back Squat", "sets": [
-                {"targetReps": 10, "reps": 10, "weightKg": 8}, {"targetReps": 10, "reps": 8, "weightKg": 8}]},
+        "minutes": 32, "volumeKg": 196, "calories": None, "exercises": [
+            {"id": 201, "title": "Jumping Jack", "scores": None,
+             "sets": [{"targetReps": 20, "reps": None, "weightKg": 0, "maxHeartRate": None}]},
+            {"id": 202, "title": "Barbell Back Squat", "scores": None, "sets": [
+                {"targetReps": 10, "reps": 10, "weightKg": 8, "maxHeartRate": None},
+                {"targetReps": 10, "reps": 8, "weightKg": 8, "maxHeartRate": None}]},
         ],
     }
 

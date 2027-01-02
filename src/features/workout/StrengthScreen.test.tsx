@@ -2,7 +2,7 @@ import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { ServerError, type StrengthDetailReply } from '@/api/server';
 import { pressableLabelled, textIn } from '@/test-support/rendered';
-import { strengthSet } from '@/test-support/strengthSets';
+import { legDay } from '@/test-support/strengthDay';
 import { SkipSheet } from '@/features/workout/SkipSheet';
 // The strength page (Expo Router owns app/, so its test lives here with the parts it shares with the run page).
 import StrengthDetail from '../../../app/workout/strength';
@@ -27,23 +27,6 @@ jest.mock('@/api/server', () => ({
   markStrengthDone: (id: string) => mockDone(id),
   skipStrengthDay: (id: string, reason: string) => mockSkip(id, reason),
 }));
-
-const legDay = (extra: Partial<StrengthDetailReply> = {}): StrengthDetailReply => ({
-  id: 'legs-1',
-  title: 'Leg strength',
-  status: 'today',
-  date: '2026-12-25',
-  week: { number: 2, total: 8 },
-  minutes: 30,
-  why: 'Strong legs make easy runs easier.',
-  canSkip: true,
-  canMarkDone: true,
-  exercises: [
-    { id: 201, title: 'Jumping Jack', sets: [strengthSet(20, 0, 0)] },
-    { id: 202, title: 'Barbell Back Squat', sets: [strengthSet(10, 10, 90), strengthSet(10, 10, 90), strengthSet(10, 10, 120)] },
-  ],
-  ...extra,
-});
 
 async function renderPage(reply: StrengthDetailReply | Error) {
   mockFetch.mockImplementation(async () => {

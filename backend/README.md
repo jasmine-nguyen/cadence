@@ -217,6 +217,13 @@ in its token cache, `speediance_api.py`). Saved in one batch: a `strength_sets` 
 target reps, reps done, the weight most reps were done at, the lighter on a tie, and the set's volume) plus the
 session's length (`workouts.actual_duration_seconds`) and total volume (`workouts.strength_volume_raw`). Reps done
 is NULL on an exercise sent at weight 0 with none counted (bodyweight warm-ups); a weighted set with none is 0.
+The same reads also give, saved in the same batch: the session's calories (`workouts.strength_calories`, from the
+session list row, kcal assumed), each set's top heart rate (`strength_sets.max_heart_rate`) and each weighted
+exercise's three form scores (`force_control_score`, `bilateral_balance_score`, `amplitude_stable_score`: control,
+left and right balance, steadiness; scale unconfirmed, so the app shows plain numbers), the same on every set of the
+exercise. Balance is missing on rope exercises and all three on bodyweight ones; 0 or missing is stored NULL (not
+recorded) and the app hides it. `workouts.strength_extras_saved_at` marks a session whose extras were read, even
+when none were recorded (migration 0048). Nothing of these goes to the coach.
 Rope speed, power and per-rep lists are left out. Weights are stored as Speediance sends them and converted on read
 (`SPEEDIANCE_WEIGHT_TO_KG`, 1.0: they read back in kg, confirmed on her 31 Dec 2026 session, which settles the
 "unconfirmed" in migrations 0042 and 0045); on two-handle exercises the weight is per hand (confirmed there too),
@@ -225,10 +232,13 @@ while volume may count both (unconfirmed). Saving never marks a day done. A fail
 gets 45 s (`RESULTS_BUDGET_S`, in the night's worst case in `coach_calls.py`) and stops at the first read Speediance
 doesn't answer, leaving the rest for a later night (`strength: results left for a later night: N`); a day with
 results is never read again, so a rerun adds nothing. `GET /workouts/{id}` returns them as `results`, and the
-strength page shows "What you lifted". Never print or log the weights, session ids, names or the reply.
+strength page shows "What you lifted" (calories in the header line, and under each exercise its highest set heart
+rate and its scores). Never print or log the weights, heart rates, scores, calories, session ids, names or the reply.
 
 - `python -m backend.strength_results --backfill [--dry-run] --user-id <id>`: the same save for every sent day up
-  to 180 days back (once, to start the history).
+  to 180 days back (once, to start the history). It also fills in the calories, heart rates and scores, once, of
+  sessions saved before they were kept (`strength: details filled for N session(s)`): only those columns change,
+  and a session whose `strength_extras_saved_at` is set is never read again.
 - `python -m backend.strength_results --check --date YYYY-MM-DD --user-id <id>`: read-only; prints that day's
   session's field names, exercise and set counts, short or empty sets, and how the read weights compare with the
   kg Cadence sent (`≈ same`, `≈ ×2.2 (pounds)`, …), never the values.
