@@ -10,7 +10,10 @@ reasons are saved beside it for the app only (`workouts.ease_reasons`, `plan_eas
 partly changes nothing. Then today's missed or skipped plan session (`handle_missed_run`): the week shifted back a
 day up to the next rest day, or let go, as it always is on a night that eases or holds runs or while something hurts,
 so a shift never shares a night with another change (the move's kind, 'missed' or 'skip', is how a week's level spots
-its copy: `level_rows`). On a Sunday, when the coach is asked, it handles today's run instead.
+its copy: `level_rows`). On a Sunday, when the coach is asked, it handles today's run instead. Last, each planned leg
+day in the days poor recovery, her cycle, a not-up-to-it or injury skip or something hurting keep easy, not yet sent
+to the GM2, becomes upper body and core (a copy of the plan's workout) or, with none to copy, is taken off
+(`_swap_leg_days`, no adjustment row); sent and done days stay.
 
 The first week back is eased once per resume: marked handled (`mark_break_eased`) once saved, or when nothing in
 it needs changing. A rerun the same night saves nothing again (the guard, and the eased runs are already easy). Lines are print-safe:
@@ -26,12 +29,16 @@ from backend.plan_adjustment import nightly_adjusted_tonight, nightly_not_adjust
 from backend.hold_week import hold_caps, hold_to_level
 from backend.plan_easing import (
     EASED_WHY_TODAY, SHORTENED_WHY_TODAY, break_window, ease_reasons, ease_rule, ease_windows, eased_run,
+    leg_day_swap_days, swaps_leg_day,
 )
 from backend.plan_pause import mark_break_eased, read_return_from_break
 from backend.planned_workouts import (
     DONE_STATUS, PLANNED_STATUS, parse_steps, plan_week_start, read_active_plan, read_ad_hoc_workouts,
     read_plan_workouts, read_week_level,
     save_replaced_rows, whole_minutes, with_steps,
+)
+from backend.strength_days import (
+    LEG_DAY_SWAPPED_WHY_TODAY, leg_day_off_statement, strength_days_statement, upper_core_copy_sql,
 )
 from backend.strength_pushes import removal_line
 from backend.user_time_zone import utc_stamp
@@ -98,7 +105,39 @@ def apply_nightly_plan_changes(database: Database, user_id: str, today: date, co
         result.lines.append(_missed_run_line(outcome, today, dry_run))
         if outcome.action == "moved" and not dry_run:
             result.changes = 1
+    if plan is not None:
+        result.lines += _swap_leg_days(database, user_id, plan, today, windows, dry_run)
     return result
+
+
+def _swap_leg_days(database: Database, user_id: str, plan: dict, today: date, windows: dict,
+                   dry_run: bool) -> list[str]:
+    """Each planned leg day in tonight's leg-day swap days (`leg_day_swap_days`) not yet sent to the GM2 becomes
+    upper body and core with a copy of the plan's workout, or is taken off with none to copy
+    (`leg_day_off_statement`): no coach call. Read after the missed-run shift, so a slid leg day counts. Lines are
+    counts only."""
+    days = leg_day_swap_days(today, windows)
+    if days is None:
+        return []
+    first, last = days[0].isoformat(), days[1].isoformat()
+    rows, [copy], sent = database.read_many([
+        strength_days_statement(user_id, plan["id"], first, last, statuses=(PLANNED_STATUS,)),
+        (f"SELECT {upper_core_copy_sql('?')} AS has_upper_copy", (plan["id"],)),
+        ("SELECT scheduled_date FROM strength_push_history WHERE user_id = ? AND scheduled_date BETWEEN ? AND ?",
+         (user_id, first, last)),
+    ])
+    sent_days = {row["scheduled_date"] for row in sent}
+    legs = [row for row in rows if row["session_type"] == "legs" and row["scheduled_date"] not in sent_days
+            and swaps_leg_day(date.fromisoformat(row["scheduled_date"]), today, windows)]
+    if not legs:
+        return []
+    has_copy = bool(copy["has_upper_copy"])
+    if dry_run:
+        return [f"run_nightly: would change {len(legs)} leg day(s) to upper body & core" if has_copy
+                else f"run_nightly: would take {len(legs)} leg day(s) off"]
+    database.batch([leg_day_off_statement(row["id"], has_copy, LEG_DAY_SWAPPED_WHY_TODAY) for row in legs])
+    return [f"run_nightly: {len(legs)} leg day(s) changed to upper body & core" if has_copy
+            else f"run_nightly: {len(legs)} leg day(s) taken off"]
 
 
 def _week_before_break(database: Database, user_id: str, plan: dict, back: dict) -> dict:
